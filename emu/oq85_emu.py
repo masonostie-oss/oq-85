@@ -29,9 +29,24 @@ POCKET_SHADES: list[tuple[int, int, int]] = [
     (28, 42, 26),
 ]
 
+# Cycles per scanline (64 cycles/line * 262 lines = 16,768 cycles/frame in emulation)
+CYCLES_PER_LINE = 64
+LINES_PER_FRAME = 262
+
+# Pad bit layout ($8040): [7]Start [6]Select [5]B [4]A [3]Right [2]Left [1]Down [0]Up
+PAD_BIT_UP = 1 << 0
+PAD_BIT_DOWN = 1 << 1
+PAD_BIT_LEFT = 1 << 2
+PAD_BIT_RIGHT = 1 << 3
+PAD_BIT_A = 1 << 4
+PAD_BIT_B = 1 << 5
+PAD_BIT_SELECT = 1 << 6
+PAD_BIT_START = 1 << 7
+
 
 class OQ85Emulator:
-    def __init__(self) -> None:
+    def __init__(self, station_mode: bool = False) -> None:
+        self.station_mode = station_mode
         self.mem = bytearray(65536)
         self.r = [0] * 8  # R0..R7; R7 = SP into $0100-$01FF
         self.pc = 0xC000
@@ -42,6 +57,7 @@ class OQ85Emulator:
         self.flag_i = 0
         self.halted = False
         self.cycles = 0
+        self._line_cycle_acc = 0
 
         # PPU registers ($8000-$801F)
         self.ppu_ctrl = 0x00
@@ -54,6 +70,12 @@ class OQ85Emulator:
         self.ppu_map_hi = 0x70
         self.ppu_oam_hi = 0x78
         self.ppu_pal = [rgb222_to_rgb888(i * 4) for i in range(16)]
+
+        # Pending peripheral IRQ latches
+        self._irq_ppu_vblank = False
+        self._irq_ppu_lyc = False
+        self._irq_dma_done = False
+        self._irq_link = False
 
         # PSG & IO/Link shadow registers ($8020-$806F)
         self.psg_regs = bytearray(17)   # $8020-$8030
@@ -77,10 +99,78 @@ class OQ85Emulator:
         vec = self.mem[0xFFFE] | (self.mem[0xFFFF] << 8)
         self.pc = vec if vec != 0 else (base_addr & 0xFFFF)
 
+    def _pack_flags(self) -> int:
+        return (
+            (self.flag_z & 1)
+            | ((self.flag_c & 1) << 1)
+            | ((self.flag_n & 1) << 2)
+            | ((self.flag_v & 1) << 3)
+            | ((self.flag_i & 1) << 4)
+        )
+
+    def _unpack_flags(self, flg: int) -> None:
+        self.flag_z = flg & 1
+        self.flag_c = (flg >> 1) & 1
+        self.flag_n = (flg >> 2) & 1
+        self.flag_v = (flg >> 3) & 1
+        self.flag_i = (flg >> 4) & 1
+
+    def _advance_ppu(self, elapsed: int) -> None:
+        if elapsed <= 0:
+            return
+        self._line_cycle_acc += elapsed
+        while self._line_cycle_acc >= CYCLES_PER_LINE:
+            self._line_cycle_acc -= CYCLES_PER_LINE
+            self.ppu_ly = (self.ppu_ly + 1) % LINES_PER_FRAME
+
+            vblank_line = 200 if (self.station_mode or (self.ppu_ctrl & 0x03) == 1) else 100
+            if self.ppu_ly >= vblank_line:
+                self.ppu_stat |= 0x80
+            else:
+                self.ppu_stat &= ~0x80
+
+            if self.ppu_ly == vblank_line:
+                self.ppu_stat |= 0x02
+                if self.ppu_ctrl & 0x40:
+                    self._irq_ppu_vblank = True
+
+            if self.ppu_ly == (self.ppu_lyc & 0xFF):
+                self.ppu_stat |= 0x04
+                if self.ppu_ctrl & 0x20:
+                    self._irq_ppu_lyc = True
+
+    def _tick(self, delta_cycles: int) -> None:
+        self.cycles += delta_cycles
+        self._advance_ppu(delta_cycles)
+
+    def _service_irq_if_ready(self) -> bool:
+        pending = self._irq_ppu_vblank or self._irq_ppu_lyc or self._irq_dma_done or self._irq_link
+        if not pending:
+            return False
+
+        if self.halted:
+            self.halted = False
+
+        if not self.flag_i:
+            return False
+
+        vec = self.mem[0xFFFE] | (self.mem[0xFFFF] << 8)
+        if vec == 0:
+            return False
+
+        self.push8((self.pc >> 8) & 0xFF)
+        self.push8(self.pc & 0xFF)
+        self.push8(self._pack_flags())
+        self.flag_i = 0
+        self.pc = vec
+        self._tick(4)
+        return True
+
     def execute_dma(self) -> None:
         """Run OQ-DMA copy or fill synchronously (1 byte/cycle equivalent)."""
         is_fill = bool(self.dma_ctrl & 0x02)
         dst_inc = bool(self.dma_ctrl & 0x01)
+        irq_on_done = bool(self.dma_ctrl & 0x40)
         count = self.dma_len if self.dma_len > 0 else 0x10000
         fill_val = self.dma_src & 0xFF
         src_addr = self.dma_src & 0xFFFF
@@ -97,12 +187,14 @@ class OQ85Emulator:
                 src_addr = (src_addr + 1) & 0xFFFF
             if dst_inc:
                 dst_addr = (dst_addr + 1) & 0xFFFF
-            self.cycles += 1
+            self._tick(1)
 
         self.dma_src = src_addr
         self.dma_dst = dst_addr
         self.dma_len = 0
-        self.dma_ctrl &= ~0x80  # Clear busy bit
+        self.dma_ctrl &= ~0x80
+        if irq_on_done:
+            self._irq_dma_done = True
 
     def write_mmio(self, addr: int, val: int) -> None:
         val &= 0xFF
@@ -113,8 +205,10 @@ class OQ85Emulator:
             elif off == 0x01:
                 if val & 0x04:
                     self.ppu_stat &= ~0x04
+                    self._irq_ppu_lyc = False
                 if val & 0x02:
                     self.ppu_stat &= ~0x02
+                    self._irq_ppu_vblank = False
             elif off == 0x02:
                 self.ppu_scx = val
             elif off == 0x03:
@@ -136,7 +230,13 @@ class OQ85Emulator:
         elif addr == 0x8060:
             self.link_data = val
         elif addr == 0x8061:
+            start = bool(val & 0x80)
+            irq_en = bool(val & 0x20)
             self.link_ctrl = val & ~0x80
+            if start:
+                self.link_data = ((self.link_data << 1) | (self.link_data >> 7)) & 0xFF
+                if irq_en:
+                    self._irq_link = True
         elif 0x8070 <= addr <= 0x8076:
             off = addr - 0x8070
             if off == 0x00:
@@ -265,15 +365,18 @@ class OQ85Emulator:
         self.flag_n = 1 if (v & 0x80) else 0
 
     def step(self) -> None:
+        if self._service_irq_if_ready():
+            return
+
         if self.halted:
-            self.cycles += 1
+            self._tick(1)
             return
 
         lo = self.read_mem(self.pc)
         hi = self.read_mem((self.pc + 1) & 0xFFFF)
         next_pc = (self.pc + 2) & 0xFFFF
         self.pc = next_pc
-        self.cycles += 2
+        self._tick(2)
 
         op = (hi >> 3) & 0x1F
         rd = hi & 0x07
@@ -434,11 +537,7 @@ class OQ85Emulator:
                 self.pc = ((hi_ret << 8) | lo_ret) & 0xFFFF
             elif sub == 3:
                 flg = self.pop8()
-                self.flag_z = flg & 1
-                self.flag_c = (flg >> 1) & 1
-                self.flag_n = (flg >> 2) & 1
-                self.flag_v = (flg >> 3) & 1
-                self.flag_i = (flg >> 4) & 1
+                self._unpack_flags(flg)
                 lo_ret = self.pop8()
                 hi_ret = self.pop8()
                 self.pc = ((hi_ret << 8) | lo_ret) & 0xFFFF
@@ -451,10 +550,16 @@ class OQ85Emulator:
             if self.halted:
                 break
 
+    def run_frame(self, steps_per_frame: int = 2000) -> None:
+        """Advance emulation across one display frame slice."""
+        self.halted = False
+        self.run(max_steps=steps_per_frame)
+
     def render_frame(self, station_mode: bool = False) -> tuple[int, int, list[tuple[int, int, int]]]:
         """Render 2:1 landscape framebuffer (200x100 Pocket or 400x200 Station) + OAM sprites."""
-        width = 400 if station_mode else 200
-        height = 200 if station_mode else 100
+        use_station = station_mode or self.station_mode
+        width = 400 if use_station else 200
+        height = 200 if use_station else 100
         bg_en = bool(self.ppu_ctrl & 0x04)
         fb: list[tuple[int, int, int]] = []
 
@@ -468,7 +573,7 @@ class OQ85Emulator:
                 fine_x = eff_x & 0x07
 
                 if not bg_en:
-                    color = self.ppu_pal[0] if station_mode else POCKET_SHADES[0]
+                    color = self.ppu_pal[0] if use_station else POCKET_SHADES[0]
                 else:
                     map_addr = ((self.ppu_map_hi << 8) | (tile_row_idx << 5) | tile_col_idx) & 0xFFFF
                     tile_id = self.mem[map_addr]
@@ -476,10 +581,9 @@ class OQ85Emulator:
                     row_byte = self.mem[tile_addr]
                     shift = (3 - (fine_x >> 1)) * 2
                     shade = (row_byte >> shift) & 0x03
-                    color = self.ppu_pal[shade] if station_mode else POCKET_SHADES[shade]
+                    color = self.ppu_pal[shade] if use_station else POCKET_SHADES[shade]
                 fb.append(color)
 
-        # Composite up to 32 OAM sprites (4 bytes each: Y, X, Tile, Attr at ppu_oam_hi)
         oam_base = (self.ppu_oam_hi << 8) & 0xFFFF
         spr_en = bool(self.ppu_ctrl & 0x08) or (self.mem[(oam_base + 1) & 0xFFFF] != 0)
         if spr_en:
@@ -491,7 +595,7 @@ class OQ85Emulator:
                 sx = self.mem[(entry + 1) & 0xFFFF]
                 st_id = self.mem[(entry + 2) & 0xFFFF]
                 s_attr = self.mem[(entry + 3) & 0xFFFF]
-                if s_attr & 0x80:  # Behind BG flag
+                if s_attr & 0x80:
                     continue
                 flip_x = bool(s_attr & 0x40)
                 flip_y = bool(s_attr & 0x20)
@@ -510,7 +614,7 @@ class OQ85Emulator:
                                 sh = (3 - (eff_dx >> 1)) * 2
                                 shade = (row_b >> sh) & 0x03
                                 if shade != 0:
-                                    color = self.ppu_pal[shade] if station_mode else POCKET_SHADES[shade]
+                                    color = self.ppu_pal[shade] if use_station else POCKET_SHADES[shade]
                                     fb[py_coord * width + px_coord] = color
 
         return width, height, fb
@@ -567,26 +671,123 @@ def save_ppm(path: Path, width: int, height: int, fb: list[tuple[int, int, int]]
     path.write_bytes(header + bytes(body))
 
 
-def try_show_window(width: int, height: int, fb: list[tuple[int, int, int]], scale: int = 3) -> bool:
+def _fb_to_photo_rows(width: int, height: int, fb: list[tuple[int, int, int]]) -> str:
+    rows = []
+    for y in range(height):
+        row_colors = [f"#{r:02x}{g:02x}{b:02x}" for (r, g, b) in fb[y * width : (y + 1) * width]]
+        rows.append("{" + " ".join(row_colors) + "}")
+    return " ".join(rows)
+
+
+def try_show_window(
+    emu: OQ85Emulator,
+    rom_bytes: bytes,
+    base_addr: int,
+    base_pad: int,
+    station_mode: bool,
+    scale: int = 3,
+) -> bool:
+    """Open an interactive Tkinter window with live keyboard-to-pad ($8040) polling."""
     try:
         import tkinter as tk
     except Exception:
         return False
 
+    key_to_bit = {
+        "Up": PAD_BIT_UP,
+        "w": PAD_BIT_UP,
+        "W": PAD_BIT_UP,
+        "Down": PAD_BIT_DOWN,
+        "s": PAD_BIT_DOWN,
+        "S": PAD_BIT_DOWN,
+        "Left": PAD_BIT_LEFT,
+        "a": PAD_BIT_LEFT,
+        "A": PAD_BIT_LEFT,
+        "Right": PAD_BIT_RIGHT,
+        "d": PAD_BIT_RIGHT,
+        "D": PAD_BIT_RIGHT,
+        "z": PAD_BIT_A,
+        "Z": PAD_BIT_A,
+        "j": PAD_BIT_A,
+        "J": PAD_BIT_A,
+        "x": PAD_BIT_B,
+        "X": PAD_BIT_B,
+        "k": PAD_BIT_B,
+        "K": PAD_BIT_B,
+        "Shift_L": PAD_BIT_SELECT,
+        "Shift_R": PAD_BIT_SELECT,
+        "Return": PAD_BIT_START,
+        "space": PAD_BIT_START,
+    }
+
     try:
+        width, height, fb = emu.render_frame(station_mode=station_mode)
         root = tk.Tk()
-        root.title(f"OQ-85 Display ({width}x{height} 2:1)")
+        root.title(f"OQ-85 Live ({width}x{height} 2:1) — Arrows/WASD=DPad, Z/J=A, X/K=B, Enter=Start, R=Reset")
+
+        status_var = tk.StringVar()
         canvas = tk.Canvas(root, width=width * scale, height=height * scale, highlightthickness=0)
         canvas.pack()
+        status_lbl = tk.Label(root, textvariable=status_var, anchor="w", padx=6)
+        status_lbl.pack(fill="x")
 
         img = tk.PhotoImage(width=width, height=height)
-        rows = []
-        for y in range(height):
-            row_colors = [f"#{r:02x}{g:02x}{b:02x}" for (r, g, b) in fb[y * width : (y + 1) * width]]
-            rows.append("{" + " ".join(row_colors) + "}")
-        img.put(" ".join(rows))
+        img.put(_fb_to_photo_rows(width, height, fb))
         scaled = img.zoom(scale, scale)
         canvas.create_image(0, 0, anchor="nw", image=scaled)
+
+        held_bits = 0
+
+        def refresh_pad() -> None:
+            emu.pad_state = (base_pad | held_bits) & 0xFF
+
+        def reset_emu() -> None:
+            nonlocal held_bits
+            held_bits = 0
+            emu.__init__(station_mode=station_mode)
+            emu.load_rom(rom_bytes, base_addr=base_addr)
+            refresh_pad()
+            emu.run_frame(steps_per_frame=2500)
+
+        def on_key_press(event: object) -> None:
+            nonlocal held_bits
+            keysym = getattr(event, "keysym", "")
+            if keysym in ("r", "R"):
+                reset_emu()
+                return
+            if keysym == "Escape":
+                root.destroy()
+                return
+            bit = key_to_bit.get(keysym)
+            if bit is not None:
+                held_bits |= bit
+                refresh_pad()
+
+        def on_key_release(event: object) -> None:
+            nonlocal held_bits
+            keysym = getattr(event, "keysym", "")
+            bit = key_to_bit.get(keysym)
+            if bit is not None:
+                held_bits &= ~bit
+                refresh_pad()
+
+        root.bind("<KeyPress>", on_key_press)
+        root.bind("<KeyRelease>", on_key_release)
+
+        def tick_frame() -> None:
+            nonlocal scaled
+            refresh_pad()
+            emu.run_frame(steps_per_frame=1500)
+            w, h, frame_fb = emu.render_frame(station_mode=station_mode)
+            img.put(_fb_to_photo_rows(w, h, frame_fb))
+            scaled = img.zoom(scale, scale)
+            canvas.itemconfigure(1, image=scaled)
+            status_var.set(
+                f"PAD=${emu.pad_state:02X} | PC=${emu.pc:04X} | LY={emu.ppu_ly:3d} | Cycles={emu.cycles}"
+            )
+            root.after(16, tick_frame)
+
+        root.after(16, tick_frame)
         root.mainloop()
         return True
     except Exception:
@@ -598,20 +799,25 @@ def main() -> None:
     parser.add_argument("rom", type=Path, help="Path to assembled .bin file")
     parser.add_argument("--base", type=lambda s: int(s, 0), default=0xC000, help="Load address")
     parser.add_argument("--max-steps", type=int, default=10000, help="Max instructions to execute")
+    parser.add_argument("--frames", type=int, default=1, help="Number of frame slices to advance in batch mode")
     parser.add_argument("--pad", type=lambda s: int(s, 0), default=0x00, help="Initial PAD_STATE ($8040) byte")
     parser.add_argument("--dump-zp", action="store_true", help="Print non-zero Zero-Page bytes")
     parser.add_argument("--station", action="store_true", help="Render 400x200 Station mode instead of 200x100 Pocket")
     parser.add_argument("--bmp", type=Path, default=None, help="Save rendered frame to a Windows-viewable .bmp image")
     parser.add_argument("--ppm", type=Path, default=None, help="Save rendered frame to a .ppm image")
-    parser.add_argument("--window", action="store_true", help="Open a GUI window if a display server is available")
+    parser.add_argument("--window", action="store_true", help="Open an interactive GUI window with keyboard pad input")
     args = parser.parse_args()
 
-    emu = OQ85Emulator()
+    rom_bytes = args.rom.read_bytes()
+    emu = OQ85Emulator(station_mode=args.station)
     emu.pad_state = args.pad & 0xFF
-    emu.load_rom(args.rom.read_bytes(), base_addr=args.base)
-    emu.run(max_steps=args.max_steps)
+    emu.load_rom(rom_bytes, base_addr=args.base)
 
-    print(f"Halted={emu.halted} | Cycles={emu.cycles} | PC=${emu.pc:04X}")
+    for _ in range(max(1, args.frames)):
+        emu.halted = False
+        emu.run(max_steps=args.max_steps)
+
+    print(f"Halted={emu.halted} | Cycles={emu.cycles} | PC=${emu.pc:04X} | LY={emu.ppu_ly} | PAD=${emu.pad_state:02X}")
     print("Registers:", " ".join(f"R{i}=${v:02X}" for i, v in enumerate(emu.r)))
     print(f"Flags: Z={emu.flag_z} C={emu.flag_c} N={emu.flag_n} V={emu.flag_v} I={emu.flag_i}")
     print(f"Zero-Page[$0010] = ${emu.mem[0x0010]:02X} ({emu.mem[0x0010]})")
@@ -629,9 +835,15 @@ def main() -> None:
         print(f"Saved {width}x{height} PPM frame -> {args.ppm}")
 
     if args.window:
-        opened = try_show_window(width, height, fb)
+        opened = try_show_window(
+            emu=emu,
+            rom_bytes=rom_bytes,
+            base_addr=args.base,
+            base_pad=args.pad & 0xFF,
+            station_mode=args.station,
+        )
         if not opened:
-            print("No GUI display detected in shell; use --bmp emu/frame.bmp to inspect the rendered frame.")
+            print("No GUI display detected in shell; use --bmp lang/oq85_kit.bmp to inspect the rendered frame.")
 
 
 if __name__ == "__main__":
