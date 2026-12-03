@@ -1,0 +1,18 @@
+const PPU_CTRL_ADDR = $00;
+const PPU_BG_EN = $84;
+
+fn add_bonus(x: u8, bonus: u8) -> u8 {
+    return x + bonus;
+}
+
+let i: u8 = 5;
+let total: u8 = 0;
+
+while i > 0 {
+    total += i;
+    i -= 1;
+}
+
+total = add_bonus(total, $20);
+mem_write($10, total);
+mmio_write(PPU_CTRL_ADDR, PPU_BG_EN);

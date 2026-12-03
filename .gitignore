@@ -1,0 +1,15 @@
+obj_dir/
+*.vvp
+*.vcd
+*.fst
+*.o
+*.a
+*.out
+*.bin
+*.owfc
+*.bmp
+*.ppm
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

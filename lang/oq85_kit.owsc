@@ -1,0 +1,161 @@
+// === OQ-85 OWSC Starter Game / App Kit ===
+// Hardware constants & MMIO offsets ($8000-$807F)
+const PPU_CTRL_OFF   = $00;
+const PPU_STAT_OFF   = $01;
+const PPU_SCX_OFF    = $02;
+const PPU_SCY_OFF    = $03;
+const PPU_LY_OFF     = $04;
+const PPU_LYC_OFF    = $05;
+const PPU_TILE_OFF   = $06;
+const PPU_MAP_OFF    = $07;
+const PPU_OAM_OFF    = $08;
+
+const PSG_P1_LO_OFF  = $20;
+const PSG_P1_HI_OFF  = $21;
+const PSG_MASTER_OFF = $30;
+const PAD_STATE_OFF  = $40;
+const DMA_CTRL_OFF   = $76;
+
+const PPU_EN_BG_SPR  = $8C; // Display on + Sprites en + BG en (200x100 Pocket / 400x200 Station)
+const PAD_UP         = $01;
+const PAD_DOWN       = $02;
+const PAD_LEFT       = $04;
+const PAD_RIGHT      = $08;
+
+// --- Reusable OWSC Hardware Helpers ---
+fn ppu_init(ctrl_flags: u8, tile_hi: u8, map_hi: u8, oam_hi: u8) {
+    mmio_write(PPU_TILE_OFF, tile_hi);
+    mmio_write(PPU_MAP_OFF, map_hi);
+    mmio_write(PPU_OAM_OFF, oam_hi);
+    mmio_write(PPU_CTRL_OFF, ctrl_flags);
+}
+
+fn set_scroll(scx: u8, scy: u8) {
+    mmio_write(PPU_SCX_OFF, scx);
+    mmio_write(PPU_SCY_OFF, scy);
+}
+
+fn read_pad() -> u8 {
+    return mmio_read(PAD_STATE_OFF);
+}
+
+fn beep_p1(freq_lo: u8, trig_hi: u8) {
+    mmio_write(PSG_P1_LO_OFF, freq_lo);
+    mmio_write(PSG_P1_HI_OFF, trig_hi);
+    mmio_write(PSG_MASTER_OFF, $81);
+}
+
+// Params allocated by owsc.py: tile_hi=$88, tile_id=$89, row_y=$8A, bits2bpp=$8B
+fn write_tile_row(tile_hi: u8, tile_id: u8, row_y: u8, bits2bpp: u8) {
+    asm {
+        ldz r0, $88
+        ldz r1, $89
+        shl r1
+        shl r1
+        shl r1
+        ldz r2, $8A
+        andi r2, $07
+        or r1, r2
+        ldz r2, $8B
+        st r2, [p0 + 0]
+    };
+}
+
+// Params allocated by owsc.py: map_hi=$8C, row_idx=$8D, tile_id=$8E; local col=$30
+fn fill_map_row(map_hi: u8, row_idx: u8, tile_id: u8) {
+    let col: u8 = 0;
+    while col < 32 {
+        asm {
+            ldz r0, $8C
+            ldz r1, $8D
+            shl r1
+            shl r1
+            shl r1
+            shl r1
+            shl r1
+            ldz r4, $30
+            add r1, r4
+            ldz r2, $8E
+            st r2, [p0 + 0]
+        };
+        col += 1;
+    }
+}
+
+// Params allocated by owsc.py: oam_hi=$8F, x=$90, y=$91, tile=$92, attr=$93
+fn set_sprite0(oam_hi: u8, x: u8, y: u8, tile: u8, attr: u8) {
+    asm {
+        ldz r0, $8F
+        ldi r1, #$00
+        ldz r2, $91
+        st r2, [p0 + 0]
+        ldz r2, $90
+        st r2, [p0 + 1]
+        ldz r2, $92
+        st r2, [p0 + 2]
+        ldz r2, $93
+        st r2, [p0 + 3]
+    };
+}
+
+// --- Starter Demo: Patterned Tile Rows + Movable Sprite 0 ---
+let px: u8 = 48;
+let py: u8 = 40;
+let pad: u8 = 0;
+
+// Build 2bpp tile 0 (checker/stripe) and tile 1 (border/box) in VRAM ($6000)
+write_tile_row($60, 0, 0, %11010011);
+write_tile_row($60, 0, 1, %01111101);
+write_tile_row($60, 0, 2, %00111100);
+write_tile_row($60, 0, 3, %11010011);
+write_tile_row($60, 0, 4, %11010011);
+write_tile_row($60, 0, 5, %00111100);
+write_tile_row($60, 0, 6, %01111101);
+write_tile_row($60, 0, 7, %11010011);
+
+write_tile_row($60, 1, 0, %11111111);
+write_tile_row($60, 1, 1, %10000001);
+write_tile_row($60, 1, 2, %10111101);
+write_tile_row($60, 1, 3, %10100101);
+write_tile_row($60, 1, 4, %10100101);
+write_tile_row($60, 1, 5, %10111101);
+write_tile_row($60, 1, 6, %10000001);
+write_tile_row($60, 1, 7, %11111111);
+
+// Paint top bar & row 4 with tile 1, rows 1..3 with tile 0
+fill_map_row($70, 0, 1);
+fill_map_row($70, 1, 0);
+fill_map_row($70, 2, 0);
+fill_map_row($70, 3, 0);
+fill_map_row($70, 4, 1);
+
+ppu_init(PPU_EN_BG_SPR, $60, $70, $78);
+set_scroll(0, 0);
+
+// Read pad once and move sprite 0 (with --pad 0x0A = DOWN + RIGHT -> px=52, py=44)
+pad = read_pad();
+if (pad & PAD_RIGHT) != 0 {
+    if px < 192 {
+        px += 4;
+    }
+}
+if (pad & PAD_LEFT) != 0 {
+    if px >= 4 {
+        px -= 4;
+    }
+}
+if (pad & PAD_DOWN) != 0 {
+    if py < 92 {
+        py += 4;
+    }
+}
+if (pad & PAD_UP) != 0 {
+    if py >= 4 {
+        py -= 4;
+    }
+}
+
+set_sprite0($78, px, py, 1, 0);
+beep_p1($80, $80);
+mem_write($10, px);
+mem_write($11, py);
