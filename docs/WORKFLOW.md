@@ -13,7 +13,7 @@ New work from a Claude session arrives as a zip overlay: a zip that contains an 
 
 Rules of thumb
 - Commit before starting a new overlay, so any overlay can be undone with `git checkout .` (changed files) after a bad apply.
-- `.gitignore` keeps build output out (`sim/obj_*`, `sim/parity_out`, generated parity ROMs, `*.bin`, `*.bmp`). Hand-written `.owfc` sources are committed. If `git status` ever lists `obj_` folders, stop.
+- `.gitignore` keeps build output out (`sim/obj_*`, `sim/parity_out`, generated parity ROMs, the kit's `.bin` and `.bmp`, `build/` and the generated Ten 85 art such as `tiles.bin`). Hand-written `.owfc` sources are committed. If `git status` ever lists `obj_` folders, stop.
 - `LF will be replaced by CRLF` warnings are harmless.
 - `dubious ownership`: `git config --global --add safe.directory /mnt/c/Users/Mason/Documents/OQ-85`
 - Push rejected with `fetch first`: `git pull --rebase origin main`, then push again.

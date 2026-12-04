@@ -1,6 +1,7 @@
 // Ten 85 - the table screen (step 4, first picture).
 // Built as:  ten85_art.owsc + ten85_snap.owsc + table.owsc  (OWSC has no include yet; tools/build_ten85.py concatenates).
-// Draws one table state read from RAM arrays: four mats, the two pile tops, the card in hand, labels, a cursor.
+// Draws one table state read from RAM arrays: four mats, the two pile tops, the card in hand, a few labels, score pips
+// and a gold cursor ring around the slot you are about to fill.
 // Tiles come from the cart bank (TILE_HI), the tile map is at MAP_HI, sprites at OAM_HI.
 
 const TILE_HI = $A0;      // tile table $A000-$BFFF, in the cart window
@@ -17,6 +18,9 @@ const K_FACE  = 40;
 const M_EMPTY = 0;
 const M_BACK  = 6;
 const M_FACE  = 12;
+
+const MAT_COL = 13;       // your mat: top-left card at tile (13, 13); the ring needs one free tile all round
+const MAT_ROW = 13;
 
 let st: u8[40];           // slot state per seat (seat * 10 + slot): 0 face down, 1 face up, 2 empty
 let cd: u8[40];           // card value per slot
@@ -175,7 +179,7 @@ fn draw_mat_mini(col0: u8, row0: u8, base: u8) {
     }
 }
 
-// ---- sprites -----------------------------------------------------------------------------
+// ---- sprites (none in use yet; the cursor is a ring of tiles) ----------------------------
 fn clear_sprites() {
     let oi: u8 = 0;
     while oi < 128 {
@@ -184,31 +188,49 @@ fn clear_sprites() {
     }
 }
 
-// the arrow sits in the gap row above the card of slot k (0-9) on your mat (cols 13.., rows 14 and 20)
-fn put_cursor(k: u8) {
-    let r: u8 = 0;
-    let c: u8 = k;
-    if k >= 5 {
-        r = 1;
-        c = k - 5;
-    }
-    let xl: u8 = 116;
-    let xh: u8 = 0;
-    while c > 0 {
-        xl += 40;
-        if xl < 40 {
-            xh = 16;
+// ---- score pips: three discs, the first n filled (first to 3 wins) -------------------------
+fn put_pips(col: u8, row: u8, n: u8) {
+    let pi: u8 = 0;
+    while pi < 3 {
+        if pi < n {
+            put_tile(col + pi, row, T_PIP_ON);
+        } else {
+            put_tile(col + pi, row, T_PIP_OFF);
         }
-        c -= 1;
+        pi += 1;
     }
-    let yy: u8 = 104;
-    if r == 1 {
-        yy = 152;
+}
+
+// ---- cursor ring around slot k (0-9) of your mat: a one-tile border in the gaps around the card ----
+// card (cx, cy) is 4 x 5 tiles; the ring uses ring_t = TL T TR L R BL B BR
+fn put_ring(k: u8) {
+    let rcx: u8 = MAT_COL;
+    let rcy: u8 = MAT_ROW;
+    let rk: u8 = k;
+    if rk >= 5 {
+        rk -= 5;
+        rcy += 6;
     }
-    oam[0] = yy;
-    oam[1] = xl;
-    oam[2] = T_ARROW;
-    oam[3] = xh;
+    while rk > 0 {
+        rcx += 5;
+        rk -= 1;
+    }
+    put_tile(rcx - 1, rcy - 1, ring_t[0]);
+    put_tile(rcx + 4, rcy - 1, ring_t[2]);
+    put_tile(rcx - 1, rcy + 5, ring_t[5]);
+    put_tile(rcx + 4, rcy + 5, ring_t[7]);
+    let ri: u8 = 0;
+    while ri < 4 {
+        put_tile(rcx + ri, rcy - 1, ring_t[1]);
+        put_tile(rcx + ri, rcy + 5, ring_t[6]);
+        ri += 1;
+    }
+    ri = 0;
+    while ri < 5 {
+        put_tile(rcx - 1, rcy + ri, ring_t[3]);
+        put_tile(rcx + 4, rcy + ri, ring_t[4]);
+        ri += 1;
+    }
 }
 
 // ---- boot --------------------------------------------------------------------------------
@@ -232,44 +254,39 @@ while ii < 4 {
     ii += 1;
 }
 
-// mats
-draw_mat_mini(18, 0, 20);      // seat 2, top
-draw_mat_mini(1, 6, 10);       // seat 1, left
-draw_mat_mini(35, 6, 30);      // seat 3, right
-draw_mat_big(13, 14, 0);       // you, bottom centre
+// the three opponents in one row across the top, each with its name and three score pips
+put_text(1, 1, S_BOT1, L_BOT1);
+put_pips(7, 1, sc[1]);
+draw_mat_mini(1, 2, 10);
+put_text(18, 1, S_BOT2, L_BOT2);
+put_pips(24, 1, sc[2]);
+draw_mat_mini(18, 2, 20);
+put_text(35, 1, S_BOT3, L_BOT3);
+put_pips(41, 1, sc[3]);
+draw_mat_mini(35, 2, 30);
 
-// centre: draw pile top, card in hand, discard top
-draw_big(18, 8, K_FACE, SNAP_DRAW_TOP);
-draw_big(23, 8, K_FACE, SNAP_HAND);
-draw_big(28, 8, K_FACE, SNAP_DISC_TOP);
-put_text(18, 7, S_DRAW, L_DRAW);
-put_text(23, 7, S_HAND, L_HAND);
-put_text(28, 7, S_DISCARD, L_DISCARD);
-put_num(19, 13, SNAP_DRAW_N);
-put_num(29, 13, SNAP_DISC_N);
+// caption row above your mat: who, points, whose turn, which round
+put_text(MAT_COL, 10, S_YOU, L_YOU);
+put_pips(MAT_COL + 4, 10, sc[0]);
+put_text(MAT_COL + 15, 10, S_TURN, L_TURN);
+put_text(41, 10, S_ROUND, L_ROUND);
+put_num(47, 10, SNAP_ROUND);
 
-// names and points
-put_text(11, 0, S_BOT2, L_BOT2);
-put_text(11, 2, S_PTS, L_PTS);
-put_num(15, 2, sc[2]);
-put_text(1, 4, S_BOT1, L_BOT1);
-put_text(7, 4, S_PTS, L_PTS);
-put_num(11, 4, sc[1]);
-put_text(35, 4, S_BOT3, L_BOT3);
-put_text(41, 4, S_PTS, L_PTS);
-put_num(45, 4, sc[3]);
-put_text(1, 15, S_YOU, L_YOU);
-put_text(1, 17, S_PTS, L_PTS);
-put_num(5, 17, sc[0]);
-put_text(1, 19, S_ROUND, L_ROUND);
-put_num(7, 19, SNAP_ROUND);
-put_text(1, 21, S_FIRST, L_FIRST);
-put_text(1, 23, S_TURN, L_TURN);
-put_text(38, 15, S_PLACE, L_PLACE);
-put_text(38, 17, S_BACK, L_BACK);
-put_text(1, 1, S_TITLE, L_TITLE);
+// your mat, bottom centre
+draw_mat_big(MAT_COL, MAT_ROW, 0);
 
-put_cursor(SNAP_HAND - 1);
+// the piles on the left, the card in your hand on the right
+draw_big(1, MAT_ROW, K_FACE, SNAP_DRAW_TOP);
+put_text(1, 19, S_DRAW, L_DRAW);
+put_num(2, 20, SNAP_DRAW_N);
+draw_big(7, MAT_ROW, K_FACE, SNAP_DISC_TOP);
+put_text(7, 19, S_DISC, L_DISC);
+put_num(8, 20, SNAP_DISC_N);
+draw_big(41, MAT_ROW, K_FACE, SNAP_HAND);
+put_text(41, 19, S_HAND, L_HAND);
+put_text(41, 22, S_PLACE, L_PLACE);
+
+put_ring(SNAP_HAND - 1);
 mmio_write(R_CTRL, $8C);       // display, background, sprites
 
 asm {

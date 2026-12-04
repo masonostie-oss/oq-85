@@ -19,7 +19,7 @@ Where this disagrees with an older doc, this file wins. Status words: **LOCKED**
 14. **Ten 85 randomness:** 32-bit Galois LFSR (polynomial `$80200003`) with a 16-byte warm-up after seeding. Seeds must come from timing.
 15. **File types:** `.owfc` (assembly), `.owsc` (compiler source), `.inc`, `.bin` (raw development image) and **`.owp` = Ostie Works Program** (games, apps and tools: one extension, the header says which). The `.owp` header layout is written in the Platform Contract (B1); until then programs run as raw images. See `docs/FILES_AND_LANGUAGE_PLAN.md`.
 16. **OWSC is to become a proper, teachable language:** the 1.0 pass (after Ten 85 v0 shows what hurts, before the freeze at A9) is normal operator precedence, `include`, 16-bit arithmetic, multiply/divide/modulo helpers, `for` loops, forward calls. Then the guidebook(s), including a beginner book.
-17. **Ten 85 screen layout (first picture, 2026-12-04):** cards are tiles; the tile table is in the cart window at `$A000`; the map is at `$7000` (64 columns, so `row*64+col`), OAM at `$7800`; the font is ASCII-ordered from the space (tile id = char - 32) so tile 0 is the blank felt; 204 of 256 tiles used. Details: `games/ten85/SCREEN.md`.
+17. **Ten 85 screen layout (first picture, 2026-12-04):** cards are tiles; the tile table is in the cart window at `$A000`; the map is at `$7000` (64 columns, so `row*64+col`), OAM at `$7800`; the font is ASCII-ordered from the space (tile id = char - 32) so tile 0 is the blank felt; 213 of 256 tiles used. Details: `games/ten85/SCREEN.md`.
 
 ## 2. Multiplier block (REV3), LOCKED
 | Addr | Name | Access | Meaning |
