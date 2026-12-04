@@ -33,13 +33,13 @@ while ii < 4 {
 // the three opponents in one row across the top, each with its name and three score pips
 put_text(1, 1, S_BOT1, L_BOT1);
 put_pips(7, 1, scores[1]);
-draw_mat_mini(1, 2, 10);
+draw_mat_mini(1);
 put_text(18, 1, S_BOT2, L_BOT2);
 put_pips(24, 1, scores[2]);
-draw_mat_mini(18, 2, 20);
+draw_mat_mini(2);
 put_text(35, 1, S_BOT3, L_BOT3);
 put_pips(41, 1, scores[3]);
-draw_mat_mini(35, 2, 30);
+draw_mat_mini(3);
 
 // caption row above your mat: who, points, whose turn, which round
 put_text(MAT_COL, 10, S_YOU, L_YOU);
@@ -49,7 +49,7 @@ put_text(41, 10, S_ROUND, L_ROUND);
 put_num(47, 10, SNAP_ROUND);
 
 // your mat, bottom centre
-draw_mat_big(MAT_COL, MAT_ROW, 0);
+draw_mat_big();
 
 // the piles on the left, the card in your hand on the right
 draw_big(1, MAT_ROW, K_FACE, SNAP_DRAW_TOP);
@@ -62,7 +62,8 @@ draw_big(41, MAT_ROW, K_FACE, SNAP_HAND);
 put_text(41, 19, S_HAND, L_HAND);
 put_text(41, 22, S_PLACE, L_PLACE);
 
-put_ring(SNAP_HAND - 1);
+ring_set(1);
+ring_slot(SNAP_HAND - 1);
 mmio_write(R_CTRL, $8C);       // display, background, sprites
 
 asm {

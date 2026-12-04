@@ -381,7 +381,7 @@ vectors = json.loads((ROOT / "games" / "ten85" / "vectors" / "prng.json").read_t
 ok_all = True
 for v in vectors:
     sd = v["seed"]
-    main = (f"let i: u8 = 0;\nlet out: u8[32] @ $0300;\nrng_seed({sd & 255}, {(sd >> 8) & 255}, {(sd >> 16) & 255}, {(sd >> 24) & 255});\n"
+    main = (f"let i: u8 = 0;\nlet out: u8[32] @ $0300;\ns0 = {sd & 255};\ns1 = {(sd >> 8) & 255};\ns2 = {(sd >> 16) & 255};\ns3 = {(sd >> 24) & 255};\nrng_seed();\n"
             "mem_write($10, s0);\nmem_write($11, s1);\nmem_write($12, s2);\nmem_write($13, s3);\nwhile i < 32 { out[i] = rng_byte(); i += 1; }\n")
     e = orun(prng_src + main, 700000)
     st = e.mem[0x10] | e.mem[0x11] << 8 | e.mem[0x12] << 16 | e.mem[0x13] << 24

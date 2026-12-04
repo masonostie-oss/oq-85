@@ -24,7 +24,11 @@ nlog = 0;
 log_over = 0;
 
 if mode == 3 {
-    rng_seed(inp[9], inp[10], inp[11], inp[12]);
+    s0 = inp[9];
+    s1 = inp[10];
+    s2 = inp[11];
+    s3 = inp[12];
+    rng_seed();
     deal();
     play_match(inp[6]);
 } else {

@@ -281,6 +281,7 @@ STRINGS = [
     ("DRAW", "DRAW"), ("DISC", "DISC"), ("HAND", "IN HAND"), ("ROUND", "ROUND"),
     ("TURN", "YOUR TURN"), ("PLACE", "A PLACE"),
     ("LAST", "LAST"), ("FLIP", "FLIP"), ("FIN", "FINISHED"), ("ROVER", "ROUND OVER"), ("WINS", "WINS"),
+    ("TITLE", "TEN 85"), ("PRESSA", "PRESS A"), ("WIN", "YOU WIN"),
 ]
 
 def emit_owsc(T, ids, big_tpl, big_glyph, big_badge, mini_tpl, mini_mid):

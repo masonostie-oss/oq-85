@@ -64,15 +64,18 @@ class Screen:
         for i in range(3):
             self.m[row][col + i] = IDS["T_PIP_ON"] if i < min(n, 3) else IDS["T_PIP_OFF"]
 
-    def ring(self, k):
-        r, c = divmod(k, 5)
-        cx, cy = 13 + 5 * c, 13 + 6 * r
+    def ring_at(self, cx, cy):
+        """The gold ring round a 4 x 5 card whose top-left tile is (cx, cy)."""
         R = IDS["RING"]
         self.m[cy - 1][cx - 1], self.m[cy - 1][cx + 4], self.m[cy + 5][cx - 1], self.m[cy + 5][cx + 4] = R[0], R[2], R[5], R[7]
         for i in range(4):
             self.m[cy - 1][cx + i], self.m[cy + 5][cx + i] = R[1], R[6]
         for i in range(5):
             self.m[cy + i][cx - 1], self.m[cy + i][cx + 4] = R[3], R[4]
+
+    def ring(self, k):
+        r, c = divmod(k, 5)
+        self.ring_at(13 + 5 * c, 13 + 6 * r)
 
     def blank(self, col, row, w, h):
         for y in range(h):
@@ -120,6 +123,45 @@ def live_map(f, c, scores, rnd, draw, disc, last=None, banner=None, over=False):
         s.text(28, 10, "ROUND OVER")
     if banner:
         s.blank(28, 10, 12, 1); s.text(28, 10, banner)
+    return s.m
+
+
+def play_map(f, c, scores, rnd, draw, disc, mover, panel, ring=None, caption=None, hint=False):
+    """Play mode (games/ten85/ui/play.owsc).  The draw pile shows its top card (rules: both tops face up).
+    panel: ("turn",) = YOUR TURN | ("hand", card, ask) = IN HAND with the card, and A PLACE if ask | ("last", first, src, won)
+    ring: ("pile", 0 draw / 1 discard) or ("slot", k) or None.  caption: text in the caption row (ROUND OVER, a winner);
+    hint: PRESS A under it.  mover: the seat that has the > marker."""
+    s = Screen()
+    for seat in range(4):
+        s.text(NAME_COL[seat], NAME_ROW[seat], NAMES[seat]); s.pips(PIP_COL[seat], NAME_ROW[seat], scores[seat])
+        if seat == 0:
+            s.mat(13, 13, 0, f, c, True)
+        else:
+            s.mat(MINI_COL[seat], 2, seat, f, c, False)
+    s.text(41, 10, "ROUND"); s.num(47, 10, rnd)
+    s.big(1, 13, FACE if draw else EMPTY, draw[-1] if draw else 0); s.text(1, 19, "DRAW"); s.num(2, 20, len(draw))
+    s.big(7, 13, FACE if disc else EMPTY, disc[-1] if disc else 0); s.text(7, 19, "DISC"); s.num(8, 20, len(disc))
+    if panel[0] == "turn":
+        s.text(41, 12, "YOUR TURN")
+    elif panel[0] == "hand":
+        s.text(41, 12, "IN HAND"); s.big(41, 13, FACE, panel[1])
+        if panel[2]:
+            s.text(41, 22, "A PLACE")
+    else:
+        _, first, src, won = panel
+        s.text(41, 12, "LAST"); s.big(41, 13, FACE, first); s.text(41, 19, ["DRAW", "DISC", "FLIP"][src])
+        if won:
+            s.text(41, 21, "FINISHED")
+    s.m[NAME_ROW[mover]][NAME_COL[mover] - 1] = ord(">") - 32
+    if ring is not None:
+        if ring[0] == "pile":
+            s.ring_at(1 if ring[1] == 0 else 7, 13)
+        else:
+            s.ring(ring[1])
+    if caption:
+        s.text(28, 10, caption)
+    if hint:
+        s.text(28, 12, "PRESS A")
     return s.m
 
 

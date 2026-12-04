@@ -91,9 +91,10 @@ class Game:
         was, h = g.f[p][k], g.c[p][k]
         g.c[p][k], g.f[p][k] = card, U
         return h if was == D else None
-    def turn(g, p, src=None, pick=None):
+    def turn(g, p, src=None, pick=None, flip=None):
         """Returns (src, steps, won) or None if the round is void (both piles empty).
-        pick(slots) chooses a wild's slot; default is the lowest slot."""
+        pick(slots) chooses a wild's slot; default is the lowest slot.  flip = which hidden slot a flip lifts out
+        (default: the lowest; ignored if that slot is not hidden)."""
         if not g.draw:
             if not g.disc: return None
             g.draw, g.disc = g.disc, []; g.shuffle(g.draw)
@@ -101,9 +102,11 @@ class Game:
         if src == SRC_DRAW: focus = g.draw.pop()
         elif src == SRC_DISC: focus = g.disc.pop()
         else:
-            k = g.f[p].index(D); focus = g.c[p][k]; g.f[p][k], g.c[p][k] = E, None
+            k = g.f[p].index(D) if flip is None or g.f[p][flip] != D else flip
+            focus = g.c[p][k]; g.f[p][k], g.c[p][k] = E, None
         steps = 0
         while True:
+            g.hand = focus          # the card in hand (for a pick callback and for screens)
             if focus in (JOKER, JACK): g.disc.append(focus); return (src, steps, 0)
             if focus in (QUEEN, KING):
                 slots = [k for k in range(10) if g.f[p][k] == D] or [k for k in range(10) if g.f[p][k] == E]

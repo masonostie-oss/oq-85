@@ -20,13 +20,16 @@ let dr: u8[54];           // draw pile, top = dr[dn - 1]
 let ds: u8[54];           // discard pile, top = ds[sn - 1]
 let dn: u8 = 0;
 let sn: u8 = 0;
-let pick_slot: u8 = 255;  // test hook: where a wild goes if that slot is a legal choice (NONE = the lowest)
+let pick_slot: u8 = 255;  // where the next Queen or King goes if that slot is a legal choice (NONE = the lowest); a player sets it
+let flip_pick: u8 = 255;  // which hidden slot a flip lifts out, if that slot is hidden (NONE = the lowest); a player sets it
 let deal_trim: u8 = 255;  // test hook: the next deal keeps only this many cards in the draw pile (NONE = all), then resets
 
 let t_src: u8 = 0;        // result of the last turn
 let t_steps: u8 = 0;
 let t_won: u8 = 0;
 let t_first: u8 = 0;       // the card the turn started with (for the screen)
+let t_focus: u8 = 0;       // the card in hand during a turn
+let t_slot: u8 = 255;      // the slot the last move changed (NONE = none)
 
 let lga: u8[256];         // turn log: seat | source << 2 | won << 4, and steps
 let lgb: u8[256];
@@ -47,13 +50,13 @@ let r_cyc: u8[60];
 let r_void: u8[60];
 let r_logn: u8[60];
 
-fn log_add(p: u8, src: u8, steps: u8, won: u8) {
+fn log_add(p: u8) {      // logs the turn just played (t_src, t_steps, t_won)
     if nlog == 255 {
         log_over = 1;
         return;
     }
-    lga[nlog] = p | (src << 2) | (won << 4);
-    lgb[nlog] = steps;
+    lga[nlog] = p | (t_src << 2) | (t_won << 4);
+    lgb[nlog] = t_steps;
     nlog += 1;
 }
 
@@ -238,15 +241,25 @@ fn place(base: u8, k: u8, card: u8) -> u8 {
     return NONE;
 }
 
-// One turn for seat p.  srcarg = NONE lets the bot choose.  Returns 1 if the round is void (both piles empty),
-// else 0 with t_src, t_steps, t_won set.
-fn turn(p: u8, srcarg: u8) -> u8 {
+// A turn comes in three parts so a screen can show it step by step and a player can decide in the middle:
+//   turn_prep()          start of the turn: both piles empty -> the round is void (returns 1); draw pile empty -> the
+//                        discard pile is shuffled into a new draw pile
+//   turn_begin(p, src)   take the card (src = NONE lets the bot choose); it is now in hand (t_focus)
+//   turn_step(p)         place the card in hand; returns 1 when the turn is over, 0 when another card is now in hand
+// turn(p, src) is all three in a row (the bots, the tests).  Choices a player makes are passed in two globals:
+// flip_pick (which hidden slot a flip lifts out) and pick_slot (where the next Queen or King goes); NONE = the lowest.
+// The slot the last move changed is in t_slot (NONE if none) so the screen can redraw just that one.
+fn turn_prep() -> u8 {
     if dn == 0 {
         if sn == 0 {
             return 1;
         }
         reshuffle();
     }
+    return 0;
+}
+
+fn turn_begin(p: u8, srcarg: u8) {
     let base: u8 = (p << 3) + (p << 1);
     let src: u8 = srcarg;
     if src == NONE {
@@ -255,60 +268,85 @@ fn turn(p: u8, srcarg: u8) -> u8 {
     t_src = src;
     t_steps = 0;
     t_won = 0;
-    let focus: u8 = 0;
+    t_slot = NONE;
     let fk: u8 = 0;
-    let nxt: u8 = 0;
-    let swap: u8 = 0;
     if src == SRC_DRAW {
         dn -= 1;
-        focus = dr[dn];
+        t_focus = dr[dn];
     } else if src == SRC_DISC {
         sn -= 1;
-        focus = ds[sn];
+        t_focus = ds[sn];
     } else {
         fk = first_slot(base, SL_HID);
-        focus = cs[base + fk];
+        if flip_pick != NONE {
+            if fs[base + flip_pick] == SL_HID {
+                fk = flip_pick;
+            }
+        }
+        t_focus = cs[base + fk];
         fs[base + fk] = SL_EMP;
         cs[base + fk] = NONE;
+        t_slot = fk;
     }
-    t_first = focus;
-    while 1 {
-        if focus == 0 || focus == 11 {
-            ds[sn] = focus;
-            sn += 1;
-            return 0;
-        }
-        if focus >= 12 {
-            fk = wild_slot(base);
-            nxt = place(base, fk, focus);
-        } else {
-            fk = focus - 1;
-            if fs[base + fk] == SL_UP {
-                if cs[base + fk] >= 12 {
-                    swap = cs[base + fk];
-                    cs[base + fk] = focus;
-                    focus = swap;
-                    continue;
-                }
-                ds[sn] = focus;
-                sn += 1;
+    t_first = t_focus;
+}
+
+fn turn_step(p: u8) -> u8 {
+    let base: u8 = (p << 3) + (p << 1);
+    let focus: u8 = t_focus;
+    let fk: u8 = 0;
+    let nxt: u8 = 0;
+    t_slot = NONE;
+    if focus == 0 || focus == 11 {
+        ds[sn] = focus;
+        sn += 1;
+        return 1;
+    }
+    if focus >= 12 {
+        fk = wild_slot(base);
+        nxt = place(base, fk, focus);
+    } else {
+        fk = focus - 1;
+        if fs[base + fk] == SL_UP {
+            if cs[base + fk] >= 12 {
+                t_focus = cs[base + fk];      // bump: the number goes in, the wild comes out
+                cs[base + fk] = focus;
+                t_slot = fk;
                 return 0;
             }
-            nxt = place(base, fk, focus);
+            ds[sn] = focus;
+            sn += 1;
+            return 1;
         }
-        t_steps += 1;
-        if complete(base) != 0 {
-            if nxt != NONE {
-                ds[sn] = nxt;
-                sn += 1;
-            }
-            t_won = 1;
-            return 0;
+        nxt = place(base, fk, focus);
+    }
+    t_slot = fk;
+    t_steps += 1;
+    if complete(base) != 0 {
+        if nxt != NONE {
+            ds[sn] = nxt;
+            sn += 1;
         }
-        if nxt == NONE {
-            return 0;
-        }
-        focus = nxt;
+        t_won = 1;
+        return 1;
+    }
+    if nxt == NONE {
+        return 1;
+    }
+    t_focus = nxt;
+    return 0;
+}
+
+// One whole turn for seat p.  srcarg = NONE lets the bot choose.  Returns 1 if the round is void (both piles empty),
+// else 0 with t_src, t_steps, t_won set.
+fn turn(p: u8, srcarg: u8) -> u8 {
+    if turn_prep() != 0 {
+        return 1;
+    }
+    turn_begin(p, srcarg);
+    let tdone: u8 = 0;
+    while tdone == 0 {
+        tdone = turn_step(p);
     }
     return 0;
 }
@@ -346,7 +384,7 @@ fn play_round(starter: u8) {
                 rd_cychi = cych;
                 return;
             }
-            log_add(who, t_src, t_steps, t_won);
+            log_add(who);
             if t_won != 0 {
                 rd_win = 1 << who;
                 u2 = u + 1;
@@ -359,7 +397,7 @@ fn play_round(starter: u8) {
                     if rv != 0 {
                         break;
                     }
-                    log_add(who, t_src, t_steps, t_won);
+                    log_add(who);
                     if t_won != 0 {
                         rd_win |= 1 << who;
                     }

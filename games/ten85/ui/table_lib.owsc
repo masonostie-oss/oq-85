@@ -134,51 +134,6 @@ fn draw_mini(col: u8, row: u8, kind: u8, rank: u8) {
     }
 }
 
-// a mat of ten slots, 5 x 2.  base = seat * 10
-fn draw_mat_big(col0: u8, row0: u8, base: u8) {
-    let s: u8 = 0;
-    let cx: u8 = col0;
-    let cy: u8 = row0;
-    while s < 10 {
-        let state: u8 = fs[base + s];
-        if state == 1 {
-            draw_big(cx, cy, K_FACE, cs[base + s]);
-        } else if state == 0 {
-            draw_big(cx, cy, K_BACK, s + 1);
-        } else {
-            draw_big(cx, cy, K_EMPTY, 0);
-        }
-        s += 1;
-        cx += 5;
-        if s == 5 {
-            cx = col0;
-            cy += 6;
-        }
-    }
-}
-
-fn draw_mat_mini(col0: u8, row0: u8, base: u8) {
-    let ms: u8 = 0;
-    let mcx: u8 = col0;
-    let mcy: u8 = row0;
-    while ms < 10 {
-        let mstate: u8 = fs[base + ms];
-        if mstate == 1 {
-            draw_mini(mcx, mcy, M_FACE, cs[base + ms]);
-        } else if mstate == 0 {
-            draw_mini(mcx, mcy, M_BACK, 0);
-        } else {
-            draw_mini(mcx, mcy, M_EMPTY, 0);
-        }
-        ms += 1;
-        mcx += 3;
-        if ms == 5 {
-            mcx = col0;
-            mcy += 4;
-        }
-    }
-}
-
 // ---- sprites (none in use yet; the cursor is a ring of tiles) ----------------------------
 fn clear_sprites() {
     let oi: u8 = 0;
@@ -201,35 +156,112 @@ fn put_pips(col: u8, row: u8, n: u8) {
     }
 }
 
-// ---- cursor ring around slot k (0-9) of your mat: a one-tile border in the gaps around the card ----
-// card (cx, cy) is 4 x 5 tiles; the ring uses ring_t = TL T TR L R BL B BR
-fn put_ring(k: u8) {
-    let rcx: u8 = MAT_COL;
-    let rcy: u8 = MAT_ROW;
-    let rk: u8 = k;
-    if rk >= 5 {
-        rk -= 5;
-        rcy += 6;
+// ---- cursor ring: a one-tile border in the gaps around a 4 x 5 card at (cx, cy); ring_t = TL T TR L R BL B BR
+// ring_set(1) loads the ring tiles into rt, ring_set(0) loads felt: the next ring_card / ring_slot draws or erases.
+// (Parameters are scarce, 64 bytes for the whole program, so what to draw is state, not an argument.)
+let rt: u8[8];
+fn ring_set(on: u8) {
+    let ru: u8 = 0;
+    while ru < 8 {
+        if on != 0 {
+            rt[ru] = ring_t[ru];
+        } else {
+            rt[ru] = 0;
+        }
+        ru += 1;
     }
-    while rk > 0 {
-        rcx += 5;
-        rk -= 1;
-    }
-    put_tile(rcx - 1, rcy - 1, ring_t[0]);
-    put_tile(rcx + 4, rcy - 1, ring_t[2]);
-    put_tile(rcx - 1, rcy + 5, ring_t[5]);
-    put_tile(rcx + 4, rcy + 5, ring_t[7]);
+}
+
+fn ring_card(cx: u8, cy: u8) {
+    put_tile(cx - 1, cy - 1, rt[0]);
+    put_tile(cx + 4, cy - 1, rt[2]);
+    put_tile(cx - 1, cy + 5, rt[5]);
+    put_tile(cx + 4, cy + 5, rt[7]);
     let ri: u8 = 0;
     while ri < 4 {
-        put_tile(rcx + ri, rcy - 1, ring_t[1]);
-        put_tile(rcx + ri, rcy + 5, ring_t[6]);
+        put_tile(cx + ri, cy - 1, rt[1]);
+        put_tile(cx + ri, cy + 5, rt[6]);
         ri += 1;
     }
     ri = 0;
     while ri < 5 {
-        put_tile(rcx - 1, rcy + ri, ring_t[3]);
-        put_tile(rcx + 4, rcy + ri, ring_t[4]);
+        put_tile(cx - 1, cy + ri, rt[3]);
+        put_tile(cx + 4, cy + ri, rt[4]);
         ri += 1;
+    }
+}
+
+// where slot k (0-9) of your mat is: sl_col, sl_row = its top-left tile
+let sl_col: u8 = 0;
+let sl_row: u8 = 0;
+fn slot_pos(k: u8) {
+    let sq: u8 = k;
+    sl_col = MAT_COL;
+    sl_row = MAT_ROW;
+    if sq >= 5 {
+        sq -= 5;
+        sl_row += 6;
+    }
+    while sq > 0 {
+        sl_col += 5;
+        sq -= 1;
+    }
+}
+
+fn ring_slot(k: u8) {
+    slot_pos(k);
+    ring_card(sl_col, sl_row);
+}
+
+// redraw one slot of your mat (seat 0), and the whole mat
+fn draw_slot_big(k: u8) {
+    slot_pos(k);
+    if fs[k] == 1 {
+        draw_big(sl_col, sl_row, K_FACE, cs[k]);
+    } else if fs[k] == 0 {
+        draw_big(sl_col, sl_row, K_BACK, k + 1);
+    } else {
+        draw_big(sl_col, sl_row, K_EMPTY, 0);
+    }
+}
+
+fn draw_mat_big() {
+    let mb: u8 = 0;
+    while mb < 10 {
+        draw_slot_big(mb);
+        mb += 1;
+    }
+}
+
+// the three opponents' mini mats sit in one row: seat 1, 2, 3 at these columns, row 2.  Slot k of seat `seat`:
+data mini_col = [0, 1, 18, 35];
+fn draw_slot_mini(seat: u8, k: u8) {
+    let qc: u8 = mini_col[seat];
+    let qr: u8 = 2;
+    let qk: u8 = k;
+    let qb: u8 = (seat << 3) + (seat << 1);
+    if qk >= 5 {
+        qk -= 5;
+        qr += 4;
+    }
+    while qk > 0 {
+        qc += 3;
+        qk -= 1;
+    }
+    if fs[qb + k] == 1 {
+        draw_mini(qc, qr, M_FACE, cs[qb + k]);
+    } else if fs[qb + k] == 0 {
+        draw_mini(qc, qr, M_BACK, 0);
+    } else {
+        draw_mini(qc, qr, M_EMPTY, 0);
+    }
+}
+
+fn draw_mat_mini(seat: u8) {
+    let mm: u8 = 0;
+    while mm < 10 {
+        draw_slot_mini(seat, mm);
+        mm += 1;
     }
 }
 

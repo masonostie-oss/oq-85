@@ -30,12 +30,9 @@ fn rng_byte() -> u8 {
     return s0;
 }
 
-fn rng_seed(a: u8, b: u8, c: u8, d: u8) {
-    s0 = a;
-    s1 = b;
-    s2 = c;
-    s3 = d;
-    if (a | b | c | d) == 0 {
+// the four seed bytes are in s0..s3 before the call (parameters are scarce: 64 bytes for a whole program)
+fn rng_seed() {
+    if (s0 | s1 | s2 | s3) == 0 {
         s0 = $E1;
         s1 = $AC;
         s2 = $E1;

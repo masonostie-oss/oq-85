@@ -1,0 +1,105 @@
+// Ten 85 - what the table shows besides the mats: seat positions, names, the mover marker, both piles, the "LAST" panel,
+// a line of text in the caption row, and the whole picture.  Shared by watch.owsc (bots only) and play.owsc (you and 3 bots).
+// The includer declares, before including this file:  let round_no: u8;  let draw_up: u8;
+// (draw_up = 1 shows the draw pile's top card face up, as the rules say; 0 shows a card back.)
+data name_col = [13, 1, 18, 35];   // name label; the score pips follow
+data name_row = [10, 1, 1, 1];
+data pip_col  = [17, 7, 24, 41];
+data name_off = [S_YOU, S_BOT1, S_BOT2, S_BOT3];
+data name_len = [L_YOU, L_BOT1, L_BOT2, L_BOT3];
+
+fn halt() {
+    while 1 {
+        asm { wai };
+    }
+}
+
+fn pause(n: u8) {
+    let pn: u8 = n;
+    while pn != 0 {
+        wait_vblank();
+        pn -= 1;
+    }
+}
+
+fn draw_mat_seat(seat: u8) {
+    if seat == 0 {
+        draw_mat_big();
+    } else {
+        draw_mat_mini(seat);
+    }
+}
+
+fn draw_name(seat: u8) {
+    put_text(name_col[seat], name_row[seat], name_off[seat], name_len[seat]);
+    put_pips(pip_col[seat], name_row[seat], scores[seat]);
+}
+
+// a ">" in front of the name of the seat that just moved (255 = nobody)
+fn draw_marker(seat: u8) {
+    let mi: u8 = 0;
+    while mi < 4 {
+        put_tile(name_col[mi] - 1, name_row[mi], 0);
+        mi += 1;
+    }
+    if seat != 255 {
+        put_tile(name_col[seat] - 1, name_row[seat], 30);
+    }
+}
+
+fn draw_piles() {
+    if dn != 0 {
+        if draw_up != 0 {
+            draw_big(1, 13, K_FACE, dr[dn - 1]);
+        } else {
+            draw_big(1, 13, K_BACK, 0);
+        }
+    } else {
+        draw_big(1, 13, K_EMPTY, 0);
+    }
+    put_text(1, 19, S_DRAW, L_DRAW);
+    put_num(2, 20, dn);
+    if sn != 0 {
+        draw_big(7, 13, K_FACE, ds[sn - 1]);
+    } else {
+        draw_big(7, 13, K_EMPTY, 0);
+    }
+    put_text(7, 19, S_DISC, L_DISC);
+    put_num(8, 20, sn);
+}
+
+// the card the last turn started with, where it came from, and whether the turn finished the mat
+fn draw_last() {
+    clear_rect(41, 12, 9, 11);
+    put_text(41, 12, S_LAST, L_LAST);
+    draw_big(41, 13, K_FACE, t_first);
+    if t_src == SRC_DRAW {
+        put_text(41, 19, S_DRAW, L_DRAW);
+    } else if t_src == SRC_DISC {
+        put_text(41, 19, S_DISC, L_DISC);
+    } else {
+        put_text(41, 19, S_FLIP, L_FLIP);
+    }
+    if t_won != 0 {
+        put_text(41, 21, S_FIN, L_FIN);
+    }
+}
+
+fn say(off: u8, len: u8) {
+    clear_rect(28, 10, 12, 1);
+    put_text(28, 10, off, len);
+}
+
+fn draw_all() {
+    clear_map();
+    let da: u8 = 0;
+    while da < np {
+        draw_name(da);
+        draw_mat_seat(da);
+        da += 1;
+    }
+    put_text(41, 10, S_ROUND, L_ROUND);
+    put_num(47, 10, round_no);
+    draw_piles();
+}
+
