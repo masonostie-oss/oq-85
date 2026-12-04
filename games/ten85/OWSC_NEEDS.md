@@ -1,6 +1,6 @@
 # What OWSC needed for the Ten 85 engine, and what is done (2026-12-04)
 
-Everything on the original list is done and tested (`tools/test_toolchain.py`, 93 checks); see `docs/OWSC_REFERENCE.md`.
+Everything on the original list is done and tested (`tools/test_toolchain.py`); see `docs/OWSC_REFERENCE.md`.
 
 | # | Need | Result |
 |---|---|---|
@@ -10,7 +10,10 @@ Everything on the original list is done and tested (`tools/test_toolchain.py`, 9
 | 4 | Named variables in `asm { }` | `@name` for variables, arrays, constants, data and functions, `@name+1` |
 | 5 | Constant tables in ROM | `data t = [..]`, `data s = "text"`, `data b = incbin("file")`; assembler `.incbin` |
 | 6 | Temporaries that collide in deep expressions | fixed by moving temporaries and call arguments to the stack; nested calls in arguments and conditions now work |
-| 7 | Headless test harness | **still to do**: run a compiled program in the emulator and compare RAM with `vectors/` (the test suite already does this for the random numbers) |
+| 7 | Headless test harness | **done 2026-12-04**: `tools/ten85_harness.py` pokes a position into emulator RAM, runs the engine to halt and compares the log, winners and final position with `vectors/`; compiler `--map` gives it the array addresses |
+| 8 | `include` | **done 2026-12-04**: `include "file";`, relative, once-only, file and line in errors |
+| 9 | **Zero-page locals overlay** | **done 2026-12-04**: locals live in a shared area above the globals; a function sits above all its callers, siblings share bytes. Engine: 67 -> 50 of 80 bytes; the table screen needs 10, so both fit one program (about 51 of 80) |
+| 10 | `u16` and multiply | not needed by the engine so far (all counts fit in 8 bits; the only 16-bit thing, the 400-cycle round limit, is two bytes by hand) |
 
 Also found and fixed while doing this: `a - b - c` was evaluated right to left; branches reach only 128 bytes, so every loop body over about 60 instructions failed to assemble (now `jra`, a short or long jump); the old tokenizer rejected any `.` or odd character inside an `asm` block, including in comments.
 

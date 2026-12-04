@@ -9,8 +9,7 @@ and writes the OWSC glue the screen program needs.
 
 Outputs
   tiles.bin           8192 bytes, the tile table (goes in the cart bank, 256-byte aligned; generated, not committed)
-  ten85_art.owsc      constants and data tables (tile ids, palette, strings); concatenated in
-                      front of the program source at build time (OWSC has no include yet)
+  ten85_art.owsc      constants and data tables (tile ids, palette, strings); pulled in by the programs with include
   tilesheet.png       all tiles, 4x, for looking at
 Tile ids 0..58 are the font, in ASCII order from the space (id = ASCII - 32), so id 0 is the
 blank felt tile and text is "tile = char - 32".
@@ -281,6 +280,7 @@ STRINGS = [
     ("YOU", "YOU"), ("BOT1", "BOT 1"), ("BOT2", "BOT 2"), ("BOT3", "BOT 3"),
     ("DRAW", "DRAW"), ("DISC", "DISC"), ("HAND", "IN HAND"), ("ROUND", "ROUND"),
     ("TURN", "YOUR TURN"), ("PLACE", "A PLACE"),
+    ("LAST", "LAST"), ("FLIP", "FLIP"), ("FIN", "FINISHED"), ("ROVER", "ROUND OVER"), ("WINS", "WINS"),
 ]
 
 def emit_owsc(T, ids, big_tpl, big_glyph, big_badge, mini_tpl, mini_mid):

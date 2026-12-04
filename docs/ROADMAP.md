@@ -16,15 +16,15 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 | A4 (part) | Ten 85 rules v1 frozen, reference engine, test vectors | `games/ten85/` |
 | Repo | All of the above committed and pushed (`de1697e`); `.gitignore` fixed so hand-written ROM sources are kept | |
 
-**We are here:** Ten 85 build path steps 3 and 4 are being done in the other order: **the static table screen is done** (first picture, `docs/ten85_table_first_picture.png`; drawn by an OWSC program on the emulator, tiles read from the cart window, checked pixel for pixel against an independent Python drawing). Still to do: the rules engine in OWSC. The rules are frozen, the oracle exists and **the OWSC compiler now expresses the engine** (A1 done, see `docs/OWSC_REFERENCE.md`); the random numbers are already written in OWSC and match all 6 frozen vectors. Next: the rules engine in OWSC (deck, deal, turn, bots), then a headless comparison against the rounds, matches and unit vectors.
+**We are here:** Ten 85 build path steps 3 and 4 are being done in the other order: **the static table screen is done** (first picture, `docs/ten85_table_first_picture.png`; drawn by an OWSC program on the emulator, tiles read from the cart window, checked pixel for pixel against an independent Python drawing). **The rules engine in OWSC is done and matches the host engine** (see `games/ten85/ENGINE.md`): all frozen vectors, 300 fresh random rounds and 15 matches, and 18 of 18 deliberate breakages caught. **The compiler's zero-page locals overlay is done**, and **watch mode runs: four bots play a whole match on the table screen** (`games/ten85/SCREEN.md`, `tools/test_ten85_watch.py`; the screen and the engine state match the host engine and an independent screen model pixel for pixel). Next: the cursor and the first playable turn (your seat takes input), then sound.
 
 ## Track A: build
 | Step | What | Notes |
 |---|---|---|
-| A1 | ~~Phase 3 minimum, driven by Ten 85~~ **done 2026-12-04** | `docs/OWSC_REFERENCE.md` |
+| A1 | ~~Phase 3 minimum, driven by Ten 85~~ **done 2026-12-04**, plus `include`, the symbol map and the zero-page locals overlay | `docs/OWSC_REFERENCE.md` |
 | A2 | **Tools to see and hear:** frame PNG dump; emulator audio and an audio hash in the parity trace; WAV render | today only the PSG registers are compared |
 | A3 | **Hardware demo:** scrolling, 8 sprites on a line plus overflow, sound, palette change, tiles drawn from the cart bank | human check by eye and ear |
-| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC random numbers (done) -> **static UI (done)** -> OWSC engine -> headless comparison with vectors -> interaction -> bots -> sound | first real program |
+| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC random numbers (done) -> **static UI (done)** -> **OWSC engine and headless comparison with vectors (done, bots included)** -> **engine + screen together: watch mode (done)** -> interaction (next) -> sound | first real program |
 | A5 | **REV3 packages 2 and 3,** with lessons from A3 and A4: `PAD_STATE2` and `PAD_STATE3`, timer, multiplier with MAC accumulate, palette banks, attribute map; mutation run; update the SoC map page | SPI is cancelled |
 | A6 | **Mapper and card model** in the emulator and testbench | needed for saves, run-in-place, suspend, tile fetch from the window |
 | A7 | **Link harness** (two emulators) and slave-mode parity | gates two-player |

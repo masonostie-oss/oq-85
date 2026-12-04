@@ -1,0 +1,128 @@
+"""An independent Python model of the Ten 85 table screen: given a game state it builds the 64 x 32 tile map the
+OWSC programs should have drawn (games/ten85/ui/table.owsc and watch.owsc), and composes the 400 x 200 picture from
+the tile table and palette.  It shares nothing with the OWSC code except the tile art (art/gen_art.py), so a
+matching screen means the OWSC drawing code does what this model says.
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "games" / "ten85" / "art"))
+import gen_art  # noqa: E402
+
+T, IDS, BIG_TPL, BIG_GLYPH, BIG_BADGE, MINI_TPL, MINI_MID = gen_art.build()
+EMPTY, BACK, FACE = 0, 1, 2
+NAMES = ["YOU", "BOT 1", "BOT 2", "BOT 3"]
+NAME_COL, NAME_ROW, PIP_COL = [13, 1, 18, 35], [10, 1, 1, 1], [17, 7, 24, 41]
+MINI_COL = [None, 1, 18, 35]
+
+
+class Screen:
+    def __init__(self):
+        self.m = [[0] * 64 for _ in range(32)]
+
+    def big(self, col, row, kind, rank):
+        for y in range(5):
+            for x in range(4):
+                if kind == FACE:
+                    t = BIG_GLYPH[rank * 6 + (y - 1) * 2 + (x - 1)] if 1 <= y <= 3 and 1 <= x <= 2 else BIG_TPL["face"][y * 4 + x]
+                elif kind == BACK:
+                    t = BIG_BADGE[(rank - 1) * 2 + (x - 1)] if (y == 2 and 1 <= x <= 2 and rank != 0) else BIG_TPL["back"][y * 4 + x]
+                else:
+                    t = BIG_TPL["empty"][y * 4 + x]
+                self.m[row + y][col + x] = t
+
+    def mini(self, col, row, kind, rank):
+        for y in range(3):
+            for x in range(2):
+                if kind == FACE:
+                    t = MINI_MID[rank * 2 + x] if y == 1 else MINI_TPL["face"][y * 2 + x]
+                else:
+                    t = MINI_TPL["back" if kind == BACK else "empty"][y * 2 + x]
+                self.m[row + y][col + x] = t
+
+    def mat(self, col0, row0, seat, f, c, big):
+        for s in range(10):
+            kind = [BACK, FACE, EMPTY][f[seat * 10 + s]]
+            card = c[seat * 10 + s]
+            if big:
+                self.big(col0 + (s % 5) * 5, row0 + (s // 5) * 6, kind, card if kind == FACE else s + 1)
+            else:
+                self.mini(col0 + (s % 5) * 3, row0 + (s // 5) * 4, kind, card if kind == FACE else 0)
+
+    def text(self, col, row, s):
+        for i, ch in enumerate(s):
+            self.m[row][col + i] = ord(ch) - 32
+
+    def num(self, col, row, n):
+        if n >= 10:
+            self.m[row][col], self.m[row][col + 1] = n // 10 + 16, n % 10 + 16
+        else:
+            self.m[row][col], self.m[row][col + 1] = n + 16, 0
+
+    def pips(self, col, row, n):
+        for i in range(3):
+            self.m[row][col + i] = IDS["T_PIP_ON"] if i < min(n, 3) else IDS["T_PIP_OFF"]
+
+    def ring(self, k):
+        r, c = divmod(k, 5)
+        cx, cy = 13 + 5 * c, 13 + 6 * r
+        R = IDS["RING"]
+        self.m[cy - 1][cx - 1], self.m[cy - 1][cx + 4], self.m[cy + 5][cx - 1], self.m[cy + 5][cx + 4] = R[0], R[2], R[5], R[7]
+        for i in range(4):
+            self.m[cy - 1][cx + i], self.m[cy + 5][cx + i] = R[1], R[6]
+        for i in range(5):
+            self.m[cy + i][cx - 1], self.m[cy + i][cx + 4] = R[3], R[4]
+
+    def blank(self, col, row, w, h):
+        for y in range(h):
+            for x in range(w):
+                self.m[row + y][col + x] = 0
+
+
+def static_map(S):
+    """The first picture (games/ten85/art/gen_snapshot.py state S)."""
+    s = Screen()
+    sc = S["scores"]
+    for seat in (1, 2, 3):
+        s.text(NAME_COL[seat], 1, NAMES[seat]); s.pips(PIP_COL[seat], 1, sc[seat])
+        s.mat(MINI_COL[seat], 2, seat, S["f"], S["c"], False)
+    s.text(13, 10, "YOU"); s.pips(17, 10, sc[0]); s.text(28, 10, "YOUR TURN"); s.text(41, 10, "ROUND"); s.num(47, 10, S["round"])
+    s.mat(13, 13, 0, S["f"], S["c"], True)
+    s.big(1, 13, FACE, S["draw_top"]); s.text(1, 19, "DRAW"); s.num(2, 20, S["draw_n"])
+    s.big(7, 13, FACE, S["disc_top"]); s.text(7, 19, "DISC"); s.num(8, 20, S["disc_n"])
+    s.big(41, 13, FACE, S["hand"]); s.text(41, 19, "IN HAND"); s.text(41, 22, "A PLACE")
+    s.ring(S["hand"] - 1)
+    return s.m
+
+
+def live_map(f, c, scores, rnd, draw, disc, last=None, banner=None, over=False):
+    """Watch mode.  f, c: 40 slots (c uses 255 for no card).  last = (first card, source 0/1/2, finished, mover) or None
+    right after a deal; banner = text for the middle of the caption row (the match winner); over = 'ROUND OVER'."""
+    s = Screen()
+    for seat in range(4):
+        s.text(NAME_COL[seat], NAME_ROW[seat], NAMES[seat]); s.pips(PIP_COL[seat], NAME_ROW[seat], scores[seat])
+        if seat == 0:
+            s.mat(13, 13, 0, f, c, True)
+        else:
+            s.mat(MINI_COL[seat], 2, seat, f, c, False)
+    s.text(41, 10, "ROUND"); s.num(47, 10, rnd)
+    s.big(1, 13, BACK if draw else EMPTY, 0); s.text(1, 19, "DRAW"); s.num(2, 20, len(draw))
+    s.big(7, 13, FACE if disc else EMPTY, disc[-1] if disc else 0); s.text(7, 19, "DISC"); s.num(8, 20, len(disc))
+    if last is not None:
+        first, src, won, mover = last
+        s.text(41, 12, "LAST"); s.big(41, 13, FACE, first)
+        s.text(41, 19, ["DRAW", "DISC", "FLIP"][src])
+        if won:
+            s.text(41, 21, "FINISHED")
+        s.m[NAME_ROW[mover]][NAME_COL[mover] - 1] = ord(">") - 32
+    if over:
+        s.text(28, 10, "ROUND OVER")
+    if banner:
+        s.blank(28, 10, 12, 1); s.text(28, 10, banner)
+    return s.m
+
+
+def frame_pixels(m):
+    """The 400 x 200 picture as palette indices, from a tile map."""
+    return [[T.t[m[y // 8][x // 8]][(y % 8) * 8 + (x % 8)] for x in range(400)] for y in range(200)]

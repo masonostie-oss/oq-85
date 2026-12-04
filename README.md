@@ -2,7 +2,7 @@
 
 Ground-up 8-bit load/store RISC system-on-chip for the Ostie Works Pocket 85 and Station 85: the OQ-CORE8 CPU, a unified 64 KB memory bus, OQ-DMA, OQ-PPU (video), OQ-PSG (sound), OQ-LINK (pad and serial link) and a SYS block (ID, capabilities, IRQ cause). It is the base for OWOS / OWL Nano-8 and the first Ostie Works chip.
 
-**Status (2026-12-04):** REV3 package 1 is built and verified on RTL and emulator. The first real program, the card game **Ten 85**, is in progress (rules frozen, reference engine and test vectors done, compiler extended, random numbers running in OWSC; the static table screen is drawn; the rules engine is next). No real program has run on the chip yet; that is the point of Ten 85. See `docs/ROADMAP.md`.
+**Status (2026-12-04):** REV3 package 1 is built and verified on RTL and emulator. The first real program, the card game **Ten 85**, is in progress (rules frozen, reference engine and test vectors done, compiler extended, random numbers running in OWSC; the static table screen is drawn; the rules engine runs in OWSC and matches the host engine; next, engine and screen together and the first playable round). No real program has run on the chip yet; that is the point of Ten 85. See `docs/ROADMAP.md`.
 
 ## The machine
 | | |
@@ -25,7 +25,7 @@ Ground-up 8-bit load/store RISC system-on-chip for the Ostie Works Pocket 85 and
 | `emu/` | cycle-exact Python emulator of the RTL |
 | `lang/` | OWSC compiler (`owsc.py`) and `.owsc` programs |
 | `tools/` | spec generators, trace diff, parity suite, mutation tests, toolchain tests |
-| `games/ten85/` | Ten 85: rules, reference engine, test vectors, `engine/` (OWSC code), `art/` (tile generator), `ui/` (table screen) |
+| `games/ten85/` | Ten 85: rules, reference engine, test vectors, `engine/` (rules engine in OWSC), `art/` (tile generator), `ui/` (table screen) |
 | `docs/` | roadmap, decisions, workflow, change lists |
 | `scripts/` | `run_tests.sh`, the one-command check |
 
@@ -42,7 +42,13 @@ Smaller pieces:
     python3 tools/parity_suite.py            # parity only
     python3 tools/mutate_emu.py              # break the emulator on purpose, one change at a time; the suite must notice (slow: re-runs parity per change, tens of minutes)
     python3 games/ten85/ten85_host.py selftest
+    python3 tools/ten85_harness.py           # the OWSC rules engine on the emulator vs the host engine's frozen vectors (about 15 s)
+    python3 tools/ten85_harness.py fuzz 300  # 300 fresh random rounds and 30 matches against the host engine (about 2 min)
+    python3 tools/mutate_ten85.py            # break the engine on purpose, 18 ways; the vectors must notice every one (about 5 min)
     python3 tools/test_ten85_screen.py       # builds the Ten 85 table screen, runs it on the emulator, checks the frame pixel for pixel
+    python3 tools/test_ten85_watch.py        # watch mode: four bots play on the screen; state, tile map and frame vs the host engine and the screen model (about 30 s; `all` for more, about 2 min)
+    python3 tools/build_ten85.py watch       # build/watch.img: the bots playing a whole match (see games/ten85/SCREEN.md)
+    python3 tools/ten85_gif.py out.gif       # record watch mode as an animated GIF (needs pillow)
 
 ## Write and run a program
     python3 asm/owfc.py asm/hello_oq85.owfc -o hello.bin       # assemble OWFC

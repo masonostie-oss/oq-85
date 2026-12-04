@@ -10,6 +10,7 @@ Language summary (details: docs/OWSC_REFERENCE.md)
   conditions: == != < <= > >=, && || !, parentheses; && and || short-circuit
   expressions are 8-bit, left to right, no operator precedence: + - & | ^ << >>   (use parentheses)
   mem_read(a) mem_write(a, v)  page 0;   mmio_read(a) mmio_write(a, v)  page $80
+  include "other.owsc";        on a line of its own: pastes that file here (path relative to the including file, each file once)
 Code generation: expression temporaries and call arguments go on the CPU stack (push/pop), so calls inside
 expressions nest safely.  r4 is the accumulator, r5 a scratch, r0:r1 the array pointer, r2:r3 scratch (also used by
 long jumps and calls).
@@ -200,7 +201,8 @@ ARRAY_LIMIT = 0x8000           # arrays must end below the MMIO page
 
 
 class Compiler:
-    def __init__(self, source: str, tokens: list[Token], base_addr: int = 0xC000) -> None:
+    def __init__(self, source: str, tokens: list[Token], base_addr: int = 0xC000,
+                 frame_plan: tuple[int, dict[str, int]] | None = None) -> None:
         self.source = source
         self.tokens = tokens
         self.pos = 0
@@ -217,6 +219,14 @@ class Compiler:
         self.loop_stack: list[tuple[str, str]] = []   # (continue label, break label)
         self.label_seq = 0
         self.current_fn: FnInfo | None = None
+        # Locals of functions live in a shared zero-page area after the globals: a function's frame starts above
+        # the frames of everything that can call it, so functions that are never active together share bytes.
+        # Pass 1 (frame_plan is None) only measures; pass 2 gets (start of the locals area, frame base per function).
+        self.planned = frame_plan is not None
+        self.locals_start, self.frame_base = frame_plan if frame_plan else (0x30, {})
+        self.fn_size: dict[str, int] = {}                 # bytes of locals per function
+        self.fn_calls: dict[str, set[str]] = {}           # direct calls per function (asm @name counts as a call)
+        self.local_off = 0
 
     # ---- token helpers ----
     def peek(self, offset: int = 0) -> Token | None:
@@ -281,6 +291,18 @@ class Compiler:
             return info
 
         self.check_free_name(name, line)
+        if self.current_fn is not None:               # a local: lives in the shared frame area
+            fname = self.current_fn.name
+            addr = self.locals_start + self.frame_base.get(fname, 0) + self.local_off
+            if self.planned and addr + size > 0x80:
+                raise OWSCError(f"Line {line}: out of Zero-Page variable space ($0030-$007F): globals take "
+                                f"${self.locals_start - 0x30:02X} bytes and the deepest chain of calls needs more locals "
+                                f"than fit (function '{fname}')")
+            self.local_off += size
+            self.fn_size[fname] = self.local_off
+            info = VarInfo(name, vtype, addr, is_param=False)
+            self.vars[name] = info
+            return info
         if self.next_zp + size > 0x80:
             raise OWSCError(f"Line {line}: out of Zero-Page variable space ($0030-$007F)")
         info = VarInfo(name, vtype, self.next_zp, is_param=False)
@@ -513,6 +535,8 @@ class Compiler:
         if name not in self.funcs:
             raise OWSCError(f"Line {ident.line}: unknown function '{name}'")
         fn_info = self.funcs[name]
+        if self.current_fn is not None:
+            self.fn_calls.setdefault(self.current_fn.name, set()).add(name)
         nargs = 0
         if not self.match("PUNCT", ")"):
             while True:
@@ -679,6 +703,8 @@ class Compiler:
             if name in self.consts:
                 return f"${self.consts[name] + plus:X}"
             if name in self.funcs:
+                if self.current_fn is not None:
+                    self.fn_calls.setdefault(self.current_fn.name, set()).add(name)
                 return f"{name}+{plus}" if plus else name
             raise OWSCError(f"Line {line}: unknown name '@{name}' in asm block")
 
@@ -906,6 +932,22 @@ class Compiler:
             self.consts[f"{name}_len"] = length
         self.arrays[name] = ArrInfo(name, length, None, label)
 
+    def plan_frames(self) -> dict[str, int]:
+        """After pass 1: where each function's locals start, relative to the locals area.  A function's frame sits
+        above the frames of all its callers (direct and indirect), so a callee never overwrites a caller's locals."""
+        base = {f: 0 for f in self.funcs}
+        edges = [(c, f) for c, callees in self.fn_calls.items() for f in callees if f != c and f in base]
+        for _ in range(len(base) + 1):
+            changed = False
+            for c, f in edges:
+                need = base.get(c, 0) + self.fn_size.get(c, 0)
+                if need > base[f]:
+                    base[f] = need
+                    changed = True
+            if not changed:
+                return base
+        raise OWSCError("functions call each other in a loop (recursion is not supported)")
+
     def compile_program(self) -> str:
         body_lines: list[str] = []
         fn_chunks: list[str] = []
@@ -956,6 +998,8 @@ class Compiler:
                 param_summary = ", ".join(f"{n}=${v.zp_addr:02X}" for n, _, v in params)
                 self.lines = [f"{fname}: ; params: {param_summary}" if param_summary else f"{fname}:"]
                 self.current_fn = finfo
+                self.local_off = 0
+                self.fn_size[fname] = 0
                 self.parse_block()
                 self.emit("    ret")
                 self.current_fn = None
@@ -981,13 +1025,105 @@ class Compiler:
         self.emit("")
         self.emit(".org $FFFE")
         self.emit(".word owsc_entry")
-        return "\n".join(self.lines) + "\n"
+        self.lines_text = "\n".join(self.lines) + "\n"
+        return self.lines_text
 
 
-def compile_owsc(source: str, base_addr: int = 0xC000) -> str:
-    tokens = tokenize(source)
-    comp = Compiler(source, tokens, base_addr=base_addr)
-    return comp.compile_program()
+INCLUDE_RE = re.compile(r'^\s*include\s+"([^"\n]*)"\s*;?\s*(//.*)?$')
+MAX_INCLUDE_DEPTH = 16
+
+
+def expand_includes(source: str, path: Path | None = None) -> tuple[str, list[tuple[str, int]]]:
+    """Paste every `include "file";` line (alone on its line) with that file's text.
+
+    Paths are relative to the file that contains the include.  Each file is pasted once, the first time it is
+    met, so two files may both include a shared third one and cycles end by themselves.  Returns the combined
+    text and, for every line of it, (file name, line number in that file), so errors can name the right file.
+    """
+    out: list[str] = []
+    origin: list[tuple[str, int]] = []
+    seen: set[Path] = set()
+    main_name = path.name if path else "<source>"
+    if path:
+        seen.add(path.resolve())
+
+    def walk(text: str, name: str, here: Path | None, depth: int) -> None:
+        in_block = False
+        for n, line in enumerate(text.split("\n"), 1):
+            m = None if in_block else INCLUDE_RE.match(line)
+            if m:
+                if here is None:
+                    raise OWSCError(f"Line {n}: include needs a source file on disk to find '{m.group(1)}' from")
+                target = (here / m.group(1)).resolve()
+                if not target.is_file():
+                    raise OWSCError(f"{name} line {n}: include file not found: {m.group(1)}")
+                if target in seen:
+                    continue
+                if depth >= MAX_INCLUDE_DEPTH:
+                    raise OWSCError(f"{name} line {n}: includes nested more than {MAX_INCLUDE_DEPTH} deep")
+                seen.add(target)
+                walk(target.read_text(encoding="utf-8"), target.name, target.parent, depth + 1)
+                continue
+            out.append(line)
+            origin.append((name, n))
+            # crude block-comment tracking so an `include` inside /* ... */ is left alone
+            i = 0
+            while i < len(line):
+                if not in_block and line.startswith("/*", i):
+                    in_block = True; i += 2
+                elif in_block and line.startswith("*/", i):
+                    in_block = False; i += 2
+                else:
+                    i += 1
+
+    walk(source, main_name, path.resolve().parent if path else None, 0)
+    return "\n".join(out), origin
+
+
+def _name_the_file(err: OWSCError, origin: list[tuple[str, int]], main_name: str) -> OWSCError:
+    """'Line 120: ...' counts lines of the pasted-together text; say which file and line it really is."""
+    m = re.match(r"Line (\d+)(.*)", str(err), re.S)
+    if not m or not (1 <= int(m.group(1)) <= len(origin)):
+        return err
+    name, n = origin[int(m.group(1)) - 1]
+    if name == main_name:
+        return OWSCError(f"Line {n}{m.group(2)}")
+    return OWSCError(f"Line {n} of {name}{m.group(2)}")
+
+
+def compile_program_ex(source: str, base_addr: int = 0xC000, path: Path | None = None) -> tuple[str, "Compiler"]:
+    """Compile; returns the OWFC text and the Compiler (for the symbol map)."""
+    text, origin = expand_includes(source, path)
+    try:
+        tokens = tokenize(text)
+        first = Compiler(text, tokens, base_addr=base_addr)       # pass 1: measure the frames
+        first.compile_program()
+        if not any(first.fn_size.values()):
+            return first.lines_text, first
+        plan = (first.next_zp, first.plan_frames())
+        comp = Compiler(text, tokens, base_addr=base_addr, frame_plan=plan)
+        comp.compile_program()
+        return comp.lines_text, comp
+    except OWSCError as e:
+        raise _name_the_file(e, origin, path.name if path else "<source>") from None
+
+
+def compile_owsc(source: str, base_addr: int = 0xC000, path: Path | None = None) -> str:
+    return compile_program_ex(source, base_addr, path)[0]
+
+
+def symbol_map(comp: "Compiler") -> dict:
+    """Global variables (zero page), arrays and data tables, for test harnesses."""
+    return {
+        "vars": {n: v.zp_addr for n, v in comp.vars.items() if not v.is_param},
+        "arrays": {n: {"addr": a.base, "len": a.length} for n, a in comp.arrays.items() if not a.is_data},
+        "data": {n: {"label": a.label, "len": a.length} for n, a in comp.arrays.items() if a.is_data},
+        "funcs": sorted(comp.funcs),
+        "zero_page": {"globals_end": comp.locals_start, "frames": {f: {"base": comp.locals_start + comp.frame_base.get(f, 0),
+                                                                    "size": comp.fn_size.get(f, 0)} for f in sorted(comp.funcs)},
+                      "top": max([comp.locals_start] + [comp.locals_start + comp.frame_base.get(f, 0) + comp.fn_size.get(f, 0)
+                                                        for f in comp.funcs])},
+    }
 
 
 def main() -> None:
@@ -996,10 +1132,18 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path, default=None, help="Output .owfc or .bin path")
     parser.add_argument("--bin", action="store_true", help="Assemble output directly into a binary .bin ROM")
     parser.add_argument("--base", type=lambda s: int(s, 0), default=0xC000, help="Base ROM address (default $C000)")
+    parser.add_argument("--map", type=Path, default=None, help="also write the global symbol map (variables, arrays, data) as JSON")
     args = parser.parse_args()
 
     src = args.input.read_text(encoding="utf-8")
-    owfc_text = compile_owsc(src, base_addr=args.base)
+    try:
+        owfc_text, comp = compile_program_ex(src, base_addr=args.base, path=args.input)
+    except OWSCError as e:
+        raise SystemExit(f"{args.input.name}: {e}")
+    if args.map:
+        import json
+        args.map.parent.mkdir(parents=True, exist_ok=True)
+        args.map.write_text(json.dumps(symbol_map(comp), indent=1), encoding="utf-8")
 
     if args.bin:
         if assemble_owfc is None:

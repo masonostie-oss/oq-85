@@ -35,5 +35,7 @@ build/
 games/ten85/art/ten85_art.owsc
 games/ten85/art/ten85_snap.owsc
 games/ten85/art/tilesheet.png
+games/ten85/ui/_watch_cfg.owsc
+# (old build output, no longer made)
 games/ten85/ui/_table_joined.owsc
 games/ten85/art/tiles.bin

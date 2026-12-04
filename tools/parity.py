@@ -37,7 +37,7 @@ def to_image(path: Path, base: int):
     """Returns (rom_bytes, base) from .owfc / .owsc / .bin."""
     if path.suffix == ".owsc":
         import owsc, owfc
-        return owfc.assemble(owsc.compile_owsc(path.read_text(), base_addr=base), base_addr=base, base_dir=path.parent), base
+        return owfc.assemble(owsc.compile_owsc(path.read_text(), base_addr=base, path=path), base_addr=base, base_dir=path.parent), base
     if path.suffix == ".owfc":
         import owfc
         return owfc.assemble(path.read_text(), base_addr=base, base_dir=path.parent), base

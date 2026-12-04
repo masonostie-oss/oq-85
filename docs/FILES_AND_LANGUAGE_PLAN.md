@@ -16,7 +16,7 @@ All software on the device is machine code produced by OWFC or OWSC. Data format
 
 ## OWSC: from "works for Ten 85" to a proper language (goal: a real language and an eventual "how to code OWSC for dummies" book)
 Today: works and is tested, but small. Known gaps, in the order they will probably matter:
-1. **`include` (or modules):** a program is one file; the Ten 85 engine will not fit one file comfortably. (The table screen is already built by concatenating generated files, see `tools/build_ten85.py`.) Next.
+1. ~~**`include`**~~ **done 2026-12-04** (`include "file";`, textual, once-only). Modules with their own names do not exist; every name is global. The **zero-page locals overlay** is done too (locals share bytes by call graph; engine 67 -> 50 of 80). Still to come: operator precedence, `u16` arithmetic, multiply and divide, `for`, forward calls.
 2. **Operator precedence:** today expressions are left to right with no precedence (`a + b << 1` is `(a + b) << 1`). That surprises every newcomer and a book would have to apologise for it. Changing it later breaks existing programs, so decide before the grammar freeze while only Ten 85 and the kit use OWSC.
 3. **16-bit arithmetic** (`u16` is stored but expressions are 8-bit), multiplication, division, modulo (shifts and masks today; a multiply helper before REV3 package 2, then the hardware multiplier).
 4. **Forward calls / declarations, recursion** (parameters have fixed slots today), `for` loops, `switch`.

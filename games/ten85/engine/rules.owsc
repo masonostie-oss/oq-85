@@ -1,0 +1,445 @@
+// Ten 85 rules engine in OWSC.  Same rules, same order of every random call, as ten85_host.py (TEN85_RULES.md).
+// No screen here: this is the game logic only.  States are RAM arrays so the harness (tools/ten85_harness.py) can
+// load a position, run it, and read it back to compare with games/ten85/vectors/.
+include "prng.owsc";
+
+const SL_HID = 0;         // slot states: face down, face up, empty (its card is in your hand)
+const SL_UP  = 1;
+const SL_EMP = 2;
+const NONE   = 255;       // "no card"
+const SRC_DRAW = 0;       // where a turn takes its card from
+const SRC_DISC = 1;
+const SRC_FLIP = 2;
+// card values: 0 joker, 1-10, 11 jack, 12 queen, 13 king (12 and above are wild)
+
+let np: u8 = 2;           // players, 2 to 4
+let thr: u8[4];           // per seat: chance of a random decision out of 256 (hard 0, medium 38, easy 102)
+let fs: u8[40];           // slot state, seat * 10 + slot
+let cs: u8[40];           // card in each slot (NONE while the slot is empty)
+let dr: u8[54];           // draw pile, top = dr[dn - 1]
+let ds: u8[54];           // discard pile, top = ds[sn - 1]
+let dn: u8 = 0;
+let sn: u8 = 0;
+let pick_slot: u8 = 255;  // test hook: where a wild goes if that slot is a legal choice (NONE = the lowest)
+let deal_trim: u8 = 255;  // test hook: the next deal keeps only this many cards in the draw pile (NONE = all), then resets
+
+let t_src: u8 = 0;        // result of the last turn
+let t_steps: u8 = 0;
+let t_won: u8 = 0;
+let t_first: u8 = 0;       // the card the turn started with (for the screen)
+
+let lga: u8[256];         // turn log: seat | source << 2 | won << 4, and steps
+let lgb: u8[256];
+let nlog: u8 = 0;
+
+let rd_void: u8 = 0;      // result of the last round
+let rd_win: u8 = 0;       // bit per seat: finished this round
+let rd_cycles: u8 = 0;    // 16 bits: a stalled round runs to the 400-cycle limit
+let rd_cychi: u8 = 0;
+let log_over: u8 = 0;     // set when the turn log (255 entries) filled up; later turns are played but not logged
+
+let scores: u8[4];        // match
+let mt_winner: u8 = 255;
+let mt_rounds: u8 = 0;
+let r_start: u8[60];      // per round of a match: starting seat, winners, cycles, void, log length so far
+let r_win: u8[60];
+let r_cyc: u8[60];
+let r_void: u8[60];
+let r_logn: u8[60];
+
+fn log_add(p: u8, src: u8, steps: u8, won: u8) {
+    if nlog == 255 {
+        log_over = 1;
+        return;
+    }
+    lga[nlog] = p | (src << 2) | (won << 4);
+    lgb[nlog] = steps;
+    nlog += 1;
+}
+
+// Fisher-Yates over dr[0 .. dn-1]
+fn shuffle_draw() {
+    let si: u8 = dn;
+    let sj: u8 = 0;
+    let sx: u8 = 0;
+    while si > 1 {
+        si -= 1;
+        sj = rng_below(si + 1);
+        sx = dr[si];
+        dr[si] = dr[sj];
+        dr[sj] = sx;
+    }
+}
+
+// canonical deck (1 x4 ... 13 x4, 2 jokers), shuffle, deal seat by seat from the end; the rest is the draw pile
+fn deal() {
+    let di: u8 = 0;
+    let rk: u8 = 1;
+    let rep: u8 = 0;
+    while rk <= 13 {
+        rep = 0;
+        while rep < 4 {
+            dr[di] = rk;
+            di += 1;
+            rep += 1;
+        }
+        rk += 1;
+    }
+    dr[52] = 0;
+    dr[53] = 0;
+    dn = 54;
+    shuffle_draw();
+    let total: u8 = (np << 3) + (np << 1);
+    let ci: u8 = 0;
+    while ci < total {
+        fs[ci] = SL_HID;
+        dn -= 1;
+        cs[ci] = dr[dn];
+        ci += 1;
+    }
+    sn = 0;
+    if deal_trim != NONE {
+        if dn > deal_trim {
+            dn = deal_trim;
+        }
+        deal_trim = NONE;
+    }
+}
+
+// the draw pile is empty at the start of a turn: the discard pile becomes the draw pile, shuffled
+fn reshuffle() {
+    let ri: u8 = 0;
+    while ri < sn {
+        dr[ri] = ds[ri];
+        ri += 1;
+    }
+    dn = sn;
+    sn = 0;
+    shuffle_draw();
+}
+
+// lowest slot of this seat in state `want`, or 10 if there is none
+fn first_slot(base: u8, want: u8) -> u8 {
+    let q: u8 = 0;
+    while q < 10 {
+        if fs[base + q] == want {
+            return q;
+        }
+        q += 1;
+    }
+    return 10;
+}
+
+fn complete(base: u8) -> u8 {
+    let cq: u8 = 0;
+    while cq < 10 {
+        if fs[base + cq] != SL_UP {
+            return 0;
+        }
+        cq += 1;
+    }
+    return 1;
+}
+
+// how much a card is worth to this seat (bot): 0 dead, 3 fills a hidden slot or a wild, 2 fills an empty one
+fn val_card(base: u8, card: u8) -> u8 {
+    if card == 0 || card == 11 {
+        return 0;
+    }
+    if card >= 12 {
+        if first_slot(base, SL_HID) != 10 {
+            return 3;
+        }
+        return 2;
+    }
+    let vk: u8 = base + card - 1;
+    if fs[vk] == SL_HID {
+        return 3;
+    }
+    if fs[vk] == SL_EMP {
+        return 2;
+    }
+    if cs[vk] >= 12 {
+        return 3;
+    }
+    return 0;
+}
+
+// the bot's choice of where to take a card from.  Random calls happen in the host's order:
+// error check byte first, then the pick among the legal sources.
+fn bot_source(p: u8, base: u8) -> u8 {
+    let hid: u8 = 0;
+    if first_slot(base, SL_HID) != 10 {
+        hid = 1;
+    }
+    let nleg: u8 = 1 + hid;
+    if sn != 0 {
+        nleg += 1;
+    }
+    let th: u8 = thr[p];
+    if th != 0 {
+        if rng_byte() < th {
+            let idx: u8 = rng_below(nleg);
+            if idx == 0 {
+                return SRC_DRAW;
+            }
+            if sn != 0 && idx == 1 {
+                return SRC_DISC;
+            }
+            return SRC_FLIP;
+        }
+    }
+    let vd: u8 = val_card(base, dr[dn - 1]);
+    let vc: u8 = 0;
+    if sn != 0 {
+        vc = val_card(base, ds[sn - 1]);
+    }
+    if vd == 0 && vc == 0 && hid != 0 {
+        return SRC_FLIP;
+    }
+    if vd >= vc {
+        return SRC_DRAW;
+    }
+    return SRC_DISC;
+}
+
+// where a Queen or King goes: a hidden slot if there is one, else an empty one; the lowest unless pick_slot is legal
+fn wild_slot(base: u8) -> u8 {
+    let h: u8 = first_slot(base, SL_HID);
+    if h != 10 {
+        if pick_slot != NONE {
+            if fs[base + pick_slot] == SL_HID {
+                return pick_slot;
+            }
+        }
+        return h;
+    }
+    let em: u8 = first_slot(base, SL_EMP);
+    if em != 10 {
+        if pick_slot != NONE {
+            if fs[base + pick_slot] == SL_EMP {
+                return pick_slot;
+            }
+        }
+        return em;
+    }
+    return 0;
+}
+
+// put `card` face up in slot k; returns the card that was face down there, or NONE
+fn place(base: u8, k: u8, card: u8) -> u8 {
+    let was: u8 = fs[base + k];
+    let held: u8 = cs[base + k];
+    cs[base + k] = card;
+    fs[base + k] = SL_UP;
+    if was == SL_HID {
+        return held;
+    }
+    return NONE;
+}
+
+// One turn for seat p.  srcarg = NONE lets the bot choose.  Returns 1 if the round is void (both piles empty),
+// else 0 with t_src, t_steps, t_won set.
+fn turn(p: u8, srcarg: u8) -> u8 {
+    if dn == 0 {
+        if sn == 0 {
+            return 1;
+        }
+        reshuffle();
+    }
+    let base: u8 = (p << 3) + (p << 1);
+    let src: u8 = srcarg;
+    if src == NONE {
+        src = bot_source(p, base);
+    }
+    t_src = src;
+    t_steps = 0;
+    t_won = 0;
+    let focus: u8 = 0;
+    let fk: u8 = 0;
+    let nxt: u8 = 0;
+    let swap: u8 = 0;
+    if src == SRC_DRAW {
+        dn -= 1;
+        focus = dr[dn];
+    } else if src == SRC_DISC {
+        sn -= 1;
+        focus = ds[sn];
+    } else {
+        fk = first_slot(base, SL_HID);
+        focus = cs[base + fk];
+        fs[base + fk] = SL_EMP;
+        cs[base + fk] = NONE;
+    }
+    t_first = focus;
+    while 1 {
+        if focus == 0 || focus == 11 {
+            ds[sn] = focus;
+            sn += 1;
+            return 0;
+        }
+        if focus >= 12 {
+            fk = wild_slot(base);
+            nxt = place(base, fk, focus);
+        } else {
+            fk = focus - 1;
+            if fs[base + fk] == SL_UP {
+                if cs[base + fk] >= 12 {
+                    swap = cs[base + fk];
+                    cs[base + fk] = focus;
+                    focus = swap;
+                    continue;
+                }
+                ds[sn] = focus;
+                sn += 1;
+                return 0;
+            }
+            nxt = place(base, fk, focus);
+        }
+        t_steps += 1;
+        if complete(base) != 0 {
+            if nxt != NONE {
+                ds[sn] = nxt;
+                sn += 1;
+            }
+            t_won = 1;
+            return 0;
+        }
+        if nxt == NONE {
+            return 0;
+        }
+        focus = nxt;
+    }
+    return 0;
+}
+
+// One round with equal turns: when someone finishes, the seats after them still play this cycle and every
+// finisher scores.  A round that cannot go on (both piles empty) is void.
+fn play_round(starter: u8) {
+    rd_void = 0;
+    rd_win = 0;
+    rd_cycles = 0;
+    rd_cychi = 0;
+    let cycl: u8 = 0;
+    let cych: u8 = 0;
+    let u: u8 = 0;
+    let u2: u8 = 0;
+    let who: u8 = 0;
+    let rv: u8 = 0;
+    while 1 {
+        if cych == 1 && cycl >= 144 {         // 400 cycles: give up (never reached in practice)
+            rd_void = 1;
+            rd_cycles = cycl;
+            rd_cychi = cych;
+            return;
+        }
+        u = 0;
+        while u < np {
+            who = starter + u;
+            if who >= np {
+                who -= np;
+            }
+            rv = turn(who, NONE);
+            if rv != 0 {
+                rd_void = 1;
+                rd_cycles = cycl;
+                rd_cychi = cych;
+                return;
+            }
+            log_add(who, t_src, t_steps, t_won);
+            if t_won != 0 {
+                rd_win = 1 << who;
+                u2 = u + 1;
+                while u2 < np {
+                    who = starter + u2;
+                    if who >= np {
+                        who -= np;
+                    }
+                    rv = turn(who, NONE);
+                    if rv != 0 {
+                        break;
+                    }
+                    log_add(who, t_src, t_steps, t_won);
+                    if t_won != 0 {
+                        rd_win |= 1 << who;
+                    }
+                    u2 += 1;
+                }
+                rd_cycles = cycl + 1;
+                rd_cychi = cych;
+                if rd_cycles == 0 {
+                    rd_cychi += 1;
+                }
+                return;
+            }
+            u += 1;
+        }
+        cycl += 1;
+        if cycl == 0 {
+            cych += 1;
+        }
+    }
+}
+
+// A match: first to 3 points with a single leader; the starting seat moves on each round; a void round is dealt again
+fn play_match(first: u8) {
+    let starter: u8 = first;
+    let mi: u8 = 0;
+    let top: u8 = 0;
+    let ntop: u8 = 0;
+    let leader: u8 = 0;
+    mt_winner = NONE;
+    mt_rounds = 0;
+    while mi < 4 {
+        scores[mi] = 0;
+        mi += 1;
+    }
+    while mt_rounds < 60 {
+        play_round(starter);
+        r_start[mt_rounds] = starter;
+        r_win[mt_rounds] = rd_win;
+        r_cyc[mt_rounds] = rd_cycles;
+        r_void[mt_rounds] = rd_void;
+        r_logn[mt_rounds] = nlog;
+        mt_rounds += 1;
+        if rd_void != 0 {
+            deal();
+            continue;
+        }
+        mi = 0;
+        while mi < np {
+            if (rd_win >> mi) & 1 {
+                scores[mi] += 1;
+            }
+            mi += 1;
+        }
+        top = 0;
+        mi = 0;
+        while mi < np {
+            if scores[mi] > top {
+                top = scores[mi];
+            }
+            mi += 1;
+        }
+        if top >= 3 {
+            ntop = 0;
+            mi = 0;
+            while mi < np {
+                if scores[mi] == top {
+                    ntop += 1;
+                    leader = mi;
+                }
+                mi += 1;
+            }
+            if ntop == 1 {
+                mt_winner = leader;
+                return;
+            }
+        }
+        starter += 1;
+        if starter >= np {
+            starter = 0;
+        }
+        deal();
+    }
+}

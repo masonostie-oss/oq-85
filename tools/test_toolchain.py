@@ -271,6 +271,110 @@ e = orun("const N = 5;\nconst LIM = 3;\nfn f(N: u8) -> u8 { return 10 + N; }\nle
 check("owsc: a parameter shadows a constant of the same name; constant arithmetic on the right of a comparison",
       e.mem[0x10] == 22 and e.mem[0x11] == 1 and e.mem[0x12] == 0)
 
+# ---- owsc: include and the symbol map ----
+import subprocess
+with tempfile.TemporaryDirectory() as _d:
+    d = Path(_d)
+    (d / "sub").mkdir()
+    (d / "a.owsc").write_text('include "sub/b.owsc";\nlet av: u8 = 1;\nfn fa() -> u8 { return av + bv; }\n')
+    (d / "sub" / "b.owsc").write_text('include "c.owsc";\nlet bv: u8 = 2;\n')       # relative to sub/
+    (d / "sub" / "c.owsc").write_text('let cv: u8 = 4;\n')
+    (d / "main.owsc").write_text('include "a.owsc";\ninclude "sub/c.owsc";   // already pulled in by b: pasted once\n'
+                                 '/* include "nope.owsc"; */\nlet r: u8 = 0;\nr = fa() + cv;\nmem_write($10, r);\n')
+    t, comp = owsc.compile_program_ex((d / "main.owsc").read_text(), path=d / "main.owsc")
+    e = run(owfc.assemble(t), 30000, pad=0)
+    check("owsc include: nested, relative to the including file, 1 + 2 + 4 == 7", e.mem[0x10] == 7)
+    check("owsc include: a file reached twice is pasted once (a second copy would be a duplicate-name error)", "cv" in comp.vars)
+    sm = owsc.symbol_map(comp)
+    check("owsc map: the address listed for a global is where the running program keeps it",
+          0x30 <= sm["vars"]["av"] <= 0x7F and e.mem[sm["vars"]["av"]] == 1 and e.mem[sm["vars"]["bv"]] == 2 and e.mem[sm["vars"]["cv"]] == 4)
+    (d / "bad.owsc").write_text('let x: u8 = 1;\ninclude "gone.owsc";\n')
+    try:
+        owsc.compile_owsc((d / "bad.owsc").read_text(), path=d / "bad.owsc"); msg = ""
+    except owsc.OWSCError as exc:
+        msg = str(exc)
+    check("owsc include: a missing file is an error that names the file and line", "bad.owsc line 2" in msg and "gone.owsc" in msg)
+    (d / "err.owsc").write_text('let ok: u8 = 1;\nlet bad: u8 = nothere;\n')
+    (d / "main2.owsc").write_text('let first: u8 = 1;\ninclude "err.owsc";\n')
+    try:
+        owsc.compile_owsc((d / "main2.owsc").read_text(), path=d / "main2.owsc"); msg = ""
+    except owsc.OWSCError as exc:
+        msg = str(exc)
+    check("owsc include: an error inside an included file reports that file's own line", msg.startswith("Line 2 of err.owsc"))
+    (d / "m3.owsc").write_text('let a: u8 = 1;\nlet bad: u8 = nothere;\n')
+    try:
+        owsc.compile_owsc((d / "m3.owsc").read_text(), path=d / "m3.owsc"); msg = ""
+    except owsc.OWSCError as exc:
+        msg = str(exc)
+    check("owsc: an error in the main file still reads 'Line N: ...'", msg.startswith("Line 2:"))
+    r = subprocess.run([sys.executable, str(ROOT / "lang" / "owsc.py"), str(d / "main.owsc"), "--bin", "-o", str(d / "m.bin"),
+                        "--map", str(d / "m.json")], capture_output=True, text=True)
+    mp = json.loads((d / "m.json").read_text()) if (d / "m.json").exists() else {}
+    check("owsc cli: --map writes the symbol map next to the binary", r.returncode == 0 and "r" in mp.get("vars", {}) and "fa" in mp.get("funcs", []))
+check("owsc include: from a plain string it asks for a file on disk",
+      compile_error('include "x.owsc";\nlet a: u8 = 1;') is not None)
+
+# ---- owsc: locals of functions share zero page (the overlay) ----
+def frames(prog):
+    text, comp = owsc.compile_program_ex(prog)
+    return owsc.symbol_map(comp)["zero_page"], text
+
+
+# functions that are never active together share bytes; a callee sits above its caller
+zp, _ = frames("""
+fn f(x: u8) -> u8 { let a: u8 = x; let b: u8 = 1; return a + b; }
+fn g(x: u8) -> u8 { let c: u8 = x; let d: u8 = 2; return c + d; }
+fn h(x: u8) -> u8 { let e: u8 = f(x); let k: u8 = g(x); return e + k; }
+mem_write($10, h(5));
+""")
+fr = zp["frames"]
+check("owsc zp: sibling functions f and g share their frame", fr["f"]["base"] == fr["g"]["base"] == fr["h"]["base"] + fr["h"]["size"])
+check("owsc zp: the caller's frame is below its callees", fr["h"]["base"] < fr["f"]["base"] and fr["h"]["size"] == 2)
+
+# a caller's locals survive calls three levels deep
+e = orun("""
+fn c3(x: u8) -> u8 { let p: u8 = x + 1; let q: u8 = 7; return p + q; }
+fn c2(x: u8) -> u8 { let m: u8 = x; let n: u8 = c3(m); return m + n; }
+fn c1(x: u8) -> u8 { let a: u8 = x; let b: u8 = 100; let c: u8 = c2(a); return a + b + c; }
+mem_write($10, c1(3));
+mem_write($11, c1(10));
+""")
+check("owsc zp: locals of callers survive nested calls", e.mem[0x10] == 3 + 100 + (3 + (4 + 7)) and e.mem[0x11] == 10 + 100 + (10 + (11 + 7)))
+
+# calls inside an expression and as an argument, with locals in both functions
+e = orun("""
+fn add(x: u8, y: u8) -> u8 { let t: u8 = x; t += y; return t; }
+fn twice(x: u8) -> u8 { let s: u8 = x; let r: u8 = add(s, add(s, 1)); return r + s; }
+mem_write($10, twice(5) + twice(1));
+""")
+check("owsc zp: nested calls with locals in an expression", e.mem[0x10] == (5 + 6 + 5) + (1 + 2 + 1))
+
+# a program whose locals would not fit one by one (24 functions x 4 locals = 96 bytes) now compiles and runs
+big = "".join(f"fn w{i}(x: u8) -> u8 {{ let a: u8 = x; let b: u8 = a + {i}; let c: u8 = b; let d: u8 = c + 1; return d; }}\n" for i in range(24))
+big += "let tot: u8 = 0;\n" + "".join(f"tot += w{i}(1);\n" for i in range(24)) + "mem_write($10, tot);\n"
+e = orun(big, 200000)
+check("owsc zp: 96 bytes of locals in sibling functions fit", e.mem[0x10] == sum(1 + i + 1 for i in range(24)) & 255)
+
+# a chain of calls that really needs more than the zero page still reports it
+chain = "".join(f"fn d{i}(x: u8) -> u8 {{ let a{i}: u8 = x; let b{i}: u8 = x; let c{i}: u8 = x; let e{i}: u8 = x; let f{i}: u8 = x; "
+                f"let g{i}: u8 = x; let h{i}: u8 = x; let i{i}: u8 = x; let j{i}: u8 = x; let k{i}: u8 = x; return {'d' + str(i - 1) + '(x)' if i else 'x'}; }}\n"
+                for i in range(9))
+msg = compile_error(chain + "mem_write($10, d8(1));")
+check("owsc zp: a call chain that needs more than the zero page is still an error", msg is not None and "Zero-Page" in msg)
+
+# an @function reference in asm counts as a call: the callee does not overlap the caller's locals
+zp, _ = frames("""
+fn inner() { let q: u8 = 1; mem_write($10, q); }
+fn outer() { let w: u8 = 9; let v: u8 = 8; asm { ldi r2, #(@inner >> 8) \n ldi r3, #(@inner & $FF) \n call p1 } mem_write($11, w + v); }
+outer();
+""")
+fr = zp["frames"]
+check("owsc zp: an @function reference in asm is treated as a call", fr["inner"]["base"] >= fr["outer"]["base"] + fr["outer"]["size"])
+
+# the same local name may be used in two functions
+check("owsc zp: the same local name in two functions is fine",
+      compile_error("fn a() { let t: u8 = 1; mem_write($10, t); }\nfn b() { let t: u8 = 2; mem_write($11, t); }\na();\nb();") is None)
+
 # Ten 85 random numbers (games/ten85/engine/prng.owsc) against the frozen vectors
 prng_src = (ROOT / "games" / "ten85" / "engine" / "prng.owsc").read_text()
 vectors = json.loads((ROOT / "games" / "ten85" / "vectors" / "prng.json").read_text())

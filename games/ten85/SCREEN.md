@@ -1,6 +1,6 @@
 # Ten 85 table screen (first picture, 2026-12-04)
 
-`docs/ten85_table_first_picture.png` is what the program draws. It is an OWSC program (`ui/table.owsc`) running on the emulator: it sets the palette and the three PPU bases, clears the map, loads a table state from RAM arrays, and draws four mats, the two pile tops, the card in hand, labels and a cursor. The state is a snapshot from the host engine (`art/gen_snapshot.py`, seed 279, four hard bots, eight turns, then you flip a slot), so the screen draws a real game state, not a mock-up. The same drawing code will draw live states once the engine exists.
+`docs/ten85_table_first_picture.png` is what the program draws. It is an OWSC program (`ui/table.owsc`) running on the emulator: it sets the palette and the three PPU bases, clears the map, loads a table state from RAM arrays, and draws four mats, the two pile tops, the card in hand, labels and a cursor. The state is a snapshot from the host engine (`art/gen_snapshot.py`, seed 279, four hard bots, eight turns, then you flip a slot), so the screen draws a real game state, not a mock-up. The same drawing code draws live states in watch mode (below).
 
 ## Build, run, check
     python3 tools/build_ten85.py table            # art + snapshot + compile -> build/table.img
@@ -8,6 +8,14 @@
     python3 tools/test_ten85_screen.py            # frame must equal the independent Python drawing, pixel for pixel
 
 `table.img` is the tile table (8 KB at `$A000`, the cart window) followed by the program at `$C000`; the emulator loads it at `$A000`. The screen test checks: the 64 x 32 tile map in RAM, the parked sprites, the whole 400 x 200 frame composed in Python from the tile table, map, palette and sprite, and that the PPU's tile base points into the cart window.
+
+## Watch mode (2026-12-04): the bots play, drawn live
+`ui/watch.owsc` joins the rules engine (`engine/rules.owsc`) and the screen library (`ui/table_lib.owsc`, the drawing code split out of `table.owsc`, which now only draws the fixed snapshot). Four bots play a whole match; after every turn the program redraws the mover's mat, both piles and a "LAST" panel (the card the turn started with, where it came from, FINISHED if the mat was completed), puts a `>` in front of the mover's name, and waits for the picture chip (`PAUSE` frames, polling the vblank flag at `$8001`). A round ends with ROUND OVER and the pips; then the next deal is drawn. When someone leads with 3 points the caption row says `BOT 1 WINS` and the program halts. Seat 0 ("YOU") is a bot here; the draw pile is shown face down.
+    python3 tools/build_ten85.py watch [--seed N] [--pause F] [--levels hard,hard,medium,easy]
+    python3 emu/oq85_emu.py build/watch.img --base 0xA000 --frames 600 --bmp build/watch.bmp
+    python3 tools/ten85_gif.py build/ten85_watch.gif     # the whole match as an animated GIF (needs pillow)
+    python3 tools/test_ten85_watch.py                    # checked against the host engine and an independent model of the screen
+The settings (seed, pause, bot levels, stop point) are written by the build script into `ui/_watch_cfg.owsc` (generated, not committed). The test builds watch mode with a seed and a stop point (after N turns, after N rounds, or the whole match), runs it to the halt, and compares (1) the game state in RAM with the host engine stepped turn by turn by the test itself, (2) the tile map with `tools/ten85_screen_model.py`, an independent Python drawing of the same state, and (3) the 400 x 200 frame pixel for pixel. Breaking the marker tile or leaving out the mat redraw makes it fail. Cost (measured): a drawn turn takes about 97,000 cycles, of which the engine's move is about 5,800, so the drawing is about 0.7 of a frame (131,000 cycles) and sets the pace; the first deal and full draw take about 600,000 cycles (4.5 frames). An interactive turn will redraw only what changed in the same way.
 
 ## Layout (50 x 25 tiles), version 2
 The first version (opponents on three sides, labels everywhere, a tiny arrow cursor) was cluttered, so the screen was redone: one row of opponents on top, your mat below, piles to its left, your hand to its right, one gold ring as the cursor, score pips instead of numbers, and only a handful of words.

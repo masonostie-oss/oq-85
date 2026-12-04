@@ -1,237 +1,13 @@
-// Ten 85 - the table screen (step 4, first picture).
-// Built as:  ten85_art.owsc + ten85_snap.owsc + table.owsc  (OWSC has no include yet; tools/build_ten85.py concatenates).
-// Draws one table state read from RAM arrays: four mats, the two pile tops, the card in hand, a few labels, score pips
-// and a gold cursor ring around the slot you are about to fill.
-// Tiles come from the cart bank (TILE_HI), the tile map is at MAP_HI, sprites at OAM_HI.
+// Ten 85 - the table screen, first picture: one fixed snapshot of a game (art/gen_snapshot.py), drawn once.
+// Four mats, the two pile tops, the card in hand, a few labels, score pips and a gold cursor ring.
+// Build and run: python3 tools/build_ten85.py table   (see games/ten85/SCREEN.md)
+include "../art/ten85_art.owsc";
+include "../art/ten85_snap.owsc";
 
-const TILE_HI = $A0;      // tile table $A000-$BFFF, in the cart window
-const MAP_HI  = $70;      // 64 x 32 tile map, 2 KB
-const OAM_HI  = $78;      // 32 sprites x 4 bytes
-const R_CTRL = $00;
-const R_TILE = $06;
-const R_MAP  = $07;
-const R_OAM  = $08;
-
-const K_EMPTY = 0;        // big card templates start at 0 / 20 / 40, mini at 0 / 6 / 12
-const K_BACK  = 20;
-const K_FACE  = 40;
-const M_EMPTY = 0;
-const M_BACK  = 6;
-const M_FACE  = 12;
-
-const MAT_COL = 13;       // your mat: top-left card at tile (13, 13); the ring needs one free tile all round
-const MAT_ROW = 13;
-
-let st: u8[40];           // slot state per seat (seat * 10 + slot): 0 face down, 1 face up, 2 empty
-let cd: u8[40];           // card value per slot
-let sc: u8[4];            // points per seat
-let oam: u8[128] @ $7800;
-
-// ---- map writes -------------------------------------------------------------------------
-// map address = MAP_HI*256 + row * 64 + col
-fn put_tile(col: u8, row: u8, tile: u8) {
-    asm {
-        ldz r1, @row
-        mov r0, r1
-        shr r0
-        shr r0
-        addi r0, #@MAP_HI
-        andi r1, #3
-        shl r1
-        shl r1
-        shl r1
-        shl r1
-        shl r1
-        shl r1
-        ldz r2, @col
-        add r1, r2
-        ldz r2, @tile
-        st r2, [p0 + 0]
-    };
-}
-
-fn clear_map() {
-    asm {
-        ldi r0, #@MAP_HI
-        ldi r1, #0
-        ldi r4, #0
-        ldi r5, #8
-    __cm_page:
-        st r4, [p0 + 0]
-        addi r1, #1
-        bne __cm_page
-        addi r0, #1
-        subi r5, #1
-        bne __cm_page
-    };
-}
-
-// ---- text: str_all holds every string; tile = char - 32 ----------------------------------
-fn put_text(col: u8, row: u8, off: u8, len: u8) {
-    let ti: u8 = 0;
-    while ti < len {
-        put_tile(col + ti, row, str_all[off + ti] - 32);
-        ti += 1;
-    }
-}
-
-// two digits, no leading zero (the second cell is blanked for one digit)
-fn put_num(col: u8, row: u8, n: u8) {
-    let tens: u8 = 0;
-    let ones: u8 = n;
-    while ones >= 10 {
-        ones -= 10;
-        tens += 1;
-    }
-    if tens != 0 {
-        put_tile(col, row, tens + 16);
-        put_tile(col + 1, row, ones + 16);
-    } else {
-        put_tile(col, row, ones + 16);
-        put_tile(col + 1, row, 0);
-    }
-}
-
-// ---- cards -------------------------------------------------------------------------------
-// big card, 4 x 5 tiles at (col,row).  kind = K_*; rank = card value (face) or the slot's rank 1-10 (back)
-fn draw_big(col: u8, row: u8, kind: u8, rank: u8) {
-    let gb: u8 = (rank << 2) + (rank << 1);
-    let bb: u8 = (rank - 1) << 1;
-    let by: u8 = 0;
-    while by < 5 {
-        let bx: u8 = 0;
-        while bx < 4 {
-            let t: u8 = big_tpl[kind + (by << 2) + bx];
-            if bx >= 1 && bx <= 2 {
-                if kind == K_FACE && by >= 1 && by <= 3 {
-                    t = big_glyph[gb + ((by - 1) << 1) + (bx - 1)];
-                }
-                if kind == K_BACK && by == 2 {
-                    t = big_badge[bb + (bx - 1)];
-                }
-            }
-            put_tile(col + bx, row + by, t);
-            bx += 1;
-        }
-        by += 1;
-    }
-}
-
-// mini card, 2 x 3 tiles
-fn draw_mini(col: u8, row: u8, kind: u8, rank: u8) {
-    let my: u8 = 0;
-    while my < 3 {
-        let mx: u8 = 0;
-        while mx < 2 {
-            let mt: u8 = mini_tpl[kind + (my << 1) + mx];
-            if kind == M_FACE && my == 1 {
-                mt = mini_mid[(rank << 1) + mx];
-            }
-            put_tile(col + mx, row + my, mt);
-            mx += 1;
-        }
-        my += 1;
-    }
-}
-
-// a mat of ten slots, 5 x 2.  base = seat * 10
-fn draw_mat_big(col0: u8, row0: u8, base: u8) {
-    let s: u8 = 0;
-    let cx: u8 = col0;
-    let cy: u8 = row0;
-    while s < 10 {
-        let state: u8 = st[base + s];
-        if state == 1 {
-            draw_big(cx, cy, K_FACE, cd[base + s]);
-        } else if state == 0 {
-            draw_big(cx, cy, K_BACK, s + 1);
-        } else {
-            draw_big(cx, cy, K_EMPTY, 0);
-        }
-        s += 1;
-        cx += 5;
-        if s == 5 {
-            cx = col0;
-            cy += 6;
-        }
-    }
-}
-
-fn draw_mat_mini(col0: u8, row0: u8, base: u8) {
-    let ms: u8 = 0;
-    let mcx: u8 = col0;
-    let mcy: u8 = row0;
-    while ms < 10 {
-        let mstate: u8 = st[base + ms];
-        if mstate == 1 {
-            draw_mini(mcx, mcy, M_FACE, cd[base + ms]);
-        } else if mstate == 0 {
-            draw_mini(mcx, mcy, M_BACK, 0);
-        } else {
-            draw_mini(mcx, mcy, M_EMPTY, 0);
-        }
-        ms += 1;
-        mcx += 3;
-        if ms == 5 {
-            mcx = col0;
-            mcy += 4;
-        }
-    }
-}
-
-// ---- sprites (none in use yet; the cursor is a ring of tiles) ----------------------------
-fn clear_sprites() {
-    let oi: u8 = 0;
-    while oi < 128 {
-        oam[oi] = $F0;
-        oi += 4;
-    }
-}
-
-// ---- score pips: three discs, the first n filled (first to 3 wins) -------------------------
-fn put_pips(col: u8, row: u8, n: u8) {
-    let pi: u8 = 0;
-    while pi < 3 {
-        if pi < n {
-            put_tile(col + pi, row, T_PIP_ON);
-        } else {
-            put_tile(col + pi, row, T_PIP_OFF);
-        }
-        pi += 1;
-    }
-}
-
-// ---- cursor ring around slot k (0-9) of your mat: a one-tile border in the gaps around the card ----
-// card (cx, cy) is 4 x 5 tiles; the ring uses ring_t = TL T TR L R BL B BR
-fn put_ring(k: u8) {
-    let rcx: u8 = MAT_COL;
-    let rcy: u8 = MAT_ROW;
-    let rk: u8 = k;
-    if rk >= 5 {
-        rk -= 5;
-        rcy += 6;
-    }
-    while rk > 0 {
-        rcx += 5;
-        rk -= 1;
-    }
-    put_tile(rcx - 1, rcy - 1, ring_t[0]);
-    put_tile(rcx + 4, rcy - 1, ring_t[2]);
-    put_tile(rcx - 1, rcy + 5, ring_t[5]);
-    put_tile(rcx + 4, rcy + 5, ring_t[7]);
-    let ri: u8 = 0;
-    while ri < 4 {
-        put_tile(rcx + ri, rcy - 1, ring_t[1]);
-        put_tile(rcx + ri, rcy + 5, ring_t[6]);
-        ri += 1;
-    }
-    ri = 0;
-    while ri < 5 {
-        put_tile(rcx - 1, rcy + ri, ring_t[3]);
-        put_tile(rcx + 4, rcy + ri, ring_t[4]);
-        ri += 1;
-    }
-}
+let fs: u8[40];
+let cs: u8[40];
+let scores: u8[4];
+include "table_lib.owsc";
 
 // ---- boot --------------------------------------------------------------------------------
 mmio_write(R_TILE, TILE_HI);
@@ -244,30 +20,30 @@ clear_sprites();
 // load the snapshot (this is the "state" the screen draws)
 let ii: u8 = 0;
 while ii < 40 {
-    st[ii] = snap_f[ii];
-    cd[ii] = snap_c[ii];
+    fs[ii] = snap_f[ii];
+    cs[ii] = snap_c[ii];
     ii += 1;
 }
 ii = 0;
 while ii < 4 {
-    sc[ii] = snap_scores[ii];
+    scores[ii] = snap_scores[ii];
     ii += 1;
 }
 
 // the three opponents in one row across the top, each with its name and three score pips
 put_text(1, 1, S_BOT1, L_BOT1);
-put_pips(7, 1, sc[1]);
+put_pips(7, 1, scores[1]);
 draw_mat_mini(1, 2, 10);
 put_text(18, 1, S_BOT2, L_BOT2);
-put_pips(24, 1, sc[2]);
+put_pips(24, 1, scores[2]);
 draw_mat_mini(18, 2, 20);
 put_text(35, 1, S_BOT3, L_BOT3);
-put_pips(41, 1, sc[3]);
+put_pips(41, 1, scores[3]);
 draw_mat_mini(35, 2, 30);
 
 // caption row above your mat: who, points, whose turn, which round
 put_text(MAT_COL, 10, S_YOU, L_YOU);
-put_pips(MAT_COL + 4, 10, sc[0]);
+put_pips(MAT_COL + 4, 10, scores[0]);
 put_text(MAT_COL + 15, 10, S_TURN, L_TURN);
 put_text(41, 10, S_ROUND, L_ROUND);
 put_num(47, 10, SNAP_ROUND);

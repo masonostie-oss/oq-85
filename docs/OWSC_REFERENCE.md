@@ -18,6 +18,10 @@ A program is a list of declarations and statements; statements outside functions
 
 Arrays and `data` tables are read as `t[i]`; RAM arrays also take `t[i] = v;` and `+= -= &= |= ^=`. There is no bounds check.
 
+## Programs in several files
+`include "other.owsc";` on a line of its own pastes that file there. The path is relative to the file that contains the include; each file is pasted once, the first time it is met (so shared files may be included from several places, and cycles stop by themselves); nesting is limited to 16 levels. An error inside an included file is reported as `Line 12 of other.owsc: ...`. An `include` inside a block comment is ignored. Compiling from a string (no file) cannot include.
+`python3 lang/owsc.py prog.owsc --bin -o prog.bin --map prog.json` also writes the **symbol map** (global variables with their zero-page addresses, arrays with address and length, data tables, functions) for test harnesses: `tools/ten85_harness.py` finds the engine's arrays this way.
+
 ## Statements
 `x = e;` `x += e;` (also `-= &= |= ^=`) · `if cond { } else if cond { } else { }` · `while cond { }` · `break;` `continue;` · `return e;` · `mem_write(addr, e);` (page 0, constant address) · `mmio_write(off, e);` (`$80xx`, constant offset) · `asm { ... }`
 
@@ -37,6 +41,9 @@ Branches reach only 128 bytes, so the compiler uses the assembler's `jra target`
 
 ## Cost (emulator, 8 MHz)
 Constants on the right of `+ - & | ^`, comparisons and shifts compile to single immediate instructions (a shift by a constant is written out). A variable shift count runs a loop. Ten 85's random byte (8 LFSR steps) costs about 2,100 cycles; seeding with the 16-byte warm-up about 33,500 (4.2 ms).
+
+## Zero page
+Zero page `$30-$7F` (80 bytes) holds the global variables first, in declaration order, then one shared area for the **locals of functions**. A function's locals sit above the locals of every function that can call it, so a callee never overwrites its caller, and functions that are never active at the same time (siblings) use the same bytes. This follows from the call graph, which the compiler measures in a first pass (a call written in an `asm` block as `@name` counts as a call). The consequences: a local does not keep its value between calls (give it a value when it is declared, or keep state in a global or an array), and the cost is the globals plus the longest chain of calls. The Ten 85 engine now uses 50 of the 80 bytes (23 global, 27 for the deepest chain; it was 67). `--map` lists every function's frame (`zero_page` in the map). Running out gives `out of Zero-Page variable space`. Parameters are separate (`$80-$BF`, one slot each, not shared).
 
 ## Limits
 No multiplication, division or modulo (use shifts and masks); no `u16` arithmetic; no recursion; no forward calls (define before use); at most 256 elements per array; `mem_*` addresses must be constants.

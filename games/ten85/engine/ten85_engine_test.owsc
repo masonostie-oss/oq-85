@@ -1,0 +1,64 @@
+// Test driver for the Ten 85 engine: the harness (tools/ten85_harness.py) pokes the inputs into `inp` and the state
+// arrays, runs this program in the emulator until it halts (wai), then reads `outv` and the arrays back.
+include "rules.owsc";
+
+let inp: u8[32];
+let outv: u8[32];
+
+// inp: 0 mode (1 turn, 2 round, 3 match), 1 players, 2-5 thresholds, 6 starter, 7 source, 8 pick, 9-12 rng state / seed bytes, 13 dn, 14 sn, 15 deal trim (255 = none)
+let mode: u8 = 0;
+let ti: u8 = 0;
+let tret: u8 = 0;
+mode = inp[0];
+np = inp[1];
+ti = 0;
+while ti < 4 {
+    thr[ti] = inp[2 + ti];
+    ti += 1;
+}
+pick_slot = inp[8];
+deal_trim = inp[15];
+dn = inp[13];
+sn = inp[14];
+nlog = 0;
+log_over = 0;
+
+if mode == 3 {
+    rng_seed(inp[9], inp[10], inp[11], inp[12]);
+    deal();
+    play_match(inp[6]);
+} else {
+    s0 = inp[9];
+    s1 = inp[10];
+    s2 = inp[11];
+    s3 = inp[12];
+    if mode == 1 {
+        tret = turn(0, inp[7]);
+    } else {
+        play_round(inp[6]);
+    }
+}
+
+outv[0] = tret;
+outv[1] = t_src;
+outv[2] = t_steps;
+outv[3] = t_won;
+outv[4] = rd_void;
+outv[5] = rd_win;
+outv[6] = rd_cycles;
+outv[7] = mt_winner;
+outv[8] = mt_rounds;
+outv[9] = nlog;
+outv[10] = dn;
+outv[11] = sn;
+outv[12] = s0;
+outv[13] = s1;
+outv[14] = s2;
+outv[15] = s3;
+outv[20] = rd_cychi;
+outv[21] = log_over;
+ti = 0;
+while ti < 4 {
+    outv[16 + ti] = scores[ti];
+    ti += 1;
+}
