@@ -146,6 +146,13 @@ class Compiler:
     def emit(self, s: str) -> None:
         self.lines.append(s)
 
+    def emit_far_branch(self, cond_mnem: str, target_label: str) -> None:
+        """Emit a short conditional branch skipping a long `bra target_label`."""
+        skip_lbl = self.new_label("skip")
+        self.emit(f"    {cond_mnem} {skip_lbl}")
+        self.emit(f"    bra {target_label}")
+        self.emit(f"{skip_lbl}:")
+
     def alloc_var(self, name: str, vtype: str, line: int, is_param: bool = False) -> VarInfo:
         size = 2 if vtype == "u16" else 1
         if is_param:
@@ -346,7 +353,7 @@ class Compiler:
         cmp_tok = self.peek()
         if cmp_tok is None or cmp_tok.value not in ("==", "!=", "<", "<=", ">", ">="):
             self.emit("    cmpi r4, #0")
-            self.emit(f"    beq {false_label}")
+            self.emit_far_branch("bne", false_label)
             return
 
         op = self.consume().value
@@ -356,17 +363,19 @@ class Compiler:
         self.emit("    cmp r4, r5")
 
         if op == "==":
-            self.emit(f"    bne {false_label}")
+            self.emit_far_branch("beq", false_label)
         elif op == "!=":
-            self.emit(f"    beq {false_label}")
+            self.emit_far_branch("bne", false_label)
         elif op == "<":
-            self.emit(f"    bcs {false_label}")
+            self.emit_far_branch("bcc", false_label)
         elif op == ">=":
-            self.emit(f"    bcc {false_label}")
+            self.emit_far_branch("bcs", false_label)
         elif op == ">":
-            self.emit(f"    bcc {false_label}")
-            self.emit(f"    beq {false_label}")
+            # emit_far_branch(c, L) jumps to L when c does NOT hold.  r4 > r5 holds when C=1 and Z=0.
+            self.emit_far_branch("bcs", false_label)
+            self.emit_far_branch("bne", false_label)
         elif op == "<=":
+            # False only if r4 > r5 (neither BCC nor BEQ)
             lbl_ok = self.new_label("le_ok")
             self.emit(f"    bcc {lbl_ok}")
             self.emit(f"    beq {lbl_ok}")

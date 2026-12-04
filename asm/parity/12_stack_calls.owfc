@@ -1,0 +1,125 @@
+; CALL/RET through p0/p1/p2, nesting, recursion, SP wrap in the $01xx page, manual RETI, code running from RAM, JMP.
+; PARITY cycles=60000
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ; plain call / ret
+    ldi r2, #(fn_a >> 8)
+    ldi r3, #(fn_a & $FF)
+    call p1
+    ldi r4, #$11
+    ; call through p2 and p0
+    ldi r4, #(fn_b >> 8)
+    ldi r5, #(fn_b & $FF)
+    call p2
+    ldi r0, #(fn_a >> 8)
+    ldi r1, #(fn_a & $FF)
+    call p0
+    ; recursion: fn_rec(8)
+    ldi r6, #8
+    ldi r2, #(fn_rec >> 8)
+    ldi r3, #(fn_rec & $FF)
+    call p1
+    ; SP wrap: push through $0100 and wrap, pop back
+    ldi r7, #2
+    ldi r4, #$A1
+    ldi r5, #$B2
+    ldi r6, #$C3
+    push r4
+    push r5
+    push r6
+    push r4
+    push r5
+    pop r5
+    pop r4
+    pop r6
+    pop r5
+    pop r4
+    ldi r7, #$FF
+    ; manual RETI: push PCH, PCL, flags then reti
+    ldi r4, #(after_reti >> 8)
+    ldi r5, #(after_reti & $FF)
+    ldi r6, #$13            ; flags: Z C I
+    push r4
+    push r5
+    push r6
+    reti
+    ldi r6, #$EE            ; skipped
+after_reti:
+    ldi r6, #$77
+    ; RET with a hand-built stack
+    ldi r4, #(after_ret >> 8)
+    ldi r5, #(after_ret & $FF)
+    push r4
+    push r5
+    ret
+    ldi r6, #$EE
+after_ret:
+    ; JMP through each pointer
+    ldi r0, #(j0 >> 8)
+    ldi r1, #(j0 & $FF)
+    jmp p0
+    ldi r6, #$EE
+j0: ldi r2, #(j1 >> 8)
+    ldi r3, #(j1 & $FF)
+    jmp p1
+    ldi r6, #$EE
+j1: ldi r4, #(j2 >> 8)
+    ldi r5, #(j2 & $FF)
+    jmp p2
+    ldi r6, #$EE
+j2:
+    ; run code from RAM: copy 6 instructions from ROM to $0400 with DMA, call it
+    ldi r2, #$80
+    ldi r3, #$70
+    ldi r4, #(ramcode & $FF)
+    st r4, [p1 + 0]
+    ldi r4, #(ramcode >> 8)
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$04
+    st r4, [p1 + 3]
+    ldi r4, #12
+    st r4, [p1 + 4]
+    ldi r4, #0
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ldi r0, #$04
+    ldi r1, #$00
+    ldi r4, #3
+    call p0
+    stz r4, $61
+    hlt
+
+fn_a:
+    addi r4, #1
+    ret
+fn_b:
+    push r4
+    ldi r4, #$5A
+    stz r4, $62
+    pop r4
+    ret
+fn_rec:                     ; r6 = depth
+    cmpi r6, #0
+    beq rec_done
+    push r6
+    subi r6, #1
+    call p1
+    pop r6
+    addi r4, #1
+rec_done:
+    ret
+ramcode:
+    addi r4, #5
+    shl r4
+    addi r4, #1
+    stz r4, $63
+    nop
+    ret
+.org $FFFE
+.word boot

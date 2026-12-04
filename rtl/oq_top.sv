@@ -1,198 +1,246 @@
 // ============================================================================
-// Ostie Works OQ 85 (1985 8-Bit SoC) - Top-Level Wrapper (oq_top.sv)
-// Package: 48-Pin (OQ85-48) | Clock: 4 MHz (Pocket) / 8 MHz (Station)
+// OQ-TOP: OQ 85 SoC top level (REV3)
+//   OQ-CORE8 + OQ-PPU + OQ-PSG + OQ-DMA + OQ-LINK/pad + OQ-SYS, one shared external memory bus
+//
+// System cycle = 4 subticks (clk). `ce` is high during subtick 3, so every module
+// advances on the clk edge that ends subtick 3.
+//
+//   sub 0-1 : CPU / DMA slot  (address valid from the start of sub 0)
+//               sub 1       : write strobe (registered, glitch-free)
+//               end of sub 1: read data latched in m_rdata_q
+//   sub 2-3 : PPU slot        (address = PPU vram_addr, data sampled at the ce edge)
+//
+// The write strobe is a flop that is high only in sub 1; the address mux does not
+// switch until the strobe has gone low, so the address is stable around the write.
+// Each memory access gets 2 clk periods: 62.5 ns (clk 32 MHz = 31.25 ns period).
+//
+// Memory map (CPU view):
+//   $0000-$7FFF RAM   $8000-$80FF MMIO (inside the chip)   $8100-$BFFF cart   $C000-$FFFF ROM
+//   MMIO: $8000-$801F PPU, $8020-$803F PSG, $8040-$806F pad/link, $8070-$807F DMA,
+//         $8080-$808F SYS (id, caps, IRQ cause); $8090-$80FF reserved (reads 0, writes ignored)
 // ============================================================================
 `timescale 1ns/1ps
 `default_nettype none
 
 module oq_top (
-    input  logic        clk_in,        // Master clock (4 MHz Pocket / 8 MHz Station)
-    input  logic        reset_n,       // Active-low reset
-    input  logic        bin_mode,      // 0 = Pocket 85, 1 = Station 85
+    input  logic        clk,           // sub-tick clock: 32 MHz (4 per 8 MHz system cycle)
+    input  logic        reset_n,
 
-    // External 64 KB Unified Memory / Cartridge Bus
-    output logic [15:0] addr,
-    inout  wire  [7:0]  data,
-    output logic        mem_we_n,
-    output logic        mem_oe_n,
-    output logic        ram_cs_n,
-    output logic        cart_cs_n,
+    // External memory bus (RAM / cart / system ROM are decoded outside the chip)
+    output logic [15:0] mem_addr,
+    output logic [7:0]  mem_wdata,
+    output logic        mem_we,        // one clk wide, only in sub 1 of a CPU/DMA write
+    output logic        mem_en,        // low while the address is inside the on-chip MMIO page
+    input  logic [7:0]  mem_rdata,
 
-    // Interrupts & Wait States
-    input  logic        irq_n,
-    input  logic        wait_n,
+    // Video
+    output logic        hsync,
+    output logic        vsync,
+    output logic        blank_n,
+    output logic [5:0]  pix_out,
 
-    // OQ-PPU Video Output
-    output logic        ppu_hsync,
-    output logic        ppu_vsync,
-    output logic        ppu_blank_n,
-    output logic [3:0]  pix,
+    // Audio
+    output logic        pwm_out,
 
-    // OQ-PSG Audio Output
-    output logic        psg_out,
-
-    // OQ-LINK Serial & Gamepad Shift Interface
+    // Pad / link
+    output logic        pad_clk,
+    input  logic        pad_data,
     output logic        link_tx,
     input  logic        link_rx,
-    inout  wire         link_clk,
-    output logic        pad_clk,
-    input  logic        pad_data
+    inout  wire         link_clk,      // needs an external pull-down
+
+    output logic        halted
 );
 
-    // CPU master signals
+    // ------------------------------------------------------------------------
+    // Subtick sequencer and system-cycle enable
+    // ------------------------------------------------------------------------
+    logic [1:0] sub;
+
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n) sub <= 2'd0;
+        else          sub <= sub + 2'd1;
+    end
+
+    wire ce = (sub == 2'd3);
+
+    // PSG runs from a 4 MHz enable (every second system cycle)
+    logic psg_tog;
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n)  psg_tog <= 1'b0;
+        else if (ce)   psg_tog <= ~psg_tog;
+    end
+    wire ce_psg = ce & psg_tog;
+
+    // ------------------------------------------------------------------------
+    // Bus masters: CPU, with DMA taking over while it runs
+    // ------------------------------------------------------------------------
     logic [15:0] cpu_addr;
     logic [7:0]  cpu_wdata;
-    logic [7:0]  cpu_rdata;
     logic        cpu_we;
     logic        cpu_req;
+    logic [7:0]  cpu_rdata;
 
-    // DMA master signals
     logic        dma_active;
+    logic        dma_act_q;
     logic [15:0] dma_addr;
     logic [7:0]  dma_wdata;
-    logic [7:0]  dma_rdata;
     logic        dma_we;
-    logic        irq_dma_done;
+    logic        irq_done;
 
-    // PPU signals
-    logic [15:0] ppu_vram_addr;
-    logic [7:0]  ppu_vram_rdata_lat;
-    logic        ppu_vram_req;
-    logic        irq_ppu_vblank;
-    logic        irq_ppu_lyc;
+    // DMA owns the bus only from the first full system cycle after it was started,
+    // so the start cycle's CPU write is not mistaken for a DMA write.
+    wire dma_own = dma_active & dma_act_q;
+    wire ce_dma  = ce & dma_act_q;
 
-    // PSG signals
-    logic [15:0] psg_pcm_addr;
-    logic [7:0]  psg_pcm_rdata_lat;
-    logic        psg_pcm_req;
-
-    // IO / Link signals
-    logic [7:0]  io_mmio_rdata;
-    logic        irq_link;
-
-    // Odd-phase master address/data (DMA priority over CPU)
-    wire [15:0] odd_addr  = dma_active ? dma_addr  : cpu_addr;
-    wire [7:0]  odd_wdata = dma_active ? dma_wdata : cpu_wdata;
-    wire        odd_we    = dma_active ? dma_we    : (cpu_we & cpu_req);
-
-    // Even-phase peripheral fetch address (PPU priority over PSG)
-    wire [15:0] even_addr = ppu_vram_req ? ppu_vram_addr :
-                            (psg_pcm_req  ? psg_pcm_addr  : 16'h0000);
-    wire        even_en   = (~clk_in) && (ppu_vram_req || psg_pcm_req);
-
-    // Arbitrated system bus
-    logic [15:0] sys_addr;
-    logic [7:0]  sys_wdata;
-    logic        sys_we;
-
-    always_comb begin
-        if (even_en) begin
-            sys_addr  = even_addr;
-            sys_wdata = 8'h00;
-            sys_we    = 1'b0;
-        end else begin
-            sys_addr  = odd_addr;
-            sys_wdata = odd_wdata;
-            sys_we    = odd_we;
-        end
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n)  dma_act_q <= 1'b0;
+        else if (ce)   dma_act_q <= dma_active;
     end
 
-    // Latch Even-phase read data at posedge clk_in before bus returns to Odd phase
-    always_ff @(posedge clk_in or negedge reset_n) begin
-        if (!reset_n) begin
-            ppu_vram_rdata_lat <= 8'h00;
-            psg_pcm_rdata_lat  <= 8'h00;
-        end else if (even_en) begin
-            ppu_vram_rdata_lat <= data;
-            psg_pcm_rdata_lat  <= data;
-        end
+    // The CPU keeps bus_we high while it is stalled. Back-to-back stores from an
+    // unstalled CPU (IRQ entry, CALL) are separate writes and must all go out, so a
+    // strobe counts as "already written" only if the CPU was stalled at the ce edge.
+    logic cpu_we_seen;
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n)  cpu_we_seen <= 1'b0;
+        else if (ce)   cpu_we_seen <= cpu_we & dma_active;
     end
 
-    wire is_mmio  = (sys_addr[15:8] == 8'h80);
-    wire sel_ppu  = is_mmio && (sys_addr[7:5] == 3'b000); // $8000-$801F
-    wire sel_psg  = is_mmio && (sys_addr[7:5] == 3'b001); // $8020-$803F
-    wire sel_io   = is_mmio && (sys_addr[7:0] >= 8'h40 && sys_addr[7:0] <= 8'h6F);
-    wire sel_dma  = is_mmio && (sys_addr[7:4] == 4'h7);   // $8070-$807F
+    wire [15:0] m_addr  = dma_own ? dma_addr  : cpu_addr;
+    wire [7:0]  m_wdata = dma_own ? dma_wdata : cpu_wdata;
+    wire        m_wr    = dma_own ? dma_we    : (cpu_we & ~cpu_we_seen);
 
-    assign addr      = sys_addr;
-    assign ram_cs_n  = ~(sys_addr[15] == 1'b0);
-    assign cart_cs_n = ~((sys_addr[15] == 1'b1) && !is_mmio);
-    assign mem_we_n  = ~(sys_we && !is_mmio);
-    assign mem_oe_n  = ~(!sys_we && !is_mmio);
-    assign data      = (sys_we && !is_mmio) ? sys_wdata : 8'hZZ;
+    wire m_is_mmio = (m_addr[15:8] == 8'h80);
 
-    assign cpu_rdata = sel_io ? io_mmio_rdata : data;
-    assign dma_rdata = data;
+    // MMIO block selects
+    wire ppu_sel = m_is_mmio & (m_addr[7:5] == 3'b000);
+    wire psg_sel = m_is_mmio & (m_addr[7:5] == 3'b001);
+    wire io_sel  = m_is_mmio & (m_addr[7:6] == 2'b01) & (m_addr[5:4] != 2'b11);
+    wire dma_sel = m_is_mmio & (m_addr[7:4] == 4'h7);
+    wire sys_sel = m_is_mmio & (m_addr[7:4] == 4'h8);
 
-    wire core_irq = (~irq_n) | irq_ppu_vblank | irq_ppu_lyc | irq_dma_done | irq_link;
+    // Registered write strobe: high in sub 1 only
+    logic wr_q;
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n)            wr_q <= 1'b0;
+        else if (sub == 2'd0)    wr_q <= m_wr;
+        else                     wr_q <= 1'b0;
+    end
 
-    oq_core8 u_core8 (
-        .clk       (clk_in),
+    // ------------------------------------------------------------------------
+    // External memory port
+    // ------------------------------------------------------------------------
+    logic [15:0] ppu_vaddr;
+    logic [7:0]  ppu_vrdata;
+    logic        ppu_vreq;
+
+    wire cpu_slot = ~sub[1];
+
+    assign mem_addr  = cpu_slot ? m_addr : ppu_vaddr;
+    assign mem_wdata = m_wdata;
+    assign mem_we    = wr_q & ~m_is_mmio;
+    assign mem_en    = cpu_slot ? ~m_is_mmio : ~(ppu_vaddr[15:8] == 8'h80);
+
+    // PPU never reads MMIO space through the memory port
+    assign ppu_vrdata = (ppu_vaddr[15:8] == 8'h80) ? 8'h00 : mem_rdata;
+
+    // ------------------------------------------------------------------------
+    // MMIO readback mux (each block returns 0 when not selected)
+    // ------------------------------------------------------------------------
+    logic [7:0] ppu_rd, psg_rd, io_rd, dma_rd, sys_rd;
+    wire  [7:0] mmio_rd = ppu_rd | psg_rd | io_rd | dma_rd | sys_rd;
+    wire  [7:0] m_rdata = m_is_mmio ? mmio_rd : mem_rdata;
+
+    // Master read data is latched at the end of sub 1 and held through sub 3
+    logic [7:0] m_rdata_q;
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n)                m_rdata_q <= 8'h00;
+        else if (sub == 2'd1)        m_rdata_q <= m_rdata;
+    end
+    assign cpu_rdata = m_rdata_q;
+
+    // ------------------------------------------------------------------------
+    // Interrupts: every source is a one-clk pulse
+    // ------------------------------------------------------------------------
+    logic irq_vblank, irq_lyc, irq_link;
+    wire  irq = irq_vblank | irq_lyc | irq_done | irq_link;
+
+    // ------------------------------------------------------------------------
+    // Blocks
+    // ------------------------------------------------------------------------
+    oq_core8 u_cpu (
+        .clk       (clk),
+        .ce        (ce),
         .reset_n   (reset_n),
-        .stall     (dma_active || !wait_n),
-        .irq       (core_irq),
+        .stall     (dma_active),
+        .irq       (irq),
         .bus_addr  (cpu_addr),
         .bus_wdata (cpu_wdata),
         .bus_rdata (cpu_rdata),
         .bus_we    (cpu_we),
-        .bus_req   (cpu_req)
-    );
-
-    oq_dma u_dma (
-        .clk        (clk_in),
-        .reset_n    (reset_n),
-        .mmio_sel   (sel_dma),
-        .mmio_addr  (sys_addr[3:0]),
-        .mmio_wdata (sys_wdata),
-        .mmio_we    (sys_we),
-        .dma_active (dma_active),
-        .dma_addr   (dma_addr),
-        .dma_wdata  (dma_wdata),
-        .dma_rdata  (dma_rdata),
-        .dma_we     (dma_we),
-        .irq_done   (irq_dma_done)
+        .bus_req   (cpu_req),
+        .halted    (halted)
     );
 
     oq_ppu u_ppu (
-        .clk        (clk_in),
+        .clk        (clk),
+        .ce         (ce),
         .reset_n    (reset_n),
-        .bin_mode   (bin_mode),
-        .mmio_sel   (sel_ppu),
-        .mmio_addr  (sys_addr[4:0]),
-        .mmio_wdata (sys_wdata),
-        .mmio_we    (sys_we),
-        .vram_addr  (ppu_vram_addr),
-        .vram_rdata (ppu_vram_rdata_lat),
-        .vram_req   (ppu_vram_req),
-        .hsync      (ppu_hsync),
-        .vsync      (ppu_vsync),
-        .blank_n    (ppu_blank_n),
-        .pix_out    (pix),
-        .irq_vblank (irq_ppu_vblank),
-        .irq_lyc    (irq_ppu_lyc)
+        .mmio_sel   (ppu_sel),
+        .mmio_addr  (m_addr[4:0]),
+        .mmio_wdata (m_wdata),
+        .mmio_rdata (ppu_rd),
+        .mmio_we    (wr_q),
+        .vram_addr  (ppu_vaddr),
+        .vram_rdata (ppu_vrdata),
+        .vram_req   (ppu_vreq),
+        .hsync      (hsync),
+        .vsync      (vsync),
+        .blank_n    (blank_n),
+        .pix_out    (pix_out),
+        .irq_vblank (irq_vblank),
+        .irq_lyc    (irq_lyc)
     );
 
     oq_psg u_psg (
-        .clk        (clk_in),
+        .clk        (clk),
+        .ce         (ce_psg),
         .reset_n    (reset_n),
-        .mmio_sel   (sel_psg),
-        .mmio_addr  (sys_addr[4:0]),
-        .mmio_wdata (sys_wdata),
-        .mmio_we    (sys_we),
-        .pcm_addr   (psg_pcm_addr),
-        .pcm_rdata  (psg_pcm_rdata_lat),
-        .pcm_req    (psg_pcm_req),
-        .pwm_out    (psg_out)
+        .mmio_sel   (psg_sel),
+        .mmio_addr  (m_addr[4:0]),
+        .mmio_wdata (m_wdata),
+        .mmio_rdata (psg_rd),
+        .mmio_we    (wr_q),
+        .pwm_out    (pwm_out)
     );
 
-    oq_io_link u_io_link (
-        .clk        (clk_in),
+    oq_dma u_dma (
+        .clk        (clk),
+        .ce         (ce_dma),
         .reset_n    (reset_n),
-        .mmio_sel   (sel_io),
-        .mmio_addr  (sys_addr[5:0]),
-        .mmio_wdata (sys_wdata),
-        .mmio_rdata (io_mmio_rdata),
-        .mmio_we    (sys_we),
+        .mmio_sel   (dma_sel),
+        .mmio_addr  (m_addr[3:0]),
+        .mmio_wdata (m_wdata),
+        .mmio_rdata (dma_rd),
+        .mmio_we    (wr_q),
+        .dma_active (dma_active),
+        .dma_addr   (dma_addr),
+        .dma_wdata  (dma_wdata),
+        .dma_rdata  (m_rdata_q),
+        .dma_we     (dma_we),
+        .irq_done   (irq_done)
+    );
+
+    oq_io_link u_io (
+        .clk        (clk),
+        .ce         (ce),
+        .reset_n    (reset_n),
+        .mmio_sel   (io_sel),
+        .mmio_addr  (m_addr[5:0]),
+        .mmio_wdata (m_wdata),
+        .mmio_rdata (io_rd),
+        .mmio_we    (wr_q),
         .pad_clk    (pad_clk),
         .pad_data   (pad_data),
         .link_tx    (link_tx),
@@ -201,4 +249,19 @@ module oq_top (
         .irq_link   (irq_link)
     );
 
+    // Timer (bit 4) and SPI (bit 5) join the cause latch when those blocks exist
+    oq_sys u_sys (
+        .clk        (clk),
+        .reset_n    (reset_n),
+        .mmio_sel   (sys_sel),
+        .mmio_addr  (m_addr[3:0]),
+        .mmio_wdata (m_wdata),
+        .mmio_rdata (sys_rd),
+        .mmio_we    (wr_q),
+        .irq_src    ({2'b00, irq_link, irq_done, irq_lyc, irq_vblank})
+    );
+
+    wire unused_ok = &{1'b0, cpu_req, ppu_vreq, 1'b0};
+
 endmodule
+`default_nettype wire

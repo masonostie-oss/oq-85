@@ -1,11 +1,7 @@
-// === OQ-85 OWSC Starter Game / App Kit ===
-// Hardware constants & MMIO offsets ($8000-$807F)
+// === OQ-85 OWSC Starter Kit (Layer 3: Fast ROM Font Table + 0-9 & A-Z Preview) ===
 const PPU_CTRL_OFF   = $00;
-const PPU_STAT_OFF   = $01;
 const PPU_SCX_OFF    = $02;
 const PPU_SCY_OFF    = $03;
-const PPU_LY_OFF     = $04;
-const PPU_LYC_OFF    = $05;
 const PPU_TILE_OFF   = $06;
 const PPU_MAP_OFF    = $07;
 const PPU_OAM_OFF    = $08;
@@ -14,15 +10,13 @@ const PSG_P1_LO_OFF  = $20;
 const PSG_P1_HI_OFF  = $21;
 const PSG_MASTER_OFF = $30;
 const PAD_STATE_OFF  = $40;
-const DMA_CTRL_OFF   = $76;
 
-const PPU_EN_BG_SPR  = $8C; // Display on + Sprites en + BG en (200x100 Pocket / 400x200 Station)
+const PPU_EN_BG_SPR  = $8C;
 const PAD_UP         = $01;
 const PAD_DOWN       = $02;
 const PAD_LEFT       = $04;
 const PAD_RIGHT      = $08;
 
-// --- Reusable OWSC Hardware Helpers ---
 fn ppu_init(ctrl_flags: u8, tile_hi: u8, map_hi: u8, oam_hi: u8) {
     mmio_write(PPU_TILE_OFF, tile_hi);
     mmio_write(PPU_MAP_OFF, map_hi);
@@ -35,17 +29,13 @@ fn set_scroll(scx: u8, scy: u8) {
     mmio_write(PPU_SCY_OFF, scy);
 }
 
-fn read_pad() -> u8 {
-    return mmio_read(PAD_STATE_OFF);
-}
-
 fn beep_p1(freq_lo: u8, trig_hi: u8) {
     mmio_write(PSG_P1_LO_OFF, freq_lo);
     mmio_write(PSG_P1_HI_OFF, trig_hi);
     mmio_write(PSG_MASTER_OFF, $81);
 }
 
-// Params allocated by owsc.py: tile_hi=$88, tile_id=$89, row_y=$8A, bits2bpp=$8B
+// Params: tile_hi=$88, tile_id=$89, row_y=$8A, bits2bpp=$8B
 fn write_tile_row(tile_hi: u8, tile_id: u8, row_y: u8, bits2bpp: u8) {
     asm {
         ldz r0, $88
@@ -61,7 +51,7 @@ fn write_tile_row(tile_hi: u8, tile_id: u8, row_y: u8, bits2bpp: u8) {
     };
 }
 
-// Params allocated by owsc.py: map_hi=$8C, row_idx=$8D, tile_id=$8E; local col=$30
+// Params: map_hi=$8C, row_idx=$8D, tile_id=$8E; local col=$35
 fn fill_map_row(map_hi: u8, row_idx: u8, tile_id: u8) {
     let col: u8 = 0;
     while col < 32 {
@@ -73,7 +63,7 @@ fn fill_map_row(map_hi: u8, row_idx: u8, tile_id: u8) {
             shl r1
             shl r1
             shl r1
-            ldz r4, $30
+            ldz r4, $35
             add r1, r4
             ldz r2, $8E
             st r2, [p0 + 0]
@@ -82,37 +72,61 @@ fn fill_map_row(map_hi: u8, row_idx: u8, tile_id: u8) {
     }
 }
 
-// Params allocated by owsc.py: oam_hi=$8F, x=$90, y=$91, tile=$92, attr=$93
-fn set_sprite0(oam_hi: u8, x: u8, y: u8, tile: u8, attr: u8) {
+// Params: map_hi=$8F, col=$90, row=$91, tile_id=$92
+fn put_tile(map_hi: u8, col: u8, row: u8, tile_id: u8) {
     asm {
         ldz r0, $8F
-        ldi r1, #$00
-        ldz r2, $91
-        st r2, [p0 + 0]
-        ldz r2, $90
-        st r2, [p0 + 1]
+        ldz r1, $91
+        andi r1, $1F
+        shl r1
+        shl r1
+        shl r1
+        shl r1
+        shl r1
+        ldz r4, $90
+        andi r4, $1F
+        add r1, r4
         ldz r2, $92
+        st r2, [p0 + 0]
+    };
+}
+
+// Params: oam_hi=$93, idx=$94, x=$95, y=$96, tile=$97, attr=$98
+fn set_sprite(oam_hi: u8, idx: u8, x: u8, y: u8, tile: u8, attr: u8) {
+    asm {
+        ldz r0, $93
+        ldz r1, $94
+        andi r1, $1F
+        shl r1
+        shl r1
+        ldz r2, $96
+        st r2, [p0 + 0]
+        ldz r2, $95
+        st r2, [p0 + 1]
+        ldz r2, $97
         st r2, [p0 + 2]
-        ldz r2, $93
+        ldz r2, $98
         st r2, [p0 + 3]
     };
 }
 
-// --- Starter Demo: Patterned Tile Rows + Movable Sprite 0 ---
 let px: u8 = 48;
-let py: u8 = 40;
+let py: u8 = 64;
 let pad: u8 = 0;
+let s1x: u8 = 128;
+let s1y: u8 = 64;
 
-// Build 2bpp tile 0 (checker/stripe) and tile 1 (border/box) in VRAM ($6000)
-write_tile_row($60, 0, 0, %11010011);
-write_tile_row($60, 0, 1, %01111101);
-write_tile_row($60, 0, 2, %00111100);
-write_tile_row($60, 0, 3, %11010011);
-write_tile_row($60, 0, 4, %11010011);
-write_tile_row($60, 0, 5, %00111100);
-write_tile_row($60, 0, 6, %01111101);
-write_tile_row($60, 0, 7, %11010011);
+// Tile 0: clean blank backdrop (all shade 0)
+write_tile_row($60, 0, 0, %00000000);
+write_tile_row($60, 0, 1, %00000000);
+write_tile_row($60, 0, 2, %00000000);
+write_tile_row($60, 0, 3, %00000000);
+write_tile_row($60, 0, 4, %00000000);
+write_tile_row($60, 0, 5, %00000000);
+write_tile_row($60, 0, 6, %00000000);
+write_tile_row($60, 0, 7, %00000000);
 
+// Tile 1: border/box sprite
 write_tile_row($60, 1, 0, %11111111);
 write_tile_row($60, 1, 1, %10000001);
 write_tile_row($60, 1, 2, %10111101);
@@ -122,40 +136,177 @@ write_tile_row($60, 1, 5, %10111101);
 write_tile_row($60, 1, 6, %10000001);
 write_tile_row($60, 1, 7, %11111111);
 
-// Paint top bar & row 4 with tile 1, rows 1..3 with tile 0
-fill_map_row($70, 0, 1);
-fill_map_row($70, 1, 0);
+// Tile 2: marker sprite
+write_tile_row($60, 2, 0, %00001100);
+write_tile_row($60, 2, 1, %00111111);
+write_tile_row($60, 2, 2, %11110011);
+write_tile_row($60, 2, 3, %11110011);
+write_tile_row($60, 2, 4, %00111111);
+write_tile_row($60, 2, 5, %00001100);
+write_tile_row($60, 2, 6, %00000000);
+write_tile_row($60, 2, 7, %00000000);
+
+// Unpack all 36 glyphs (0..9 -> Tiles 10..19, A..Z -> Tiles 20..45) in one fast ASM loop!
+asm {
+    ldi r0, #(__font_rom_data >> 8)
+    ldi r1, #(__font_rom_data & $FF)
+    ldi r2, #$60
+    ldi r3, #$50        ; Tile 10 * 8 = $0050 -> $6050
+    ldi r6, #36         ; 36 glyphs * 8 rows = 288 bytes (do 36 outer * 8 inner)
+__font_char_loop:
+    cmpi r6, #$00
+    beq __font_unpack_done
+    ldi r7, #$08
+__font_row_loop:
+    cmpi r7, #$00
+    beq __font_next_char
+    ld  r4, [p0 + 0]    ; read 1bpp mask byte from ROM
+    addi r1, #$01
+    bcc __font_src_no_carry
+    addi r0, #$01
+__font_src_no_carry:
+    ldi r5, #$00        ; packed 2bpp output row (shade 3 = %11)
+    ; bit-pair 0 (bits 7..6 -> bits 7..6 of r5)
+    shl r4
+    bcc __bp0_hi_skip
+    ori r5, #$C0
+__bp0_hi_skip:
+    shl r4
+    bcc __bp0_lo_skip
+    ori r5, #$30
+__bp0_lo_skip:
+    ; bit-pair 1 (bits 5..4 -> bits 5..4 of r5)
+    shl r4
+    bcc __bp1_hi_skip
+    ori r5, #$0C
+__bp1_hi_skip:
+    shl r4
+    bcc __bp1_lo_skip
+    ori r5, #$03
+__bp1_lo_skip:
+    st  r5, [p1 + 0]    ; write expanded 2bpp row to VRAM ($6050+)
+    addi r3, #$01
+    bcc __font_dst_no_carry
+    addi r2, #$01
+__font_dst_no_carry:
+    subi r7, #$01
+    bra __font_row_loop
+__font_next_char:
+    subi r6, #$01
+    bra __font_char_loop
+__font_unpack_done:
+    ldi r7, #$FF        ; restore stack pointer R7 = $FF
+};
+
+// Row 2: 0..9 across cols 2..11
 fill_map_row($70, 2, 0);
+put_tile($70, 2, 2, 10);
+put_tile($70, 3, 2, 11);
+put_tile($70, 4, 2, 12);
+put_tile($70, 5, 2, 13);
+put_tile($70, 6, 2, 14);
+put_tile($70, 7, 2, 15);
+put_tile($70, 8, 2, 16);
+put_tile($70, 9, 2, 17);
+put_tile($70, 10, 2, 18);
+put_tile($70, 11, 2, 19);
+
+// Row 3: A..Y across cols 0..24 (fits 25 cols on 200px Pocket; Z is at Tile 45)
 fill_map_row($70, 3, 0);
-fill_map_row($70, 4, 1);
+put_tile($70, 0, 3, 20);
+put_tile($70, 1, 3, 21);
+put_tile($70, 2, 3, 22);
+put_tile($70, 3, 3, 23);
+put_tile($70, 4, 3, 24);
+put_tile($70, 5, 3, 25);
+put_tile($70, 6, 3, 26);
+put_tile($70, 7, 3, 27);
+put_tile($70, 8, 3, 28);
+put_tile($70, 9, 3, 29);
+put_tile($70, 10, 3, 30);
+put_tile($70, 11, 3, 31);
+put_tile($70, 12, 3, 32);
+put_tile($70, 13, 3, 33);
+put_tile($70, 14, 3, 34);
+put_tile($70, 15, 3, 35);
+put_tile($70, 16, 3, 36);
+put_tile($70, 17, 3, 37);
+put_tile($70, 18, 3, 38);
+put_tile($70, 19, 3, 39);
+put_tile($70, 20, 3, 40);
+put_tile($70, 21, 3, 41);
+put_tile($70, 22, 3, 42);
+put_tile($70, 23, 3, 43);
+put_tile($70, 24, 3, 44);
+put_tile($70, 2, 4, 45); // 'Z' on row 4 so all 26 capitals are visible on 200px screen!
 
 ppu_init(PPU_EN_BG_SPR, $60, $70, $78);
 set_scroll(0, 0);
 
-// Read pad once and move sprite 0 (with --pad 0x0A = DOWN + RIGHT -> px=52, py=44)
-pad = read_pad();
+pad = mmio_read(PAD_STATE_OFF);
 if (pad & PAD_RIGHT) != 0 {
-    if px < 192 {
-        px += 4;
-    }
+    if px < 192 { px += 4; }
+    if s1x < 192 { s1x += 2; }
 }
 if (pad & PAD_LEFT) != 0 {
-    if px >= 4 {
-        px -= 4;
-    }
+    if px >= 4 { px -= 4; }
+    if s1x >= 2 { s1x -= 2; }
 }
 if (pad & PAD_DOWN) != 0 {
-    if py < 92 {
-        py += 4;
-    }
+    if py < 92 { py += 4; }
 }
 if (pad & PAD_UP) != 0 {
-    if py >= 4 {
-        py -= 4;
-    }
+    if py >= 4 { py -= 4; }
 }
 
-set_sprite0($78, px, py, 1, 0);
+set_sprite($78, 0, px, py, 1, 0);
+set_sprite($78, 1, s1x, s1y, 2, 0);
 beep_p1($80, $80);
 mem_write($10, px);
 mem_write($11, py);
+mem_write($12, s1x);
+
+// Jump over inline ROM font table before program end
+asm {
+    bra __after_font_rom_data
+__font_rom_data:
+    ; '0'..'9' (Tiles 10..19)
+    .byte %01111100, %11000110, %11000110, %11000110, %11000110, %11000110, %01111100, %00000000
+    .byte %00011000, %00111000, %01111000, %00011000, %00011000, %00011000, %01111110, %00000000
+    .byte %01111100, %11000110, %00000110, %00111100, %01100000, %11000000, %11111110, %00000000
+    .byte %11111100, %00000110, %00000110, %01111100, %00000110, %00000110, %11111100, %00000000
+    .byte %11000110, %11000110, %11000110, %11111110, %00000110, %00000110, %00000110, %00000000
+    .byte %11111110, %11000000, %11111100, %00000110, %00000110, %11000110, %01111100, %00000000
+    .byte %01111100, %11000000, %11000000, %11111100, %11000110, %11000110, %01111100, %00000000
+    .byte %11111110, %11000110, %00001100, %00011000, %00110000, %00110000, %00110000, %00000000
+    .byte %01111100, %11000110, %11000110, %01111100, %11000110, %11000110, %01111100, %00000000
+    .byte %01111100, %11000110, %11000110, %01111110, %00000110, %00000110, %01111100, %00000000
+    ; 'A'..'Z' (Tiles 20..45)
+    .byte %00111100, %01100110, %11000110, %11111110, %11000110, %11000110, %11000110, %00000000
+    .byte %11111100, %11000110, %11000110, %11111100, %11000110, %11000110, %11111100, %00000000
+    .byte %01111110, %11000000, %11000000, %11000000, %11000000, %11000000, %01111110, %00000000
+    .byte %11111000, %11001100, %11000110, %11000110, %11000110, %11001100, %11111000, %00000000
+    .byte %11111110, %11000000, %11000000, %11111100, %11000000, %11000000, %11111110, %00000000
+    .byte %11111110, %11000000, %11000000, %11111100, %11000000, %11000000, %11000000, %00000000
+    .byte %01111110, %11000000, %11000000, %11001110, %11000110, %11000110, %01111110, %00000000
+    .byte %11000110, %11000110, %11000110, %11111110, %11000110, %11000110, %11000110, %00000000
+    .byte %01111110, %00011000, %00011000, %00011000, %00011000, %00011000, %01111110, %00000000
+    .byte %00001110, %00000110, %00000110, %00000110, %11000110, %11000110, %01111100, %00000000
+    .byte %11000110, %11001100, %11011000, %11110000, %11011000, %11001100, %11000110, %00000000
+    .byte %11000000, %11000000, %11000000, %11000000, %11000000, %11000000, %11111110, %00000000
+    .byte %11000110, %11101110, %11111110, %11010110, %11000110, %11000110, %11000110, %00000000
+    .byte %11000110, %11100110, %11110110, %11011110, %11001110, %11000110, %11000110, %00000000
+    .byte %01111100, %11000110, %11000110, %11000110, %11000110, %11000110, %01111100, %00000000
+    .byte %11111100, %11000110, %11000110, %11111100, %11000000, %11000000, %11000000, %00000000
+    .byte %01111100, %11000110, %11000110, %11000110, %11011110, %11001100, %01110110, %00000000
+    .byte %11111100, %11000110, %11000110, %11111100, %11011000, %11001100, %11000110, %00000000
+    .byte %01111110, %11000000, %11000000, %01111100, %00000110, %00000110, %11111100, %00000000
+    .byte %11111110, %00011000, %00011000, %00011000, %00011000, %00011000, %00011000, %00000000
+    .byte %11000110, %11000110, %11000110, %11000110, %11000110, %11000110, %01111100, %00000000
+    .byte %11000110, %11000110, %11000110, %11000110, %11000110, %01101100, %00111000, %00000000
+    .byte %11000110, %11000110, %11000110, %11010110, %11111110, %11101110, %11000110, %00000000
+    .byte %11000110, %01101100, %00111000, %00111000, %00111000, %01101100, %11000110, %00000000
+    .byte %11000110, %11000110, %01101100, %00111000, %00011000, %00011000, %00011000, %00000000
+    .byte %11111110, %00000110, %00001100, %00111000, %01100000, %11000000, %11111110, %00000000
+__after_font_rom_data:
+};

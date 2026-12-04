@@ -1,0 +1,152 @@
+`timescale 1ns/1ps
+`default_nettype none
+// RTL trace testbench: oq_top + memory model, writes the same trace lines as emu/oq85_emu.py --trace.
+//
+//   32 MHz sub-tick clock, 8 MHz system clock (the one OQ 85 screen, 400x200)
+//   plusargs:
+//     +rom=<file.hex>   16 KB image for $C000-$FFFF, one hex byte per line (tools/parity.py writes it)
+//     +cycles=<N>       stop after N system-cycle edges
+//     +trace=<file>     output trace file
+//     +level=<1|2>     2 adds one C line per system cycle
+//     +pad=<hex>        byte the pad hardware shifts in (bit 7 first), default FF
+//
+// Trace lines (pre-edge state, see emu/oq85_emu.py for the matching code):
+//   F cyc pc regs flags      instruction fetch          Q cyc pc flags sp    interrupt entry
+//   W cyc addr data          bus write (RAM or MMIO)    P n count hash       video frame pixel-stream hash
+//   C ...                    per-cycle state (level 2)  E ...                final state
+module tb_trace;
+    localparam real HALF_NS = 15.625;
+
+    logic clk = 0, reset_n = 0;
+    always #(HALF_NS) clk = ~clk;
+
+    wire [15:0] mem_addr;
+    wire [7:0]  mem_wdata;
+    wire        mem_we, mem_en;
+    logic [7:0] mem_rdata;
+    wire        hsync, vsync, blank_n, pwm_out, pad_clk, link_tx, halted;
+    wire [5:0]  pix_out;
+    tri0        link_clk;
+    logic       pad_data;
+    logic [7:0] pad_byte;
+
+    oq_top dut (.clk(clk), .reset_n(reset_n),
+                .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_we(mem_we), .mem_en(mem_en), .mem_rdata(mem_rdata),
+                .hsync(hsync), .vsync(vsync), .blank_n(blank_n), .pix_out(pix_out), .pwm_out(pwm_out),
+                .pad_clk(pad_clk), .pad_data(pad_data), .link_tx(link_tx), .link_rx(1'b1), .link_clk(link_clk),
+                .halted(halted));
+
+    // pad hardware: present the bit the chip is about to shift in (bit 7 first)
+    always_comb pad_data = (dut.u_io.pad_bit_cnt != 4'd0) ? pad_byte[dut.u_io.pad_bit_cnt - 4'd1] : 1'b1;
+
+    // memory: 32 KB RAM, cart empty ($FF), 16 KB ROM at $C000
+    logic [7:0] ram [0:32767];
+    logic [7:0] rom [0:16383];
+    always_comb begin
+        if (mem_addr < 16'h8000)       mem_rdata = ram[mem_addr[14:0]];
+        else if (mem_addr >= 16'hC000) mem_rdata = rom[mem_addr[13:0]];
+        else                           mem_rdata = 8'hFF;
+    end
+    always @(posedge clk) if (mem_we && mem_addr < 16'h8000) ram[mem_addr[14:0]] <= mem_wdata;
+
+    // ---------------- trace ----------------
+    integer f;
+    int     cyc = 0, maxcyc = 1000, level = 1;
+    int     frame_no = 0, vis_count = 0;
+    logic [31:0] vis_hash = 32'h811C9DC5;
+    string  romf, tracef;
+    logic   running = 0;
+
+    function automatic logic [31:0] fnv_step(input logic [31:0] h, input logic [7:0] b);
+        fnv_step = (h ^ {24'd0, b}) * 32'h01000193;
+    endfunction
+
+    wire [1:0] sub_w = dut.sub;
+
+    always @(posedge clk) if (reset_n && running) begin
+        // bus writes land at the clk edge that ends sub 1
+        if (dut.wr_q)
+            $fdisplay(f, "W %0d %04X %02X", cyc, dut.m_addr, dut.m_wdata);
+
+        if (dut.ce) begin
+            if (level >= 2)
+                $fdisplay(f, "C %0d %0X %04X %04X %0d %02X %0d%0d%0d%0d %0d %0d", cyc,
+                          int'(dut.u_cpu.state), dut.u_cpu.pc, dut.u_cpu.bus_addr, dut.u_cpu.bus_we,
+                          dut.u_cpu.flags_pack, dut.u_cpu.irq_pending, dut.u_cpu.halted_wai, dut.u_cpu.halted,
+                          dut.dma_active, dut.u_ppu.ly, dut.u_ppu.h_cnt);
+
+            if (!dut.dma_active && int'(dut.u_cpu.state) == 0 && !dut.u_cpu.halted) begin
+                if (dut.u_cpu.irq_pending && dut.u_cpu.flag_i)
+                    $fdisplay(f, "Q %0d %04X %02X %02X", cyc, dut.u_cpu.pc, dut.u_cpu.flags_pack, dut.u_cpu.r[7]);
+                else if (!dut.u_cpu.halted_wai || dut.u_cpu.irq_pending)
+                    $fdisplay(f, "F %0d %04X %02X%02X%02X%02X%02X%02X%02X%02X %02X", cyc, dut.u_cpu.pc,
+                              dut.u_cpu.r[0], dut.u_cpu.r[1], dut.u_cpu.r[2], dut.u_cpu.r[3],
+                              dut.u_cpu.r[4], dut.u_cpu.r[5], dut.u_cpu.r[6], dut.u_cpu.r[7],
+                              dut.u_cpu.flags_pack);
+            end
+
+            if (blank_n) begin
+                vis_hash  = fnv_step(vis_hash, {2'b00, pix_out});
+                vis_count = vis_count + 1;
+            end
+            if (dut.u_ppu.ly == 8'd224 && dut.u_ppu.h_cnt == dut.u_ppu.h_total - 10'd1) begin
+                $fdisplay(f, "P %0d %0d %08X", frame_no, vis_count, vis_hash);
+                frame_no  = frame_no + 1;
+                vis_count = 0;
+                vis_hash  = 32'h811C9DC5;
+            end
+            cyc = cyc + 1;
+        end
+
+        // final dump: first clk of the cycle after the last requested edge
+        if (cyc == maxcyc && sub_w == 2'd0) begin
+            logic [31:0] rh;
+            rh = 32'h811C9DC5;
+            for (int i = 0; i < 32768; i++) rh = fnv_step(rh, ram[i]);
+            $fdisplay(f, "E CPU cyc=%0d pc=%04X fl=%02X r=%02X%02X%02X%02X%02X%02X%02X%02X st=%0X ip=%0d wai=%0d hlt=%0d",
+                      cyc, dut.u_cpu.pc, dut.u_cpu.flags_pack,
+                      dut.u_cpu.r[0], dut.u_cpu.r[1], dut.u_cpu.r[2], dut.u_cpu.r[3],
+                      dut.u_cpu.r[4], dut.u_cpu.r[5], dut.u_cpu.r[6], dut.u_cpu.r[7],
+                      int'(dut.u_cpu.state), dut.u_cpu.irq_pending, dut.u_cpu.halted_wai, dut.u_cpu.halted);
+            $fdisplay(f, "E RAM fnv=%08X", rh);
+            $fdisplay(f, "E PPU ctrl=%02X scx=%02X sx9=%0d scy=%02X ly=%0d lyc=%02X tile=%02X map=%02X oam=%02X h=%0d fl=%0d%0d%0d",
+                      dut.u_ppu.ppu_ctrl, dut.u_ppu.scx, dut.u_ppu.scx_hi, dut.u_ppu.scy, dut.u_ppu.ly, dut.u_ppu.lyc,
+                      dut.u_ppu.tile_base_hi, dut.u_ppu.map_base_hi, dut.u_ppu.oam_base_hi, dut.u_ppu.h_cnt,
+                      dut.u_ppu.lyc_flag, dut.u_ppu.vblank_flag, dut.u_ppu.spr_overflow);
+            $fwrite(f, "E PAL");
+            for (int i = 0; i < 16; i++) $fwrite(f, " %02X", {2'b00, dut.u_ppu.pal[i]});
+            $fwrite(f, "\n");
+            $fdisplay(f, "E DMA src=%04X dst=%04X len=%04X ctrl=%02X act=%0d",
+                      dut.u_dma.src_ptr, dut.u_dma.dst_ptr, dut.u_dma.len,
+                      {5'd0, dut.u_dma.irq_en, dut.u_dma.mode_fill, dut.u_dma.ctrl_en}, dut.u_dma.dma_active);
+            $fdisplay(f, "E IO pad=%02X ltx=%02X lrx=%02X lcfg=%02X busy=%0d",
+                      dut.u_io.pad_state, dut.u_io.link_tx_reg, dut.u_io.link_rx_reg,
+                      {1'b0, dut.u_io.link_cfg}, dut.u_io.link_busy);
+            $fdisplay(f, "E SYS cause=%02X", {2'b00, dut.u_sys.cause});
+            $fwrite(f, "E PSG");
+            for (int i = 0; i < 16; i++) $fwrite(f, " %02X", dut.u_psg.ctrl_reg[i]);
+            $fwrite(f, " |");
+            for (int i = 0; i < 16; i++) $fwrite(f, " %02X", dut.u_psg.wave_ram[i]);
+            $fwrite(f, "\n");
+            $fclose(f);
+            $finish;
+        end
+    end
+
+    initial begin
+        if (!$value$plusargs("cycles=%d", maxcyc)) maxcyc = 1000;
+        if (!$value$plusargs("level=%d", level))   level = 1;
+        if (!$value$plusargs("pad=%h", pad_byte))  pad_byte = 8'hFF;
+        if (!$value$plusargs("rom=%s", romf))      begin $display("tb_trace: +rom=<file.hex> required"); $finish; end
+        if (!$value$plusargs("trace=%s", tracef))  tracef = "trace_rtl.txt";
+        for (int i = 0; i < 16384; i++) rom[i] = 8'h00;
+        $readmemh(romf, rom);
+        for (int i = 0; i < 32768; i++) ram[i] = 8'h00;
+        f = $fopen(tracef, "w");
+        $fdisplay(f, "# OQ85 trace v2");
+        repeat (6) @(posedge clk);
+        #1 reset_n = 1;
+        running = 1;
+    end
+endmodule
+`default_nettype wire

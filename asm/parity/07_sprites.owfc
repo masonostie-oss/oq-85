@@ -1,0 +1,119 @@
+; Sprites: 12 on one line (overflow), flips, priority, 8x16, edge positions, x_hi bit.  Data from a ROM table.
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80
+    ldi r3, #$70
+    ; tiles noise ROM $E000 -> $2000 ($1800 bytes)
+    ldi r4, #$00
+    st r4, [p1 + 0]
+    ldi r4, #$E0
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$20
+    st r4, [p1 + 3]
+    ldi r4, #$00
+    st r4, [p1 + 4]
+    ldi r4, #$18
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ; OAM table (64 bytes... 32 sprites * 4) -> RAM $4800
+    ldi r4, #(oamtab & $FF)
+    st r4, [p1 + 0]
+    ldi r4, #(oamtab >> 8)
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$48
+    st r4, [p1 + 3]
+    ldi r4, #128
+    st r4, [p1 + 4]
+    ldi r4, #0
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ; map: noise $E800 -> $4000, $800 bytes
+    ldi r4, #$00
+    st r4, [p1 + 0]
+    ldi r4, #$E8
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$40
+    st r4, [p1 + 3]
+    ldi r4, #$00
+    st r4, [p1 + 4]
+    ldi r4, #$08
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ldi r3, #$00
+    ldi r4, #$20
+    st r4, [p1 + 6]
+    ldi r4, #$40
+    st r4, [p1 + 7]
+    ldi r4, #$48
+    st r4, [p1 + 8]
+    ldi r4, #$8C            ; display + sprites + BG
+    st r4, [p1 + 0]
+    ; wait two frames
+    ldi r6, #$FF
+wf: ld r4, [p1 + 1]
+    andi r4, #$02
+    beq wf
+    ldi r4, #2
+    st r4, [p1 + 1]
+    ; switch to 8x16 sprites for the second part and re-run another frame
+    ldi r4, #$9C
+    st r4, [p1 + 0]
+wg: ld r4, [p1 + 1]
+    andi r4, #$02
+    beq wg
+    ldi r4, #2
+    st r4, [p1 + 1]
+    ld r4, [p1 + 1]
+    stz r4, $50
+    wai                     ; I = 0 and no IRQ source enabled: waits forever, PPU keeps drawing
+    hlt
+
+oamtab:
+    ; y, x, tile, attr
+    .byte 10, 8, 1, $00
+    .byte 10, 12, 2, $00
+    .byte 10, 16, 3, $20
+    .byte 10, 20, 4, $40
+    .byte 10, 24, 5, $60
+    .byte 10, 28, 6, $80
+    .byte 10, 32, 7, $A0
+    .byte 10, 36, 8, $C0
+    .byte 10, 40, 9, $E0
+    .byte 10, 44, 10, $00
+    .byte 10, 48, 11, $00
+    .byte 10, 52, 12, $00
+    .byte 20, 0, 13, $00
+    .byte 20, 196, 14, $00
+    .byte 20, 199, 15, $00
+    .byte 24, 100, 16, $40
+    .byte 24, 104, 17, $80
+    .byte 90, 150, 18, $00
+    .byte 93, 150, 19, $20
+    .byte 98, 150, 20, $10
+    .byte 40, 100, 21, $10
+    .byte 40, 108, 22, $90
+    .byte 44, 100, 23, $00
+    .byte 46, 101, 24, $80
+    .byte 60, 60, 25, $00
+    .byte 60, 62, 26, $00
+    .byte 60, 64, 27, $00
+    .byte 60, 66, 28, $00
+    .byte 70, 70, 29, $00
+    .byte 70, 70, 30, $00
+    .byte 255, 255, 31, $00
+    .byte 0, 0, 0, $00
+.include "noise.inc"
+.org $FFFE
+.word boot

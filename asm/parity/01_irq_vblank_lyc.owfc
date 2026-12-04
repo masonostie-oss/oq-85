@@ -1,0 +1,42 @@
+; VBlank + LYC interrupts, W1C flags, handler entry/exit, WAI wake-ups.
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80            ; p1 = $8000 (PPU)
+    ldi r3, #$00
+    ldi r4, #50
+    st r4, [p1 + 5]         ; LYC = 50
+    ldi r4, #$E4            ; display + VBlank IRQ + LYC IRQ + BG
+    st r4, [p1 + 0]
+    sei
+idle:
+    wai
+    ldz r5, $12
+    addi r5, #1
+    stz r5, $12             ; wake-up counter
+    bra idle
+
+isr:
+    push r2
+    push r3
+    push r4
+    ldi r2, #$80
+    ldi r3, #$00
+    ld r4, [p1 + 1]         ; STAT as seen by the handler
+    stz r4, $14
+    ld r4, [p1 + 4]         ; LY as seen by the handler
+    stz r4, $15
+    ldi r4, #6
+    st r4, [p1 + 1]         ; W1C both flags
+    ldz r4, $10
+    addi r4, #1
+    stz r4, $10
+    pop r4
+    pop r3
+    pop r2
+    reti
+
+.org $FFFE
+.word isr

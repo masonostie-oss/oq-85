@@ -1,0 +1,91 @@
+; Pointer addressing: offsets, wrap at $FFFF, post-increment at the top, loads into pointer halves, reads of the empty
+; cart area / ROM, writes to ROM (ignored), reserved pid 3 encoded by hand, zero-page access, palette write mask.
+; PARITY cycles=60000
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ; offsets on a page boundary
+    ldi r0, #$02
+    ldi r1, #$F0
+    ldi r4, #$31
+    st r4, [p0 + 63]        ; $032F
+    ld r5, [p0 + 63]
+    stz r5, $40
+    ; wrap at $FFFF: p0 + 63 -> $002F
+    ldi r0, #$FF
+    ldi r1, #$F0
+    ldi r4, #$77
+    st r4, [p0 + 63]        ; writes $002F
+    ldz r5, $2F
+    stz r5, $41
+    ; post-increment across $FFFF
+    ldi r0, #$FF
+    ldi r1, #$FE
+    ldi_p r4, [p0]+         ; IRQ vector low byte (ROM)
+    ldi_p r5, [p0]+         ; high byte
+    ldi_p r6, [p0]+         ; $0000
+    stz r4, $42
+    stz r5, $43
+    stz r6, $44
+    mov r6, r1              ; pointer wrapped to $0001
+    stz r6, $45
+    ; empty cart area reads $FF, ROM reads, ROM writes ignored
+    ldi r0, #$90
+    ldi r1, #$00
+    ld r4, [p0 + 5]
+    stz r4, $46
+    ldi r0, #$C0
+    ldi r1, #$00
+    ld r4, [p0 + 1]
+    stz r4, $47
+    ldi r4, #$99
+    st r4, [p0 + 1]         ; ignored
+    ld r5, [p0 + 1]
+    stz r5, $48
+    ldi r0, #$A0
+    ldi r1, #$00
+    st r4, [p0 + 0]         ; cart area write ignored
+    ld r5, [p0 + 0]
+    stz r5, $49
+    ; store with post-increment, then load back through p1
+    ldi r0, #$05
+    ldi r1, #$00
+    ldi r4, #$E1
+    sti_p r4, [p0]+
+    addi r4, #1
+    sti_p r4, [p0]+
+    addi r4, #1
+    sti_p r4, [p0]+
+    ldi r2, #$05
+    ldi r3, #$00
+    ldi_p r5, [p1]+
+    ldi_p r6, [p1]+
+    stz r5, $4A
+    stz r6, $4B
+    ; load into a pointer half through a plain LD
+    ldi r2, #$05
+    ldi r3, #$00
+    ld r2, [p1 + 2]         ; r2 <- $E3
+    stz r2, $4C
+    ; reserved pid 3 (raw words): LD r4,[pid3+7]  /  ST r5,[pid3+9]  /  LDI_P r6,[pid3]+  / STI_P r6,[pid3]+
+    .word $2CC7             ; op 5 (LD)  rd=4  lo = 11 000111
+    .word $35C9             ; op 6 (ST)  rd=5  lo = 11 001001
+    .word $3AC0             ; op 7 (LDI_P) rd=2? see below
+    stz r4, $4D
+    ; palette write keeps only 6 bits
+    ldi r2, #$80
+    ldi r3, #$10
+    ldi r4, #$FF
+    st r4, [p1 + 0]
+    ld r5, [p1 + 0]
+    stz r5, $4E
+    ; zero page round trip with every register
+    ldi r4, #$12
+    stz r4, $80
+    ldz r6, $80
+    stz r6, $4F
+    hlt
+.org $FFFE
+.word boot

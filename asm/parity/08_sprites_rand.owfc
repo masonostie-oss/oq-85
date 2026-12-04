@@ -1,0 +1,89 @@
+; 32 random sprites (flips, priority, x_hi) over a noise background, 8x8 then 8x16, with the overflow flag polled.
+; PARITY cycles=500000
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80
+    ldi r3, #$70
+    ldi r4, #$00            ; tiles: noise $E000 -> $2000
+    st r4, [p1 + 0]
+    ldi r4, #$E0
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$20
+    st r4, [p1 + 3]
+    ldi r4, #$F0
+    st r4, [p1 + 4]
+    ldi r4, #$1F
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ldi r4, #$00            ; map: noise $E400 -> $4000
+    st r4, [p1 + 0]
+    ldi r4, #$E4
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$40
+    st r4, [p1 + 3]
+    ldi r4, #$00
+    st r4, [p1 + 4]
+    ldi r4, #$08
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ldi r4, #(oam_rand & $FF)  ; OAM: random table -> $4800
+    st r4, [p1 + 0]
+    ldi r4, #(oam_rand >> 8)
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$48
+    st r4, [p1 + 3]
+    ldi r4, #128
+    st r4, [p1 + 4]
+    ldi r4, #0
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ldi r3, #$00
+    ldi r4, #$20
+    st r4, [p1 + 6]
+    ldi r4, #$40
+    st r4, [p1 + 7]
+    ldi r4, #$48
+    st r4, [p1 + 8]
+    ldi r4, #$8C
+    st r4, [p1 + 0]
+    ldi r6, #3              ; three frames with 8x8, three with 8x16
+frm:
+    ld r4, [p1 + 1]
+    andi r4, #2
+    beq frm
+    ldi r4, #2
+    st r4, [p1 + 1]
+    ld r4, [p1 + 1]
+    stz r4, $50
+    subi r6, #1
+    bne frm
+    ldi r4, #$9C
+    st r4, [p1 + 0]
+    ldi r6, #3
+frm2:
+    ld r4, [p1 + 1]
+    andi r4, #2
+    beq frm2
+    ldi r4, #2
+    st r4, [p1 + 1]
+    ld r4, [p1 + 1]
+    stz r4, $51
+    subi r6, #1
+    bne frm2
+    hlt
+.include "oam_rand.inc"
+.include "noise.inc"
+.org $FFFE
+.word boot

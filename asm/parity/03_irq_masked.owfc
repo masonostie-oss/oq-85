@@ -1,0 +1,49 @@
+; IRQ with I=0: WAI wakes without servicing; a pending IRQ with I=0 is taken as soon as SEI runs.
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r4, #$C4            ; display + VBlank IRQ + BG
+    st r4, [p1 + 0]
+    wai                     ; I = 0: wakes on the pending IRQ, does not enter the handler
+    ldz r5, $20
+    addi r5, #1
+    stz r5, $20
+    ldi r4, #2
+    st r4, [p1 + 1]         ; clear VBlank flag
+    ; busy-wait roughly 1.3 frames with the IRQ pending and masked
+    ldi r6, #110
+w1: ldi r5, #0
+w2: subi r5, #1
+    bne w2
+    subi r6, #1
+    bne w1
+    sei                     ; pending IRQ must be taken right after this
+    nop
+    nop
+    ldz r5, $10
+    stz r5, $21
+    cli
+    wai                     ; wakes on the next frame, I = 0 again
+    ldz r5, $20
+    addi r5, #1
+    stz r5, $20
+    sei
+    wai
+    ldz r5, $10
+    stz r5, $22
+    hlt
+isr:
+    ldz r4, $10
+    addi r4, #1
+    stz r4, $10
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r4, #2
+    st r4, [p1 + 1]
+    reti
+.org $FFFE
+.word isr

@@ -1,0 +1,17 @@
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF          ; SP = $01FF
+    ldi r4, #$00          ; sum = 0
+    ldi r5, #5            ; counter = 5
+
+loop:
+    add r4, r5
+    subi r5, #1
+    bne loop              ; loops until r5 == 0 (sum = $0F)
+
+    stz r4, $10           ; [$0010] = $0F
+    wai
+
+.org $FFFE
+.word boot

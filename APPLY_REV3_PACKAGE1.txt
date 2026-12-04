@@ -1,0 +1,6 @@
+REV3 package 1 overlay (changes since the Phase 2 package). Unzip over your OQ-85 folder, overwrite all.
+Then delete these old files (optional, nothing reads them any more):
+  sim/ppu_pocket.ppm
+  sim/obj_top0  sim/obj_top1  sim/obj_trace0  sim/obj_trace1   (old build folders, if present)
+Then, from the OQ-85 folder:   bash scripts/run_tests.sh
+Expected: "25/25 runs with zero trace differences" and "0 / 80000 pixels differ".

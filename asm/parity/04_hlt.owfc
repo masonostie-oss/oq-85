@@ -1,0 +1,24 @@
+; HLT is final: IRQs pending, I set, nothing wakes it.
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r4, #$C4
+    st r4, [p1 + 0]
+    ldi r4, #7
+    ldi r5, #9
+    add r4, r5
+    sei
+    hlt
+    ldi r6, #$99            ; never reached
+    stz r6, $30
+isr:
+    ldz r4, $10
+    addi r4, #1
+    stz r4, $10
+    reti
+.org $FFFE
+.word isr

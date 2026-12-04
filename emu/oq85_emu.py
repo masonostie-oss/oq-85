@@ -1,37 +1,47 @@
 #!/usr/bin/env python3
-"""OQ-85 emulator: OQ-CORE8 CPU, OQ-DMA, OQ-PPU (tiles + 32 sprites), PSG/IO MMIO, and BMP/PPM/GUI output."""
+"""OQ 85 emulator, REV3: a cycle-exact model of the RTL (oq_top).
+
+One call to cycle() is one system cycle (8 MHz, one 400x200 screen):
+
+  1. bus phase   the bus master (CPU, or DMA once it owns the bus) does its read and
+                 write for this cycle, exactly like sub 0-1 of oq_top.  Reads see the
+                 state left by the previous edge.  A write lands before the edge.
+  2. edge        PPU, DMA, pad/link and the CPU state machine advance one step.  The PPU
+                 reads VRAM here (sub 2-3 slot), so it sees this cycle's CPU write.
+                 Interrupt pulses made at this edge are seen by the CPU at the next edge.
+
+The CPU is modelled as the same 12-state machine as oq_core8, so cycle counts, bus
+timing, stalls and interrupts come out the same as the RTL.  tools/trace_diff.py
+compares this emulator's trace against the RTL testbench (sim/tb_trace.sv).
+
+All constants come from spec/oq85_spec.json through tools/oq85_spec_gen.py.
+"""
 
 from __future__ import annotations
 
 import argparse
 import struct
+import sys
 from pathlib import Path
 
+_ROOT = Path(__file__).resolve().parent.parent
+for _p in (_ROOT / "tools", Path(__file__).resolve().parent):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+try:
+    import oq85_spec_gen as SPEC  # generated from spec/oq85_spec.json
+except ImportError as exc:  # pragma: no cover
+    raise SystemExit("oq85_emu: cannot import tools/oq85_spec_gen.py (run: python3 tools/gen_spec.py)") from exc
 
-def sign8(val: int) -> int:
-    val &= 0xFF
-    return val - 0x100 if val & 0x80 else val
-
-
-def rgb222_to_rgb888(c6: int) -> tuple[int, int, int]:
-    """Convert 6-bit RGB222 ([5:4]=R, [3:2]=G, [1:0]=B) to 24-bit RGB888."""
-    c6 &= 0x3F
-    r = ((c6 >> 4) & 0x03) * 85
-    g = ((c6 >> 2) & 0x03) * 85
-    b = (c6 & 0x03) * 85
-    return r, g, b
-
-
-POCKET_SHADES: list[tuple[int, int, int]] = [
-    (216, 226, 204),
-    (148, 170, 134),
-    (82, 108, 76),
-    (28, 42, 26),
-]
-
-# Cycles per scanline (64 cycles/line * 262 lines = 16,768 cycles/frame in emulation)
-CYCLES_PER_LINE = 64
-LINES_PER_FRAME = 262
+PC_RESET = SPEC.PC_RESET
+SP_RESET = SPEC.SP_RESET
+IRQ_VEC = SPEC.IRQ_VECTOR
+VIDEO = SPEC.VIDEO
+V_TOTAL = VIDEO["v_total"]
+VID_W = VIDEO["width"]
+VID_H = VIDEO["height"]
+VID_HT = VIDEO["h_total"]
+SPEC_SYS = SPEC.SYS
 
 # Pad bit layout ($8040): [7]Start [6]Select [5]B [4]A [3]Right [2]Left [1]Down [0]Up
 PAD_BIT_UP = 1 << 0
@@ -43,751 +53,1043 @@ PAD_BIT_B = 1 << 5
 PAD_BIT_SELECT = 1 << 6
 PAD_BIT_START = 1 << 7
 
+# CPU states (same order as oq_core8)
+(IF_LO, IF_HI, EXEC, MEM_RD, CALL_PUSH_PCL, POP_FLAGS, POP_PCL, POP_PCH_JUMP,
+ IRQ_PUSH_PCL, IRQ_PUSH_FLG, IRQ_VEC_LO, IRQ_VEC_HI) = range(12)
+
+# PPU sprite-evaluation states
+OAM_IDLE, OAM_SCAN_Y, OAM_RD_X, OAM_RD_TILE, OAM_RD_ATTR, OAM_RD_PIX = range(6)
+
+# Default palette (RGB222, same as the RTL reset values)
+DEFAULT_PAL = [
+    0b111110, 0b101101, 0b011001, 0b000100,
+    0b110000, 0b001100, 0b000011, 0b111100,
+    0b001111, 0b110011, 0b111000, 0b100011,
+    0b010101, 0b101010, 0b111111, 0b000000,
+]
+
+FNV_INIT = 0x811C9DC5
+FNV_PRIME = 0x01000193
+
+
+def fnv_bytes(data) -> int:
+    h = FNV_INIT
+    for b in data:
+        h = ((h ^ b) * FNV_PRIME) & 0xFFFFFFFF
+    return h
+
+
+def rgb222_to_rgb888(c6: int) -> tuple[int, int, int]:
+    """6-bit RGB222 ([5:4]=R, [3:2]=G, [1:0]=B) to 24-bit RGB888."""
+    c6 &= 0x3F
+    return ((c6 >> 4) & 3) * 85, ((c6 >> 2) & 3) * 85, (c6 & 3) * 85
+
+
+def sign8(v: int) -> int:
+    v &= 0xFF
+    return v - 0x100 if v & 0x80 else v
+
 
 class OQ85Emulator:
-    def __init__(self, station_mode: bool = False) -> None:
-        self.station_mode = station_mode
-        self.mem = bytearray(65536)
-        self.r = [0] * 8  # R0..R7; R7 = SP into $0100-$01FF
-        self.pc = 0xC000
-        self.flag_z = 0
-        self.flag_c = 0
-        self.flag_n = 0
-        self.flag_v = 0
-        self.flag_i = 0
+    """Whole-chip model: OQ-CORE8 + OQ-PPU + OQ-PSG (registers only) + OQ-DMA + OQ-LINK/pad."""
+
+    def __init__(self) -> None:
+
+        # External memory: RAM $0000-$7FFF, cart $8100-$BFFF (empty reads $FF), ROM $C000-$FFFF
+        self.mem = bytearray(0x10000)
+        for a in range(0x8000, 0xC000):
+            self.mem[a] = 0xFF
+
+        # ---- CPU ----
+        self.r = [0, 0, 0, 0, 0, 0, 0, SP_RESET]
+        self.pc = PC_RESET
+        self.fz = self.fc = self.fn = self.fv = self.fi = 0
+        self.state = IF_LO
+        self.ret_pc_lo = 0
+        self.rd_latch = 0
+        self.lo_latch = 0
+        self.tmp_lo = 0
+        self.irq_pending = False
+        self.halted_wai = False
         self.halted = False
-        self.cycles = 0
-        self._line_cycle_acc = 0
+        self.bus_addr = PC_RESET
+        self.bus_wdata = 0
+        self.bus_we = False
+        self.m_rdata_q = 0
+        self.cpu_we_seen = False
+        self.dma_act_q = False
+        self.cyc = 0           # system cycles (ce edges) completed
+        self.instr = 0         # instructions fetched
 
-        # PPU registers ($8000-$801F)
-        self.ppu_ctrl = 0x00
-        self.ppu_stat = 0x00
-        self.ppu_scx = 0x00
-        self.ppu_scy = 0x00
+        # ---- SYS ----
+        self.irq_cause = 0      # $8086, sticky, write-one-to-clear
+
+        # ---- PPU ----
+        self.ppu_ctrl = 0
+        self.lyc_flag = 0
+        self.vblank_flag = 0
+        self.spr_overflow = 0
+        self.ppu_scx = 0
+        self.scx_hi = 0
+        self.ppu_scy = 0
         self.ppu_ly = 0
-        self.ppu_lyc = 0x00
-        self.ppu_tile_hi = 0x60
-        self.ppu_map_hi = 0x70
-        self.ppu_oam_hi = 0x78
-        self.ppu_pal = [rgb222_to_rgb888(i * 4) for i in range(16)]
+        self.ppu_lyc = 0
+        self.tile_hi = 0x60
+        self.map_hi = 0x70
+        self.oam_hi = 0x78
+        self.pal = list(DEFAULT_PAL)
+        self.h_cnt = 0
+        self.bg_tile_id = 0
+        self.cur_row = [0] * 8
+        self.nxt_row = [0] * 8
+        self.fetch_row = [0] * 8
+        self.oam_state = OAM_IDLE
+        self.oam_idx = 0
+        self.spr_count = 0
+        self.cur_spr_y_off = 0
+        self.cur_spr_tile = 0
+        self.cur_spr_yflip = 0
+        self.cur_spr_xflip = 0
+        self.oam_byte_idx = 0
+        self.spr_valid = [0] * 8
+        self.spr_x = [0] * 8
+        self.spr_prio = [0] * 8
+        self.spr_pix = [[0] * 8 for _ in range(8)]
 
-        # Pending peripheral IRQ latches
-        self._irq_ppu_vblank = False
-        self._irq_ppu_lyc = False
-        self._irq_dma_done = False
-        self._irq_link = False
+        # frame capture (pix_out of every visible dot, stride 400)
+        self.cur_fb = [0] * (400 * 200)
+        self.frame_fb: list[int] | None = None
+        self.frame_w = 0
+        self.frame_h = 0
+        self.frames = 0
+        self.vis_count = 0
+        self.vis_hash = FNV_INIT
 
-        # PSG & IO/Link shadow registers ($8020-$806F)
-        self.psg_regs = bytearray(17)   # $8020-$8030
-        self.pad_state = 0x00          # $8040
-        self.link_data = 0x00          # $8060
-        self.link_ctrl = 0x00          # $8061
+        # ---- PSG (register file only; no audio synthesis) ----
+        self.psg_ctrl = [0] * 16
+        self.psg_wave = [0x88] * 16
 
-        # DMA registers ($8070-$8076)
-        self.dma_src = 0x0000
-        self.dma_dst = 0x0000
-        self.dma_len = 0x0000
-        self.dma_ctrl = 0x00
-
-    def load_rom(self, data: bytes, base_addr: int = 0xC000) -> None:
-        if base_addr == 0xC000 and len(data) == 0x4000:
-            self.mem[0xC000:0x10000] = data
-        else:
-            for i, b in enumerate(data):
-                self.mem[(base_addr + i) & 0xFFFF] = b
-
-        vec = self.mem[0xFFFE] | (self.mem[0xFFFF] << 8)
-        self.pc = vec if vec != 0 else (base_addr & 0xFFFF)
-
-    def _pack_flags(self) -> int:
-        return (
-            (self.flag_z & 1)
-            | ((self.flag_c & 1) << 1)
-            | ((self.flag_n & 1) << 2)
-            | ((self.flag_v & 1) << 3)
-            | ((self.flag_i & 1) << 4)
-        )
-
-    def _unpack_flags(self, flg: int) -> None:
-        self.flag_z = flg & 1
-        self.flag_c = (flg >> 1) & 1
-        self.flag_n = (flg >> 2) & 1
-        self.flag_v = (flg >> 3) & 1
-        self.flag_i = (flg >> 4) & 1
-
-    def _advance_ppu(self, elapsed: int) -> None:
-        if elapsed <= 0:
-            return
-        self._line_cycle_acc += elapsed
-        while self._line_cycle_acc >= CYCLES_PER_LINE:
-            self._line_cycle_acc -= CYCLES_PER_LINE
-            self.ppu_ly = (self.ppu_ly + 1) % LINES_PER_FRAME
-
-            vblank_line = 200 if (self.station_mode or (self.ppu_ctrl & 0x03) == 1) else 100
-            if self.ppu_ly >= vblank_line:
-                self.ppu_stat |= 0x80
-            else:
-                self.ppu_stat &= ~0x80
-
-            if self.ppu_ly == vblank_line:
-                self.ppu_stat |= 0x02
-                if self.ppu_ctrl & 0x40:
-                    self._irq_ppu_vblank = True
-
-            if self.ppu_ly == (self.ppu_lyc & 0xFF):
-                self.ppu_stat |= 0x04
-                if self.ppu_ctrl & 0x20:
-                    self._irq_ppu_lyc = True
-
-    def _tick(self, delta_cycles: int) -> None:
-        self.cycles += delta_cycles
-        self._advance_ppu(delta_cycles)
-
-    def _service_irq_if_ready(self) -> bool:
-        pending = self._irq_ppu_vblank or self._irq_ppu_lyc or self._irq_dma_done or self._irq_link
-        if not pending:
-            return False
-
-        if self.halted:
-            self.halted = False
-
-        if not self.flag_i:
-            return False
-
-        vec = self.mem[0xFFFE] | (self.mem[0xFFFF] << 8)
-        if vec == 0:
-            return False
-
-        self.push8((self.pc >> 8) & 0xFF)
-        self.push8(self.pc & 0xFF)
-        self.push8(self._pack_flags())
-        self.flag_i = 0
-        self.pc = vec
-        self._tick(4)
-        return True
-
-    def execute_dma(self) -> None:
-        """Run OQ-DMA copy or fill synchronously (1 byte/cycle equivalent)."""
-        is_fill = bool(self.dma_ctrl & 0x02)
-        dst_inc = bool(self.dma_ctrl & 0x01)
-        irq_on_done = bool(self.dma_ctrl & 0x40)
-        count = self.dma_len if self.dma_len > 0 else 0x10000
-        fill_val = self.dma_src & 0xFF
-        src_addr = self.dma_src & 0xFFFF
-        dst_addr = self.dma_dst & 0xFFFF
-
-        for _ in range(count):
-            val = fill_val if is_fill else self.mem[src_addr & 0xFFFF]
-            if dst_addr < 0xC000:
-                if 0x8000 <= dst_addr <= 0x80FF:
-                    self.write_mmio(dst_addr, val)
-                else:
-                    self.mem[dst_addr] = val
-            if not is_fill:
-                src_addr = (src_addr + 1) & 0xFFFF
-            if dst_inc:
-                dst_addr = (dst_addr + 1) & 0xFFFF
-            self._tick(1)
-
-        self.dma_src = src_addr
-        self.dma_dst = dst_addr
+        # ---- DMA ----
+        self.dma_src = 0
+        self.dma_dst = 0
         self.dma_len = 0
-        self.dma_ctrl &= ~0x80
-        if irq_on_done:
-            self._irq_dma_done = True
+        self.dma_fill = 0
+        self.dma_irq_en = 0
+        self.dma_ctrl_en = 0
+        self.dma_active = False
+        self.dma_rd_phase = 0
+        self.dma_rd_buf = 0
 
-    def write_mmio(self, addr: int, val: int) -> None:
-        val &= 0xFF
-        if 0x8000 <= addr <= 0x801F:
-            off = addr - 0x8000
-            if off == 0x00:
-                self.ppu_ctrl = val
-            elif off == 0x01:
-                if val & 0x04:
-                    self.ppu_stat &= ~0x04
-                    self._irq_ppu_lyc = False
-                if val & 0x02:
-                    self.ppu_stat &= ~0x02
-                    self._irq_ppu_vblank = False
-            elif off == 0x02:
-                self.ppu_scx = val
-            elif off == 0x03:
-                self.ppu_scy = val
-            elif off == 0x05:
-                self.ppu_lyc = val
-            elif off == 0x06:
-                self.ppu_tile_hi = val
-            elif off == 0x07:
-                self.ppu_map_hi = val
-            elif off == 0x08:
-                self.ppu_oam_hi = val
-            elif 0x10 <= off <= 0x1F:
-                self.ppu_pal[off - 0x10] = rgb222_to_rgb888(val)
-        elif 0x8020 <= addr <= 0x8030:
-            self.psg_regs[addr - 0x8020] = val
-        elif addr == 0x8040:
-            self.pad_state = val
-        elif addr == 0x8060:
-            self.link_data = val
-        elif addr == 0x8061:
-            start = bool(val & 0x80)
-            irq_en = bool(val & 0x20)
-            self.link_ctrl = val & ~0x80
-            if start:
-                self.link_data = ((self.link_data << 1) | (self.link_data >> 7)) & 0xFF
-                if irq_en:
-                    self._irq_link = True
-        elif 0x8070 <= addr <= 0x8076:
-            off = addr - 0x8070
-            if off == 0x00:
-                self.dma_src = (self.dma_src & 0xFF00) | val
-            elif off == 0x01:
-                self.dma_src = (self.dma_src & 0x00FF) | (val << 8)
-            elif off == 0x02:
-                self.dma_dst = (self.dma_dst & 0xFF00) | val
-            elif off == 0x03:
-                self.dma_dst = (self.dma_dst & 0x00FF) | (val << 8)
-            elif off == 0x04:
-                self.dma_len = (self.dma_len & 0xFF00) | val
-            elif off == 0x05:
-                self.dma_len = (self.dma_len & 0x00FF) | (val << 8)
-            elif off == 0x06:
-                self.dma_ctrl = val
-                if val & 0x80:
-                    self.execute_dma()
+        # ---- pad / link ----
+        self.pad_in = 0xFF          # what the pad hardware shifts in (bit 7 first)
+        self.pad_state = 0
+        self.pad_shift_hi = 0
+        self.pad_bit_cnt = 0
+        self.pad_poll_div = 0
+        self.link_rx_in = 1         # level on the link_rx pin
+        self.link_tx_reg = 0
+        self.link_rx_reg = 0
+        self.link_cfg = 0
+        self.link_bit_cnt = 0
+        self.link_busy = 0
+        self.link_clk_int = 0
+        self.link_div = 0
 
-    def read_mmio(self, addr: int) -> int:
-        if 0x8000 <= addr <= 0x801F:
-            off = addr - 0x8000
-            if off == 0x00:
-                return self.ppu_ctrl
-            if off == 0x01:
-                return self.ppu_stat
-            if off == 0x02:
-                return self.ppu_scx
-            if off == 0x03:
-                return self.ppu_scy
-            if off == 0x04:
-                return self.ppu_ly & 0xFF
-            if off == 0x05:
-                return self.ppu_lyc
-            if off == 0x06:
-                return self.ppu_tile_hi
-            if off == 0x07:
-                return self.ppu_map_hi
-            if off == 0x08:
-                return self.ppu_oam_hi
-            if 0x10 <= off <= 0x1F:
-                r, g, b = self.ppu_pal[off - 0x10]
-                return ((r // 85) << 4) | ((g // 85) << 2) | (b // 85)
-        if 0x8020 <= addr <= 0x8030:
-            return self.psg_regs[addr - 0x8020]
-        if addr == 0x8040:
-            return self.pad_state
-        if addr == 0x8060:
-            return self.link_data
-        if addr == 0x8061:
-            return self.link_ctrl
-        if 0x8070 <= addr <= 0x8076:
-            off = addr - 0x8070
-            if off == 0x00:
-                return self.dma_src & 0xFF
-            if off == 0x01:
-                return (self.dma_src >> 8) & 0xFF
-            if off == 0x02:
-                return self.dma_dst & 0xFF
-            if off == 0x03:
-                return (self.dma_dst >> 8) & 0xFF
-            if off == 0x04:
-                return self.dma_len & 0xFF
-            if off == 0x05:
-                return (self.dma_len >> 8) & 0xFF
-            if off == 0x06:
-                return self.dma_ctrl
-        return self.mem[addr]
+        # ---- tracing ----
+        self.trace = None           # open text file or None
+        self.trace_level = 1
+        self.trace_hash_frames = False
+
+    # ------------------------------------------------------------------
+    # Loading
+    # ------------------------------------------------------------------
+    def load_rom(self, data: bytes, base_addr: int = PC_RESET) -> None:
+        for i, b in enumerate(data):
+            a = (base_addr + i) & 0xFFFF
+            if a >= 0x8000:               # RAM is never preloaded
+                self.mem[a] = b
+        self.pc = PC_RESET
+        self.bus_addr = PC_RESET
+
+    # ------------------------------------------------------------------
+    # Flags
+    # ------------------------------------------------------------------
+    def pack_flags(self) -> int:
+        return self.fz | (self.fc << 1) | (self.fn << 2) | (self.fv << 3) | (self.fi << 4)
+
+    # old-name aliases (v1 API)
+    _pack_flags = pack_flags
+
+    @property
+    def flag_z(self): return self.fz
+    @property
+    def flag_c(self): return self.fc
+    @property
+    def flag_n(self): return self.fn
+    @property
+    def flag_v(self): return self.fv
+    @property
+    def flag_i(self): return self.fi
+
+    # ------------------------------------------------------------------
+    # PPU helpers (combinational view of the registers)
+    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # MMIO
+    # ------------------------------------------------------------------
+    def _mmio_read(self, addr: int) -> int:
+        off = addr & 0xFF
+        top = off >> 5
+        if top == 0:                                       # PPU $8000-$801F
+            if off & 0x10:
+                return self.pal[off & 0xF] & 0x3F
+            k = off & 0xF
+            if k == 0: return self.ppu_ctrl
+            if k == 1:
+                return ((self.ppu_ly >= VID_H) << 7) | ((self.h_cnt >= VID_W) << 6) | \
+                       (self.lyc_flag << 2) | (self.vblank_flag << 1) | self.spr_overflow
+            if k == 2: return self.ppu_scx
+            if k == 3: return self.ppu_scy
+            if k == 4: return self.ppu_ly
+            if k == 5: return self.ppu_lyc
+            if k == 6: return self.tile_hi
+            if k == 7: return self.map_hi
+            if k == 8: return self.oam_hi
+            if k == 9: return self.scx_hi
+            return 0
+        if top == 1:                                       # PSG $8020-$803F
+            return self.psg_wave[off & 0xF] if off & 0x10 else self.psg_ctrl[off & 0xF]
+        if (off >> 6) == 1 and ((off >> 4) & 3) != 3:      # pad/link $8040-$806F
+            k = off & 0x3F
+            if k == 0x00: return self.pad_state
+            if k == 0x20: return self.link_rx_reg
+            if k == 0x21: return (self.link_busy << 7) | self.link_cfg
+            return 0
+        if (off >> 4) == 8:                                # SYS $8080-$808F
+            k = off & 0xF
+            if k == 0: return int(SPEC_SYS["id"], 16)
+            if k == 1: return int(SPEC_SYS["rev"], 16)
+            if k == 2: return int(SPEC_SYS["caps"], 16)
+            if k == 3: return int(SPEC_SYS["caps2"], 16)
+            if k == 4: return SPEC_SYS["res_w"]
+            if k == 5: return SPEC_SYS["res_h"]
+            if k == 6: return self.irq_cause
+            return 0
+        if (off >> 4) == 7:                                # DMA $8070-$807F
+            k = off & 0xF
+            if k == 0: return self.dma_src & 0xFF
+            if k == 1: return self.dma_src >> 8
+            if k == 2: return self.dma_dst & 0xFF
+            if k == 3: return self.dma_dst >> 8
+            if k == 4: return self.dma_len & 0xFF
+            if k == 5: return self.dma_len >> 8
+            if k == 6:
+                return (int(self.dma_active) << 7) | (self.dma_irq_en << 2) | (self.dma_fill << 1) | self.dma_ctrl_en
+            return 0
+        return 0
+
+    def _mmio_write(self, addr: int, v: int) -> None:
+        off = addr & 0xFF
+        top = off >> 5
+        if top == 0:
+            if off & 0x10:
+                self.pal[off & 0xF] = v & 0x3F
+                return
+            k = off & 0xF
+            if k == 0: self.ppu_ctrl = v & 0xFC
+            elif k == 1:
+                if v & 4: self.lyc_flag = 0
+                if v & 2: self.vblank_flag = 0
+            elif k == 2: self.ppu_scx = v
+            elif k == 3: self.ppu_scy = v
+            elif k == 5: self.ppu_lyc = v
+            elif k == 6: self.tile_hi = v
+            elif k == 7: self.map_hi = v
+            elif k == 8: self.oam_hi = v
+            elif k == 9: self.scx_hi = v & 1
+        elif top == 1:
+            if off & 0x10:
+                self.psg_wave[off & 0xF] = v
+            else:
+                self.psg_ctrl[off & 0xF] = v
+        elif (off >> 6) == 1 and ((off >> 4) & 3) != 3:
+            k = off & 0x3F
+            if k == 0x20:
+                self.link_tx_reg = v
+            elif k == 0x21:
+                self.link_cfg = v & 0x7F
+                if (v & 0x80) and not self.link_busy:
+                    self.link_busy = 1
+                    self.link_bit_cnt = 8
+                    self.link_clk_int = 0
+                    self.link_div = 0
+        elif (off >> 4) == 8:
+            if (off & 0xF) == 6:
+                self.irq_cause &= ~v & 0x3F
+        elif (off >> 4) == 7:
+            if self.dma_active:
+                return                       # registers are locked while a transfer runs
+            k = off & 0xF
+            if k == 0: self.dma_src = (self.dma_src & 0xFF00) | v
+            elif k == 1: self.dma_src = (self.dma_src & 0x00FF) | (v << 8)
+            elif k == 2: self.dma_dst = (self.dma_dst & 0xFF00) | v
+            elif k == 3: self.dma_dst = (self.dma_dst & 0x00FF) | (v << 8)
+            elif k == 4: self.dma_len = (self.dma_len & 0xFF00) | v
+            elif k == 5: self.dma_len = (self.dma_len & 0x00FF) | (v << 8)
+            elif k == 6:
+                self.dma_irq_en = (v >> 2) & 1
+                self.dma_fill = (v >> 1) & 1
+                self.dma_ctrl_en = v & 1
+                if (v & 0x80) and self.dma_len != 0:
+                    self.dma_active = True
+                    self.dma_rd_phase = 0
+
+    # CPU-view helpers (debugging / tests; not used by the cycle loop)
+    def read_mem(self, addr: int) -> int:
+        addr &= 0xFFFF
+        return self._mmio_read(addr) if (addr >> 8) == 0x80 else self.mem[addr]
 
     def write_mem(self, addr: int, val: int) -> None:
         addr &= 0xFFFF
-        val &= 0xFF
-        if 0x8000 <= addr <= 0x80FF:
-            self.write_mmio(addr, val)
-        elif addr < 0xC000:
-            self.mem[addr] = val
+        if (addr >> 8) == 0x80:
+            self._mmio_write(addr, val & 0xFF)
+        elif addr < 0x8000:
+            self.mem[addr] = val & 0xFF
 
-    def read_mem(self, addr: int) -> int:
-        addr &= 0xFFFF
-        if 0x8000 <= addr <= 0x80FF:
-            return self.read_mmio(addr)
-        return self.mem[addr]
+    # ------------------------------------------------------------------
+    # CPU state machine (one call = one system-cycle edge with no stall)
+    # ------------------------------------------------------------------
+    def _cpu_edge(self) -> None:
+        r = self.r
+        st = self.state
+        rdb = self.m_rdata_q
+        self.bus_we = False
 
-    def get_ptr(self, pid: int) -> int:
-        if pid == 0:
-            return ((self.r[0] << 8) | self.r[1]) & 0xFFFF
-        if pid == 1:
-            return ((self.r[2] << 8) | self.r[3]) & 0xFFFF
-        if pid == 2:
-            return ((self.r[4] << 8) | self.r[5]) & 0xFFFF
-        return ((self.r[6] << 8) | self.r[7]) & 0xFFFF
-
-    def set_ptr(self, pid: int, val: int) -> None:
-        val &= 0xFFFF
-        hi, lo = (val >> 8) & 0xFF, val & 0xFF
-        if pid == 0:
-            self.r[0], self.r[1] = hi, lo
-        elif pid == 1:
-            self.r[2], self.r[3] = hi, lo
-        elif pid == 2:
-            self.r[4], self.r[5] = hi, lo
-
-    def push8(self, val: int) -> None:
-        self.mem[0x0100 | self.r[7]] = val & 0xFF
-        self.r[7] = (self.r[7] - 1) & 0xFF
-
-    def pop8(self) -> int:
-        self.r[7] = (self.r[7] + 1) & 0xFF
-        return self.mem[0x0100 | self.r[7]]
-
-    def cond_met(self, cnd: int) -> bool:
-        return {
-            0: bool(self.flag_z),
-            1: not bool(self.flag_z),
-            2: bool(self.flag_c),
-            3: not bool(self.flag_c),
-            4: bool(self.flag_n),
-            5: not bool(self.flag_n),
-            6: bool(self.flag_v),
-            7: True,
-        }.get(cnd, True)
-
-    def set_zn(self, val: int) -> None:
-        v = val & 0xFF
-        self.flag_z = 1 if v == 0 else 0
-        self.flag_n = 1 if (v & 0x80) else 0
-
-    def step(self) -> None:
-        if self._service_irq_if_ready():
-            return
-
-        if self.halted:
-            self._tick(1)
-            return
-
-        lo = self.read_mem(self.pc)
-        hi = self.read_mem((self.pc + 1) & 0xFFFF)
-        next_pc = (self.pc + 2) & 0xFFFF
-        self.pc = next_pc
-        self._tick(2)
-
-        op = (hi >> 3) & 0x1F
-        rd = hi & 0x07
-        cnd = hi & 0x07
-        rs = (lo >> 5) & 0x07
-        pid = (lo >> 6) & 0x03
-        o6 = lo & 0x3F
-        i8 = lo
-        a_val = self.r[rd]
-        b_val = self.r[rs]
-
-        if op == 0x00:
-            pass
-        elif op == 0x01:
-            self.r[rd] = i8
-            self.set_zn(i8)
-        elif op == 0x02:
-            self.r[rd] = b_val
-            self.set_zn(b_val)
-        elif op == 0x03:
-            v = self.read_mem(i8)
-            self.r[rd] = v
-            self.set_zn(v)
-        elif op == 0x04:
-            self.write_mem(i8, a_val)
-        elif op == 0x05:
-            v = self.read_mem((self.get_ptr(pid) + o6) & 0xFFFF)
-            self.r[rd] = v
-            self.set_zn(v)
-        elif op == 0x06:
-            self.write_mem((self.get_ptr(pid) + o6) & 0xFFFF, a_val)
-        elif op == 0x07:
-            ptr = self.get_ptr(pid)
-            v = self.read_mem(ptr)
-            self.r[rd] = v
-            self.set_zn(v)
-            self.set_ptr(pid, ptr + 1)
-        elif op == 0x08:
-            ptr = self.get_ptr(pid)
-            self.write_mem(ptr, a_val)
-            self.set_ptr(pid, ptr + 1)
-        elif op == 0x09:
-            self.push8(a_val)
-        elif op == 0x0A:
-            v = self.pop8()
-            self.r[rd] = v
-            self.set_zn(v)
-        elif op == 0x0B:
-            s = a_val + b_val
-            res = s & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-            self.flag_c = 1 if s > 0xFF else 0
-            self.flag_v = 1 if (~(a_val ^ b_val) & (a_val ^ res) & 0x80) else 0
-        elif op == 0x0C:
-            s = a_val + i8
-            res = s & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-            self.flag_c = 1 if s > 0xFF else 0
-            self.flag_v = 1 if (~(a_val ^ i8) & (a_val ^ res) & 0x80) else 0
-        elif op == 0x0D:
-            s = a_val + b_val + self.flag_c
-            res = s & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-            self.flag_c = 1 if s > 0xFF else 0
-            self.flag_v = 1 if (~(a_val ^ b_val) & (a_val ^ res) & 0x80) else 0
-        elif op == 0x0E:
-            d = a_val - b_val
-            res = d & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-            self.flag_c = 0 if d < 0 else 1
-            self.flag_v = 1 if ((a_val ^ b_val) & (a_val ^ res) & 0x80) else 0
-        elif op == 0x0F:
-            d = a_val - i8
-            res = d & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-            self.flag_c = 0 if d < 0 else 1
-            self.flag_v = 1 if ((a_val ^ i8) & (a_val ^ res) & 0x80) else 0
-        elif op == 0x10:
-            d = a_val - b_val - (1 - self.flag_c)
-            res = d & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-            self.flag_c = 0 if d < 0 else 1
-        elif op == 0x11:
-            d = a_val - b_val
-            self.set_zn(d & 0xFF)
-            self.flag_c = 0 if d < 0 else 1
-        elif op == 0x12:
-            d = a_val - i8
-            self.set_zn(d & 0xFF)
-            self.flag_c = 0 if d < 0 else 1
-        elif op == 0x13:
-            res = a_val & b_val
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x14:
-            res = a_val & i8
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x15:
-            res = a_val | b_val
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x16:
-            res = a_val | i8
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x17:
-            res = a_val ^ b_val
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x18:
-            self.flag_c = (a_val >> 7) & 1
-            res = (a_val << 1) & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x19:
-            self.flag_c = a_val & 1
-            res = (a_val >> 1) & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x1A:
-            old_c = self.flag_c
-            self.flag_c = (a_val >> 7) & 1
-            res = ((a_val << 1) | old_c) & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x1B:
-            old_c = self.flag_c
-            self.flag_c = a_val & 1
-            res = ((old_c << 7) | (a_val >> 1)) & 0xFF
-            self.r[rd] = res
-            self.set_zn(res)
-        elif op == 0x1C:
-            if self.cond_met(cnd):
-                self.pc = (next_pc + sign8(i8)) & 0xFFFF
-        elif op == 0x1D:
-            self.pc = self.get_ptr(i8 & 0x03)
-        elif op == 0x1E:
-            target = self.get_ptr(i8 & 0x03)
-            self.push8((next_pc >> 8) & 0xFF)
-            self.push8(next_pc & 0xFF)
-            self.pc = target
-        elif op == 0x1F:
-            sub = i8 & 0x07
-            if sub == 0:
-                self.flag_i = 0
-            elif sub == 1:
-                self.flag_i = 1
-            elif sub == 2:
-                lo_ret = self.pop8()
-                hi_ret = self.pop8()
-                self.pc = ((hi_ret << 8) | lo_ret) & 0xFFFF
-            elif sub == 3:
-                flg = self.pop8()
-                self._unpack_flags(flg)
-                lo_ret = self.pop8()
-                hi_ret = self.pop8()
-                self.pc = ((hi_ret << 8) | lo_ret) & 0xFFFF
-            elif sub == 4:
-                self.halted = True
-
-    def run(self, max_steps: int = 10000) -> None:
-        for _ in range(max_steps):
-            self.step()
+        if st == IF_LO:
             if self.halted:
+                pass
+            elif self.irq_pending and self.fi:
+                if self.trace:
+                    self._t(f"Q {self.cyc} {self.pc:04X} {self.pack_flags():02X} {r[7]:02X}")
+                self.irq_pending = False
+                self.halted_wai = False
+                self.bus_addr = 0x100 | r[7]
+                self.bus_wdata = self.pc >> 8
+                self.bus_we = True
+                r[7] = (r[7] - 1) & 0xFF
+                self.state = IRQ_PUSH_PCL
+            elif self.halted_wai:
+                if self.irq_pending:
+                    self.irq_pending = False
+                    self.halted_wai = False
+                    self._fetch_trace()
+                    self.bus_addr = self.pc
+                    self.pc = (self.pc + 1) & 0xFFFF
+                    self.state = IF_HI
+            else:
+                self._fetch_trace()
+                self.bus_addr = self.pc
+                self.pc = (self.pc + 1) & 0xFFFF
+                self.state = IF_HI
+
+        elif st == IF_HI:
+            self.lo_latch = rdb
+            self.bus_addr = self.pc
+            self.pc = (self.pc + 1) & 0xFFFF
+            self.state = EXEC
+
+        elif st == EXEC:
+            self._exec(rdb)
+
+        elif st == MEM_RD:
+            v = rdb
+            r[self.rd_latch] = v
+            self.fz = int(v == 0)
+            self.fn = v >> 7
+            self.state = IF_LO
+
+        elif st == CALL_PUSH_PCL:
+            self.bus_addr = 0x100 | r[7]
+            self.bus_wdata = self.ret_pc_lo
+            self.bus_we = True
+            r[7] = (r[7] - 1) & 0xFF
+            self.state = IF_LO
+
+        elif st == POP_FLAGS:
+            self.fz = rdb & 1
+            self.fc = (rdb >> 1) & 1
+            self.fn = (rdb >> 2) & 1
+            self.fv = (rdb >> 3) & 1
+            self.fi = (rdb >> 4) & 1
+            r[7] = (r[7] + 1) & 0xFF
+            self.bus_addr = 0x100 | r[7]
+            self.state = POP_PCH_JUMP
+
+        elif st == POP_PCH_JUMP:
+            self.tmp_lo = rdb
+            r[7] = (r[7] + 1) & 0xFF
+            self.bus_addr = 0x100 | r[7]
+            self.state = POP_PCL
+
+        elif st == POP_PCL:
+            self.pc = (rdb << 8) | self.tmp_lo
+            self.state = IF_LO
+
+        elif st == IRQ_PUSH_PCL:
+            self.bus_addr = 0x100 | r[7]
+            self.bus_wdata = self.pc & 0xFF
+            self.bus_we = True
+            r[7] = (r[7] - 1) & 0xFF
+            self.state = IRQ_PUSH_FLG
+
+        elif st == IRQ_PUSH_FLG:
+            self.bus_addr = 0x100 | r[7]
+            self.bus_wdata = self.pack_flags()
+            self.bus_we = True
+            r[7] = (r[7] - 1) & 0xFF
+            self.fi = 0
+            self.state = IRQ_VEC_LO
+
+        elif st == IRQ_VEC_LO:
+            self.bus_addr = IRQ_VEC
+            self.state = IRQ_VEC_HI
+
+        elif st == IRQ_VEC_HI:
+            self.tmp_lo = rdb
+            self.bus_addr = IRQ_VEC + 1
+            self.state = POP_PCL
+
+        else:
+            self.state = IF_LO
+
+    def _fetch_trace(self) -> None:
+        self.instr += 1
+        if self.trace:
+            self._t("F %d %04X %s %02X" % (self.cyc, self.pc, "".join("%02X" % x for x in self.r),
+                                          self.pack_flags()))
+
+    def _ptr(self, pid: int) -> int:
+        r = self.r
+        if pid == 0: return (r[0] << 8) | r[1]
+        if pid == 1: return (r[2] << 8) | r[3]
+        if pid == 2: return (r[4] << 8) | r[5]
+        return 0                                   # pid 3 is reserved and reads as $0000
+
+    def _set_ptr(self, pid: int, v: int) -> None:
+        r = self.r
+        v &= 0xFFFF
+        if pid == 0: r[0], r[1] = v >> 8, v & 0xFF
+        elif pid == 1: r[2], r[3] = v >> 8, v & 0xFF
+        elif pid == 2: r[4], r[5] = v >> 8, v & 0xFF
+
+    def _zn(self, v: int) -> None:
+        self.fz = int(v == 0)
+        self.fn = v >> 7
+
+    def _exec(self, hi: int) -> None:
+        r = self.r
+        op = hi >> 3
+        rd = hi & 7
+        lo = self.lo_latch
+        rs = lo >> 5
+        pid = lo >> 6
+        o6 = lo & 0x3F
+        a = r[rd]
+        b = r[rs]
+        self.rd_latch = rd
+        nxt = IF_LO
+
+        if op == 0x00:                                    # NOP
+            pass
+        elif op == 0x01:                                  # LDI
+            r[rd] = lo; self._zn(lo)
+        elif op == 0x02:                                  # MOV
+            r[rd] = b; self._zn(b)
+        elif op == 0x03:                                  # LDZ
+            self.bus_addr = lo
+            nxt = MEM_RD
+        elif op == 0x04:                                  # STZ
+            self.bus_addr = lo; self.bus_wdata = a; self.bus_we = True
+        elif op == 0x05:                                  # LD
+            self.bus_addr = (self._ptr(pid) + o6) & 0xFFFF
+            nxt = MEM_RD
+        elif op == 0x06:                                  # ST
+            self.bus_addr = (self._ptr(pid) + o6) & 0xFFFF
+            self.bus_wdata = a; self.bus_we = True
+        elif op == 0x07:                                  # LDI_P
+            p = self._ptr(pid)
+            self.bus_addr = p
+            self._set_ptr(pid, p + 1)
+            nxt = MEM_RD
+        elif op == 0x08:                                  # STI_P
+            p = self._ptr(pid)
+            self.bus_addr = p; self.bus_wdata = a; self.bus_we = True
+            self._set_ptr(pid, p + 1)
+        elif op == 0x09:                                  # PUSH
+            self.bus_addr = 0x100 | r[7]; self.bus_wdata = a; self.bus_we = True
+            r[7] = (r[7] - 1) & 0xFF
+        elif op == 0x0A:                                  # POP
+            r[7] = (r[7] + 1) & 0xFF
+            self.bus_addr = 0x100 | r[7]
+            nxt = MEM_RD
+        elif op in (0x0B, 0x0C, 0x0D):                    # ADD ADDI ADC
+            y = b if op != 0x0C else lo
+            s = a + y + (self.fc if op == 0x0D else 0)
+            res = s & 0xFF
+            r[rd] = res
+            self._zn(res)
+            self.fc = (s >> 8) & 1
+            self.fv = (~(a ^ y) & (a ^ res) & 0x80) >> 7
+        elif op in (0x0E, 0x0F, 0x10, 0x11, 0x12):        # SUB SUBI SBC CMP CMPI
+            y = lo if op in (0x0F, 0x12) else b
+            d = a - y - ((1 - self.fc) if op == 0x10 else 0)
+            res = d & 0xFF
+            if op in (0x0E, 0x0F, 0x10):
+                r[rd] = res
+            self._zn(res)
+            self.fc = 0 if d < 0 else 1
+            self.fv = ((a ^ y) & (a ^ res) & 0x80) >> 7
+        elif op in (0x13, 0x14, 0x15, 0x16, 0x17):        # AND ANDI OR ORI XOR
+            if op == 0x13: res = a & b
+            elif op == 0x14: res = a & lo
+            elif op == 0x15: res = a | b
+            elif op == 0x16: res = a | lo
+            else: res = a ^ b
+            r[rd] = res; self._zn(res)
+        elif op == 0x18:                                  # SHL
+            self.fc = a >> 7; res = (a << 1) & 0xFF; r[rd] = res; self._zn(res)
+        elif op == 0x19:                                  # SHR
+            self.fc = a & 1; res = a >> 1; r[rd] = res; self._zn(res)
+        elif op == 0x1A:                                  # ROL
+            res = ((a << 1) | self.fc) & 0xFF; self.fc = a >> 7; r[rd] = res; self._zn(res)
+        elif op == 0x1B:                                  # ROR
+            res = (self.fc << 7) | (a >> 1); self.fc = a & 1; r[rd] = res; self._zn(res)
+        elif op == 0x1C:                                  # BR
+            if (rd == 0 and self.fz) or (rd == 1 and not self.fz) or (rd == 2 and self.fc) or \
+               (rd == 3 and not self.fc) or (rd == 4 and self.fn) or (rd == 5 and not self.fn) or \
+               (rd == 6 and self.fv) or rd == 7:
+                self.pc = (self.pc + sign8(lo)) & 0xFFFF
+        elif op == 0x1D:                                  # JMP
+            self.pc = self._ptr(lo & 3)
+        elif op == 0x1E:                                  # CALL
+            self.bus_addr = 0x100 | r[7]; self.bus_wdata = self.pc >> 8; self.bus_we = True
+            r[7] = (r[7] - 1) & 0xFF
+            self.ret_pc_lo = self.pc & 0xFF
+            self.pc = self._ptr(lo & 3)
+            nxt = CALL_PUSH_PCL
+        else:                                             # SYS
+            sub = lo & 7
+            if sub == 0: self.fi = 0
+            elif sub == 1: self.fi = 1
+            elif sub == 2 or sub == 3:                    # RET / RETI
+                r[7] = (r[7] + 1) & 0xFF
+                self.bus_addr = 0x100 | r[7]
+                nxt = POP_PCH_JUMP if sub == 2 else POP_FLAGS
+            elif sub == 4: self.halted_wai = True
+            elif sub == 5: self.halted = True
+        self.state = nxt
+
+    # ------------------------------------------------------------------
+    # DMA (one step per system cycle once it owns the bus)
+    # ------------------------------------------------------------------
+    def _dma_edge(self) -> bool:
+        pulse = False
+        if self.dma_fill:
+            last = self.dma_len == 1
+            self.dma_dst = (self.dma_dst + 1) & 0xFFFF
+            self.dma_len = (self.dma_len - 1) & 0xFFFF
+            if last:
+                self.dma_active = False
+                pulse = bool(self.dma_irq_en)
+        elif not self.dma_rd_phase:
+            self.dma_rd_buf = self.m_rdata_q
+            self.dma_rd_phase = 1
+        else:
+            last = self.dma_len == 1
+            self.dma_src = (self.dma_src + 1) & 0xFFFF
+            self.dma_dst = (self.dma_dst + 1) & 0xFFFF
+            self.dma_rd_phase = 0
+            self.dma_len = (self.dma_len - 1) & 0xFFFF
+            if last:
+                self.dma_active = False
+                pulse = bool(self.dma_irq_en)
+        return pulse
+
+    # ------------------------------------------------------------------
+    # Pad scan and link (system-cycle part; the slave side needs an external clock and
+    # is not modelled: a slave transfer simply never advances)
+    # ------------------------------------------------------------------
+    def _io_edge(self) -> bool:
+        pulse = False
+        if self.pad_bit_cnt == 0:
+            self.pad_poll_div = (self.pad_poll_div + 1) & 0xFF
+            if self.pad_poll_div == 0:                    # was 0xFF before the increment
+                self.pad_bit_cnt = 8
+                self.pad_shift_hi = 0
+        else:
+            bit = (self.pad_in >> (self.pad_bit_cnt - 1)) & 1
+            if self.pad_bit_cnt == 1:
+                self.pad_state = ((self.pad_shift_hi << 1) | bit) & 0xFF
+                self.pad_bit_cnt = 0
+            else:
+                self.pad_shift_hi = ((self.pad_shift_hi << 1) | bit) & 0x7F
+                self.pad_bit_cnt -= 1
+
+        if self.link_busy and (self.link_cfg & 0x40):
+            d = self.link_div
+            self.link_div = (d + 1) & 3
+            if d == 3:
+                if not self.link_clk_int:
+                    self.link_clk_int = 1
+                    self.link_rx_reg = ((self.link_rx_reg << 1) | self.link_rx_in) & 0xFF
+                else:
+                    self.link_clk_int = 0
+                    self.link_tx_reg = (self.link_tx_reg << 1) & 0xFF
+                    if self.link_bit_cnt == 1:
+                        self.link_busy = 0
+                        self.link_bit_cnt = 0
+                        pulse = bool(self.link_cfg & 0x20)
+                    else:
+                        self.link_bit_cnt -= 1
+        return pulse
+
+    # ------------------------------------------------------------------
+    # PPU (one dot per system cycle)
+    # ------------------------------------------------------------------
+    def _vread(self, a: int) -> int:
+        a &= 0xFFFF
+        return 0 if (a >> 8) == 0x80 else self.mem[a]
+
+    def _ppu_edge(self) -> int:
+        """Advance one dot.  Returns a bitmask of interrupt pulses: 1 = VBlank, 2 = LYC."""
+        mem = self.mem
+        ctrl = self.ppu_ctrl
+        disp_en = ctrl & 0x80
+        aw, ah, ht = VID_W, VID_H, VID_HT
+        ly = self.ppu_ly
+        h = self.h_cnt
+        next_ly = 0 if ly == V_TOTAL - 1 else ly + 1
+        in_vblank = ly >= ah
+        in_hblank = h >= aw
+        visible = bool(disp_en) and not in_vblank and not in_hblank
+        pf_start = ht - 16
+        in_prefetch = bool(disp_en) and next_ly < ah and h >= pf_start
+        in_fetch = visible or in_prefetch
+        scx_full = (self.scx_hi << 8) | self.ppu_scx
+        sub = h & 7
+        pulses = 0
+
+        # ---- pixel output for this dot ----
+        if visible:
+            pos = (h & 7) + (scx_full & 7)
+            if ctrl & 4:
+                bg_px = self.nxt_row[pos & 7] if pos & 8 else self.cur_row[pos & 7]
+            else:
+                bg_px = 0
+            final = bg_px
+            if ctrl & 8:
+                h9 = h & 0x1FF
+                valid = self.spr_valid
+                sx = self.spr_x
+                hit = False
+                sp_px = 0
+                sp_prio = 0
+                for k in range(7, -1, -1):
+                    if valid[k] and h9 >= sx[k]:
+                        dx = h9 - sx[k]
+                        if dx < 8:
+                            c = self.spr_pix[k][dx & 7]
+                            if c:
+                                hit = True; sp_px = c; sp_prio = self.spr_prio[k]
+                if hit and (not sp_prio or bg_px == 0):
+                    final = sp_px
+            pix = self.pal[final]
+            self.cur_fb[ly * 400 + h] = pix
+            if self.trace_hash_frames:
+                self.vis_hash = ((self.vis_hash ^ pix) * FNV_PRIME) & 0xFFFFFFFF
+                self.vis_count += 1
+            else:
+                self.vis_count += 1
+
+        # ---- 1. background fetch ----
+        if in_fetch:
+            if sub <= 4:
+                fy = ((next_ly if in_prefetch else ly) + self.ppu_scy) & 0xFF
+                if sub == 0:
+                    if in_prefetch:
+                        col = (scx_full >> 3) if h < ht - 8 else (scx_full >> 3) + 1
+                    else:
+                        col = (scx_full >> 3) + ((h >> 3) & 0x3F) + 2
+                    col &= 0x3F
+                    row5 = fy >> 3
+                    base = self.map_hi << 8
+                    a = base + ((row5 << 6) | col)
+                    self.bg_tile_id = self._vread(a)
+                else:
+                    off = sub - 1
+                    tbase = self.tile_hi << 8
+                    a = tbase + (self.bg_tile_id << 5) + ((fy & 7) << 2) + off
+                    d = self._vread(a)
+                    fr = self.fetch_row
+                    fr[2 * off] = d >> 4
+                    fr[2 * off + 1] = d & 0xF
+            elif sub == 7:
+                self.cur_row = self.nxt_row
+                self.nxt_row = list(self.fetch_row)
+
+        # ---- 2. hblank OAM evaluation / sprite row fetch ----
+        if h == aw - 1:
+            self.spr_valid = [0] * 8
+            self.spr_count = 0
+            self.oam_idx = 0
+            if disp_en and (ctrl & 8) and next_ly < ah:
+                self.oam_state = OAM_SCAN_Y
+            else:
+                self.oam_state = OAM_IDLE
+        elif aw <= h < pf_start:
+            os_ = self.oam_state
+            if os_ == OAM_IDLE:
+                pass
+            else:
+                oam = self.oam_hi << 8
+                idx = self.oam_idx
+                if os_ == OAM_SCAN_Y:
+                    d = self._vread(oam + idx * 4)
+                    spr_h = 16 if (ctrl & 0x10) else 8
+                    ydiff = next_ly - d
+                    if ydiff >= 0 and ydiff < spr_h:
+                        if self.spr_count < 8:
+                            self.cur_spr_y_off = ydiff & 0xF
+                            self.oam_state = OAM_RD_X
+                        else:
+                            self.spr_overflow = 1
+                            self.oam_state = OAM_IDLE
+                    elif idx == 31:
+                        self.oam_state = OAM_IDLE
+                    else:
+                        self.oam_idx = idx + 1
+                elif os_ == OAM_RD_X:
+                    slot = self.spr_count & 7
+                    self.spr_x[slot] = (self.spr_x[slot] & 0x100) | self._vread(oam + idx * 4 + 1)
+                    self.oam_state = OAM_RD_TILE
+                elif os_ == OAM_RD_TILE:
+                    self.cur_spr_tile = self._vread(oam + idx * 4 + 2)
+                    self.oam_state = OAM_RD_ATTR
+                elif os_ == OAM_RD_ATTR:
+                    d = self._vread(oam + idx * 4 + 3)
+                    slot = self.spr_count & 7
+                    self.spr_prio[slot] = d >> 7
+                    self.cur_spr_yflip = (d >> 6) & 1
+                    self.cur_spr_xflip = (d >> 5) & 1
+                    self.spr_x[slot] = (self.spr_x[slot] & 0xFF) | (((d >> 4) & 1) << 8)
+                    self.oam_byte_idx = 0
+                    self.oam_state = OAM_RD_PIX
+                else:                                                  # OAM_RD_PIX
+                    tall = bool(ctrl & 0x10)
+                    yo = self.cur_spr_y_off
+                    yf = self.cur_spr_yflip
+                    if tall:
+                        erow = (15 - yo) & 0xF if yf else yo
+                        etile = (self.cur_spr_tile & 0xFE) | ((erow >> 3) & 1)
+                    else:
+                        erow = ((7 - (yo & 7)) & 7) if yf else (yo & 7)
+                        etile = self.cur_spr_tile
+                    tbase = self.tile_hi << 8
+                    bi = self.oam_byte_idx
+                    a = tbase + (etile << 5) + ((erow & 7) << 2) + bi
+                    d = self._vread(a)
+                    slot = self.spr_count & 7
+                    pix = self.spr_pix[slot]
+                    xf = self.cur_spr_xflip
+                    pl = bi * 2
+                    pr = pl + 1
+                    if not xf:
+                        pix[pl] = d >> 4; pix[pr] = d & 0xF
+                    else:
+                        pix[7 - pl] = d >> 4; pix[7 - pr] = d & 0xF
+                    done = bi == 3
+                    if done:
+                        self.spr_valid[slot] = 1
+                        self.spr_count = (self.spr_count + 1) & 0xF
+                        if idx == 31:
+                            self.oam_state = OAM_IDLE
+                        else:
+                            self.oam_idx = idx + 1
+                            self.oam_state = OAM_SCAN_Y
+                    else:
+                        self.oam_byte_idx = (bi + 1) & 3
+        else:
+            self.oam_state = OAM_IDLE
+
+        # ---- 3. dot / scanline counters and interrupts ----
+        if h == ht - 1:
+            self.h_cnt = 0
+            if ly == V_TOTAL - 1:
+                self.ppu_ly = 0
+                self.spr_overflow = 0
+                if self.ppu_lyc == 0:
+                    self.lyc_flag = 1
+                    if ctrl & 0x20: pulses |= 2
+                self._frame_end(ah)
+            else:
+                self.ppu_ly = ly + 1
+                if ly + 1 == ah:
+                    self.vblank_flag = 1
+                    if ctrl & 0x40: pulses |= 1
+                if ly + 1 == self.ppu_lyc:
+                    self.lyc_flag = 1
+                    if ctrl & 0x20: pulses |= 2
+        else:
+            self.h_cnt = (h + 1) & 0x3FF
+        return pulses
+
+    def _frame_end(self, ah: int) -> None:
+        self.frames += 1
+        self.frame_fb = self.cur_fb
+        self.cur_fb = list(self.cur_fb)
+        self.frame_w = VID_W
+        self.frame_h = VID_H
+        if self.trace and self.trace_hash_frames:
+            self._t("P %d %d %08X" % (self.frames - 1, self.vis_count, self.vis_hash))
+        self.vis_count = 0
+        self.vis_hash = FNV_INIT
+
+    # ------------------------------------------------------------------
+    # One system cycle
+    # ------------------------------------------------------------------
+    def cycle(self) -> None:
+        # -------- bus phase (sub 0-1) --------
+        pre_dma = self.dma_active
+        if pre_dma and self.dma_act_q:                       # DMA owns the bus
+            wr = bool(self.dma_fill or self.dma_rd_phase)
+            addr = self.dma_dst if wr else self.dma_src
+            wdata = (self.dma_src & 0xFF) if self.dma_fill else self.dma_rd_buf
+        else:
+            addr = self.bus_addr
+            wdata = self.bus_wdata
+            wr = self.bus_we and not self.cpu_we_seen
+        # read data is latched before the write lands (same clk edge in the RTL)
+        self.m_rdata_q = self._mmio_read(addr) if (addr >> 8) == 0x80 else self.mem[addr]
+        if wr:
+            if self.trace:
+                self._t(f"W {self.cyc} {addr:04X} {wdata:02X}")
+            if (addr >> 8) == 0x80:
+                self._mmio_write(addr, wdata)
+            elif addr < 0x8000:
+                self.mem[addr] = wdata
+
+        # state seen by the edge: writes of this cycle have landed (a DMA start already stalls the CPU)
+        dma_now = self.dma_active
+
+        # -------- optional per-cycle trace (pre-edge state) --------
+        if self.trace and self.trace_level >= 2:
+            self._t("C %d %X %04X %04X %d %02X %d%d%d%d %d %d" % (
+                self.cyc, self.state, self.pc, self.bus_addr, int(self.bus_we), self.pack_flags(),
+                int(self.irq_pending), int(self.halted_wai), int(self.halted), int(dma_now),
+                self.ppu_ly, self.h_cnt))
+
+        # -------- edge --------
+        seen = self.bus_we and dma_now
+        if not dma_now:
+            self._cpu_edge()
+        pp = self._ppu_edge()
+        pend = bool(pp)
+        src = pp & 3                                          # bit0 VBlank, bit1 LYC
+        if self.dma_act_q and dma_now:
+            if self._dma_edge():
+                pend = True
+                src |= 4                                      # bit2 DMA
+        if self._io_edge():
+            pend = True
+            src |= 8                                          # bit3 link
+        self.irq_cause |= src                                 # latch sets at the pulse, after this cycle's writes
+        if pend:
+            self.irq_pending = True
+        self.cpu_we_seen = seen
+        self.dma_act_q = dma_now
+        self.cyc += 1
+
+    # ------------------------------------------------------------------
+    # Run control
+    # ------------------------------------------------------------------
+    def run_cycles(self, n: int) -> None:
+        cyc = self.cycle
+        for _ in range(n):
+            cyc()
+
+    def run(self, max_cycles: int = 1_000_000, max_instr: int | None = None,
+            frames: int | None = None, stop_on_halt: bool = True) -> None:
+        end = self.cyc + max_cycles
+        f_end = None if frames is None else self.frames + frames
+        i_end = None if max_instr is None else self.instr + max_instr
+        cyc = self.cycle
+        while self.cyc < end:
+            cyc()
+            if stop_on_halt and self.halted:
+                break
+            if f_end is not None and self.frames >= f_end:
+                break
+            if i_end is not None and self.instr >= i_end:
                 break
 
-    def run_frame(self, steps_per_frame: int = 2000) -> None:
-        """Advance emulation across one display frame slice."""
-        self.halted = False
-        self.run(max_steps=steps_per_frame)
+    def run_frame(self) -> None:
+        """Run until one more video frame has completed (133,200 system cycles)."""
+        self.run(max_cycles=2 * VID_HT * V_TOTAL * 2, frames=1, stop_on_halt=False)
 
-    def render_frame(self, station_mode: bool = False) -> tuple[int, int, list[tuple[int, int, int]]]:
-        """Render 2:1 landscape framebuffer (200x100 Pocket or 400x200 Station) + OAM sprites."""
-        use_station = station_mode or self.station_mode
-        width = 400 if use_station else 200
-        height = 200 if use_station else 100
-        bg_en = bool(self.ppu_ctrl & 0x04)
-        fb: list[tuple[int, int, int]] = []
+    # ------------------------------------------------------------------
+    # Trace helpers
+    # ------------------------------------------------------------------
+    def _t(self, line: str) -> None:
+        self.trace.write(line + "\n")
 
-        for y in range(height):
-            eff_y = (y + self.ppu_scy) & 0xFF
-            tile_row_idx = eff_y >> 3
-            fine_y = eff_y & 0x07
-            for x in range(width):
-                eff_x = (x + self.ppu_scx) & 0xFF
-                tile_col_idx = eff_x >> 3
-                fine_x = eff_x & 0x07
+    def final_dump(self) -> list[str]:
+        r = self.r
+        out = []
+        out.append("E CPU cyc=%d pc=%04X fl=%02X r=%s st=%X ip=%d wai=%d hlt=%d" % (
+            self.cyc, self.pc, self.pack_flags(), "".join("%02X" % x for x in r), self.state,
+            int(self.irq_pending), int(self.halted_wai), int(self.halted)))
+        out.append("E RAM fnv=%08X" % fnv_bytes(self.mem[0:0x8000]))
+        out.append("E PPU ctrl=%02X scx=%02X sx9=%d scy=%02X ly=%d lyc=%02X tile=%02X map=%02X oam=%02X h=%d fl=%d%d%d" % (
+            self.ppu_ctrl, self.ppu_scx, self.scx_hi, self.ppu_scy, self.ppu_ly, self.ppu_lyc,
+            self.tile_hi, self.map_hi, self.oam_hi, self.h_cnt, self.lyc_flag, self.vblank_flag,
+            self.spr_overflow))
+        out.append("E PAL " + " ".join("%02X" % p for p in self.pal))
+        out.append("E DMA src=%04X dst=%04X len=%04X ctrl=%02X act=%d" % (
+            self.dma_src, self.dma_dst, self.dma_len,
+            (self.dma_irq_en << 2) | (self.dma_fill << 1) | self.dma_ctrl_en, int(self.dma_active)))
+        out.append("E IO pad=%02X ltx=%02X lrx=%02X lcfg=%02X busy=%d" % (
+            self.pad_state, self.link_tx_reg, self.link_rx_reg, self.link_cfg, self.link_busy))
+        out.append("E SYS cause=%02X" % self.irq_cause)
+        out.append("E PSG " + " ".join("%02X" % x for x in self.psg_ctrl) + " | " +
+                   " ".join("%02X" % x for x in self.psg_wave))
+        return out
 
-                if not bg_en:
-                    color = self.ppu_pal[0] if use_station else POCKET_SHADES[0]
-                else:
-                    map_addr = ((self.ppu_map_hi << 8) | (tile_row_idx << 5) | tile_col_idx) & 0xFFFF
-                    tile_id = self.mem[map_addr]
-                    tile_addr = ((self.ppu_tile_hi << 8) | (tile_id << 3) | fine_y) & 0xFFFF
-                    row_byte = self.mem[tile_addr]
-                    shift = (3 - (fine_x >> 1)) * 2
-                    shade = (row_byte >> shift) & 0x03
-                    color = self.ppu_pal[shade] if use_station else POCKET_SHADES[shade]
-                fb.append(color)
-
-        oam_base = (self.ppu_oam_hi << 8) & 0xFFFF
-        spr_en = bool(self.ppu_ctrl & 0x08) or (self.mem[(oam_base + 1) & 0xFFFF] != 0)
-        if spr_en:
-            tall_spr = bool(self.ppu_ctrl & 0x10)
-            spr_h = 16 if tall_spr else 8
-            for idx in range(31, -1, -1):
-                entry = (oam_base + idx * 4) & 0xFFFF
-                sy = self.mem[entry]
-                sx = self.mem[(entry + 1) & 0xFFFF]
-                st_id = self.mem[(entry + 2) & 0xFFFF]
-                s_attr = self.mem[(entry + 3) & 0xFFFF]
-                if s_attr & 0x80:
-                    continue
-                flip_x = bool(s_attr & 0x40)
-                flip_y = bool(s_attr & 0x20)
-                for dy in range(spr_h):
-                    py_coord = sy + dy
-                    if 0 <= py_coord < height:
-                        eff_dy = (spr_h - 1 - dy) if flip_y else dy
-                        tile_num = (st_id + (eff_dy >> 3)) & 0xFF
-                        row_y = eff_dy & 0x07
-                        t_addr = ((self.ppu_tile_hi << 8) | (tile_num << 3) | row_y) & 0xFFFF
-                        row_b = self.mem[t_addr]
-                        for dx in range(8):
-                            px_coord = sx + dx
-                            if 0 <= px_coord < width:
-                                eff_dx = (7 - dx) if flip_x else dx
-                                sh = (3 - (eff_dx >> 1)) * 2
-                                shade = (row_b >> sh) & 0x03
-                                if shade != 0:
-                                    color = self.ppu_pal[shade] if use_station else POCKET_SHADES[shade]
-                                    fb[py_coord * width + px_coord] = color
-
-        return width, height, fb
+    # ------------------------------------------------------------------
+    # Display
+    # ------------------------------------------------------------------
+    def render_frame(self) -> tuple[int, int, list[tuple[int, int, int]]]:
+        """Last completed frame as RGB888 (the live frame if none has completed yet)."""
+        if self.frame_fb is not None:
+            fb, w, h = self.frame_fb, self.frame_w, self.frame_h
+        else:
+            fb, w, h = self.cur_fb, VID_W, VID_H
+        out = []
+        cvt = rgb222_to_rgb888
+        for y in range(h):
+            row = fb[y * 400:y * 400 + w]
+            out.extend(cvt(p) for p in row)
+        return w, h, out
 
 
+# ----------------------------------------------------------------------
+# Image writers and GUI (unchanged behaviour from the v1 tool)
+# ----------------------------------------------------------------------
 def save_bmp(path: Path, width: int, height: int, fb: list[tuple[int, int, int]]) -> None:
-    """Save framebuffer as a standard 24-bit Windows .bmp file."""
     row_stride = (width * 3 + 3) & ~3
     pixel_bytes = row_stride * height
-    file_size = 54 + pixel_bytes
-
-    bmp_header = struct.pack(
-        "<2sIHHI IIIHHIIIIII",
-        b"BM",
-        file_size,
-        0,
-        0,
-        54,
-        40,
-        width,
-        height,
-        1,
-        24,
-        0,
-        pixel_bytes,
-        2835,
-        2835,
-        0,
-        0,
-    )
-
+    hdr = struct.pack("<2sIHHI IIIHHIIIIII", b"BM", 54 + pixel_bytes, 0, 0, 54, 40, width, height,
+                      1, 24, 0, pixel_bytes, 2835, 2835, 0, 0)
     body = bytearray(pixel_bytes)
     for y in range(height):
-        src_row = (height - 1 - y) * width
-        dst_off = y * row_stride
+        src = (height - 1 - y) * width
+        dst = y * row_stride
         for x in range(width):
-            r, g, b = fb[src_row + x]
-            body[dst_off + x * 3] = b
-            body[dst_off + x * 3 + 1] = g
-            body[dst_off + x * 3 + 2] = r
-
+            r, g, b = fb[src + x]
+            body[dst + x * 3] = b
+            body[dst + x * 3 + 1] = g
+            body[dst + x * 3 + 2] = r
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(bmp_header + bytes(body))
+    path.write_bytes(hdr + bytes(body))
 
 
 def save_ppm(path: Path, width: int, height: int, fb: list[tuple[int, int, int]]) -> None:
-    header = f"P6\n{width} {height}\n255\n".encode("ascii")
     body = bytearray(width * height * 3)
-    for idx, (r, g, b) in enumerate(fb):
-        body[idx * 3] = r
-        body[idx * 3 + 1] = g
-        body[idx * 3 + 2] = b
+    for i, (r, g, b) in enumerate(fb):
+        body[i * 3] = r; body[i * 3 + 1] = g; body[i * 3 + 2] = b
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(header + bytes(body))
+    path.write_bytes(f"P6\n{width} {height}\n255\n".encode("ascii") + bytes(body))
 
 
-def _fb_to_photo_rows(width: int, height: int, fb: list[tuple[int, int, int]]) -> str:
+def _fb_to_photo_rows(width: int, height: int, fb) -> str:
     rows = []
     for y in range(height):
-        row_colors = [f"#{r:02x}{g:02x}{b:02x}" for (r, g, b) in fb[y * width : (y + 1) * width]]
-        rows.append("{" + " ".join(row_colors) + "}")
+        rows.append("{" + " ".join(f"#{r:02x}{g:02x}{b:02x}" for (r, g, b) in fb[y * width:(y + 1) * width]) + "}")
     return " ".join(rows)
 
 
-def try_show_window(
-    emu: OQ85Emulator,
-    rom_bytes: bytes,
-    base_addr: int,
-    base_pad: int,
-    station_mode: bool,
-    scale: int = 3,
-) -> bool:
-    """Open an interactive Tkinter window with live keyboard-to-pad ($8040) polling."""
+def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pad: int,
+                    scale: int = 2) -> bool:
+    """Interactive Tk window.  Pure-Python cycle-exact emulation runs a few frames per second."""
     try:
         import tkinter as tk
     except Exception:
         return False
-
-    key_to_bit = {
-        "Up": PAD_BIT_UP,
-        "w": PAD_BIT_UP,
-        "W": PAD_BIT_UP,
-        "Down": PAD_BIT_DOWN,
-        "s": PAD_BIT_DOWN,
-        "S": PAD_BIT_DOWN,
-        "Left": PAD_BIT_LEFT,
-        "a": PAD_BIT_LEFT,
-        "A": PAD_BIT_LEFT,
-        "Right": PAD_BIT_RIGHT,
-        "d": PAD_BIT_RIGHT,
-        "D": PAD_BIT_RIGHT,
-        "z": PAD_BIT_A,
-        "Z": PAD_BIT_A,
-        "j": PAD_BIT_A,
-        "J": PAD_BIT_A,
-        "x": PAD_BIT_B,
-        "X": PAD_BIT_B,
-        "k": PAD_BIT_B,
-        "K": PAD_BIT_B,
-        "Shift_L": PAD_BIT_SELECT,
-        "Shift_R": PAD_BIT_SELECT,
-        "Return": PAD_BIT_START,
-        "space": PAD_BIT_START,
+    keys = {
+        "Up": PAD_BIT_UP, "w": PAD_BIT_UP, "W": PAD_BIT_UP,
+        "Down": PAD_BIT_DOWN, "s": PAD_BIT_DOWN, "S": PAD_BIT_DOWN,
+        "Left": PAD_BIT_LEFT, "a": PAD_BIT_LEFT, "A": PAD_BIT_LEFT,
+        "Right": PAD_BIT_RIGHT, "d": PAD_BIT_RIGHT, "D": PAD_BIT_RIGHT,
+        "z": PAD_BIT_A, "Z": PAD_BIT_A, "j": PAD_BIT_A, "J": PAD_BIT_A,
+        "x": PAD_BIT_B, "X": PAD_BIT_B, "k": PAD_BIT_B, "K": PAD_BIT_B,
+        "Shift_L": PAD_BIT_SELECT, "Shift_R": PAD_BIT_SELECT,
+        "Return": PAD_BIT_START, "space": PAD_BIT_START,
     }
-
     try:
-        width, height, fb = emu.render_frame(station_mode=station_mode)
+        emu.run_frame()
+        width, height, fb = emu.render_frame()
         root = tk.Tk()
-        root.title(f"OQ-85 Live ({width}x{height} 2:1) — Arrows/WASD=DPad, Z/J=A, X/K=B, Enter=Start, R=Reset")
-
-        status_var = tk.StringVar()
+        root.title(f"OQ 85 ({width}x{height}) - Arrows/WASD, Z/J=A, X/K=B, Enter=Start, R=Reset")
+        status = tk.StringVar()
         canvas = tk.Canvas(root, width=width * scale, height=height * scale, highlightthickness=0)
         canvas.pack()
-        status_lbl = tk.Label(root, textvariable=status_var, anchor="w", padx=6)
-        status_lbl.pack(fill="x")
-
+        tk.Label(root, textvariable=status, anchor="w", padx=6).pack(fill="x")
         img = tk.PhotoImage(width=width, height=height)
         img.put(_fb_to_photo_rows(width, height, fb))
         scaled = img.zoom(scale, scale)
         canvas.create_image(0, 0, anchor="nw", image=scaled)
+        held = 0
+        keep = {"emu": emu}
 
-        held_bits = 0
+        def refresh() -> None:
+            keep["emu"].pad_in = (base_pad | held) & 0xFF
 
-        def refresh_pad() -> None:
-            emu.pad_state = (base_pad | held_bits) & 0xFF
-
-        def reset_emu() -> None:
-            nonlocal held_bits
-            held_bits = 0
-            emu.__init__(station_mode=station_mode)
-            emu.load_rom(rom_bytes, base_addr=base_addr)
-            refresh_pad()
-            emu.run_frame(steps_per_frame=2500)
-
-        def on_key_press(event: object) -> None:
-            nonlocal held_bits
-            keysym = getattr(event, "keysym", "")
-            if keysym in ("r", "R"):
-                reset_emu()
-                return
-            if keysym == "Escape":
+        def on_press(ev) -> None:
+            nonlocal held
+            k = getattr(ev, "keysym", "")
+            if k in ("r", "R"):
+                held = 0
+                e = OQ85Emulator()
+                e.load_rom(rom_bytes, base_addr=base_addr)
+                keep["emu"] = e
+            elif k == "Escape":
                 root.destroy()
-                return
-            bit = key_to_bit.get(keysym)
-            if bit is not None:
-                held_bits |= bit
-                refresh_pad()
+            elif k in keys:
+                held |= keys[k]
+            refresh()
 
-        def on_key_release(event: object) -> None:
-            nonlocal held_bits
-            keysym = getattr(event, "keysym", "")
-            bit = key_to_bit.get(keysym)
-            if bit is not None:
-                held_bits &= ~bit
-                refresh_pad()
+        def on_release(ev) -> None:
+            nonlocal held
+            k = getattr(ev, "keysym", "")
+            if k in keys:
+                held &= ~keys[k]
+            refresh()
 
-        root.bind("<KeyPress>", on_key_press)
-        root.bind("<KeyRelease>", on_key_release)
+        root.bind("<KeyPress>", on_press)
+        root.bind("<KeyRelease>", on_release)
 
-        def tick_frame() -> None:
+        def tick() -> None:
             nonlocal scaled
-            refresh_pad()
-            emu.run_frame(steps_per_frame=1500)
-            w, h, frame_fb = emu.render_frame(station_mode=station_mode)
-            img.put(_fb_to_photo_rows(w, h, frame_fb))
+            e = keep["emu"]
+            refresh()
+            e.run_frame()
+            w, h, f = e.render_frame()
+            img.put(_fb_to_photo_rows(w, h, f))
             scaled = img.zoom(scale, scale)
             canvas.itemconfigure(1, image=scaled)
-            status_var.set(
-                f"PAD=${emu.pad_state:02X} | PC=${emu.pc:04X} | LY={emu.ppu_ly:3d} | Cycles={emu.cycles}"
-            )
-            root.after(16, tick_frame)
+            status.set(f"PAD=${e.pad_state:02X} PC=${e.pc:04X} LY={e.ppu_ly:3d} cycles={e.cyc} frames={e.frames}")
+            root.after(1, tick)
 
-        root.after(16, tick_frame)
+        root.after(1, tick)
         root.mainloop()
         return True
     except Exception:
@@ -795,55 +1097,64 @@ def try_show_window(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run an OQ-85 .bin ROM with optional display output")
-    parser.add_argument("rom", type=Path, help="Path to assembled .bin file")
-    parser.add_argument("--base", type=lambda s: int(s, 0), default=0xC000, help="Load address")
-    parser.add_argument("--max-steps", type=int, default=10000, help="Max instructions to execute")
-    parser.add_argument("--frames", type=int, default=1, help="Number of frame slices to advance in batch mode")
-    parser.add_argument("--pad", type=lambda s: int(s, 0), default=0x00, help="Initial PAD_STATE ($8040) byte")
-    parser.add_argument("--dump-zp", action="store_true", help="Print non-zero Zero-Page bytes")
-    parser.add_argument("--station", action="store_true", help="Render 400x200 Station mode instead of 200x100 Pocket")
-    parser.add_argument("--bmp", type=Path, default=None, help="Save rendered frame to a Windows-viewable .bmp image")
-    parser.add_argument("--ppm", type=Path, default=None, help="Save rendered frame to a .ppm image")
-    parser.add_argument("--window", action="store_true", help="Open an interactive GUI window with keyboard pad input")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(description="Run an OQ 85 ROM image (cycle-exact REV2 emulator)")
+    ap.add_argument("rom", type=Path, help="assembled .bin (loaded at --base, default $C000)")
+    ap.add_argument("--base", type=lambda s: int(s, 0), default=PC_RESET, help="load address")
+    ap.add_argument("--cycles", type=lambda s: int(s, 0), default=None, help="system cycles to run")
+    ap.add_argument("--max-steps", type=int, default=None, help="stop after this many instructions")
+    ap.add_argument("--frames", type=int, default=None, help="stop after this many video frames")
+    ap.add_argument("--pad", type=lambda s: int(s, 0), default=0x00, help="byte the pad hardware shifts in")
+    ap.add_argument("--dump-zp", action="store_true", help="print non-zero Zero-Page bytes")
+    ap.add_argument("--bmp", type=Path, default=None, help="save the last frame as .bmp")
+    ap.add_argument("--ppm", type=Path, default=None, help="save the last frame as .ppm")
+    ap.add_argument("--window", action="store_true", help="interactive Tk window")
+    ap.add_argument("--trace", type=Path, default=None, help="write an RTL-comparable trace here")
+    ap.add_argument("--trace-level", type=int, default=1, help="1 = F/Q/W/P/E lines, 2 = add per-cycle C lines")
+    args = ap.parse_args()
 
     rom_bytes = args.rom.read_bytes()
-    emu = OQ85Emulator(station_mode=args.station)
-    emu.pad_state = args.pad & 0xFF
+    emu = OQ85Emulator()
+    emu.pad_in = args.pad & 0xFF
     emu.load_rom(rom_bytes, base_addr=args.base)
 
-    for _ in range(max(1, args.frames)):
-        emu.halted = False
-        emu.run(max_steps=args.max_steps)
+    tf = None
+    if args.trace:
+        args.trace.parent.mkdir(parents=True, exist_ok=True)
+        tf = open(args.trace, "w")
+        emu.trace = tf
+        emu.trace_level = args.trace_level
+        emu.trace_hash_frames = True
+        tf.write("# OQ85 trace v2\n")
 
-    print(f"Halted={emu.halted} | Cycles={emu.cycles} | PC=${emu.pc:04X} | LY={emu.ppu_ly} | PAD=${emu.pad_state:02X}")
+    if args.cycles is None and args.max_steps is None and args.frames is None:
+        args.cycles = 2_000_000
+    emu.run(max_cycles=args.cycles if args.cycles is not None else 1 << 40,
+            max_instr=args.max_steps, frames=args.frames,
+            stop_on_halt=args.cycles is None)
+    if tf:
+        for line in emu.final_dump():
+            emu._t(line)
+        tf.close()
+
+    print(f"Halted={emu.halted} | Cycles={emu.cyc} | Instr={emu.instr} | PC=${emu.pc:04X} | "
+          f"LY={emu.ppu_ly} | Frames={emu.frames} | PAD=${emu.pad_state:02X}")
     print("Registers:", " ".join(f"R{i}=${v:02X}" for i, v in enumerate(emu.r)))
-    print(f"Flags: Z={emu.flag_z} C={emu.flag_c} N={emu.flag_n} V={emu.flag_v} I={emu.flag_i}")
+    print(f"Flags: Z={emu.fz} C={emu.fc} N={emu.fn} V={emu.fv} I={emu.fi}")
     print(f"Zero-Page[$0010] = ${emu.mem[0x0010]:02X} ({emu.mem[0x0010]})")
-
     if args.dump_zp:
-        nz = [(a, emu.mem[a]) for a in range(0x0100) if emu.mem[a] != 0]
+        nz = [(a, emu.mem[a]) for a in range(0x100) if emu.mem[a]]
         print("Non-zero ZP:", ", ".join(f"${a:02X}=${v:02X}" for a, v in nz) or "(none)")
 
-    width, height, fb = emu.render_frame(station_mode=args.station)
-    if args.bmp:
-        save_bmp(args.bmp, width, height, fb)
-        print(f"Saved {width}x{height} BMP frame -> {args.bmp}")
-    if args.ppm:
-        save_ppm(args.ppm, width, height, fb)
-        print(f"Saved {width}x{height} PPM frame -> {args.ppm}")
+    if args.bmp or args.ppm:
+        w, h, fb = emu.render_frame()
+        if args.bmp:
+            save_bmp(args.bmp, w, h, fb); print(f"Saved {w}x{h} BMP -> {args.bmp}")
+        if args.ppm:
+            save_ppm(args.ppm, w, h, fb); print(f"Saved {w}x{h} PPM -> {args.ppm}")
 
     if args.window:
-        opened = try_show_window(
-            emu=emu,
-            rom_bytes=rom_bytes,
-            base_addr=args.base,
-            base_pad=args.pad & 0xFF,
-            station_mode=args.station,
-        )
-        if not opened:
-            print("No GUI display detected in shell; use --bmp lang/oq85_kit.bmp to inspect the rendered frame.")
+        if not try_show_window(emu, rom_bytes, args.base, args.pad & 0xFF):
+            print("No GUI display available; use --bmp to inspect the frame.")
 
 
 if __name__ == "__main__":

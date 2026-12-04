@@ -1,0 +1,54 @@
+; Read every MMIO address, write a pattern to all of them, read again, then write $AA everywhere (starts a DMA and a link slave transfer).
+; PARITY cycles=150000
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r4, #$84
+    ldi r2, #$80
+    ldi r3, #$00
+    st r4, [p1 + 0]         ; PPU on so LY / STAT move
+    ; sweep 1: read $8000-$80FF -> RAM $0400
+    ldi r0, #$04
+    ldi r1, #$00
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r6, #0
+rd1:
+    ldi_p r4, [p1]+
+    sti_p r4, [p0]+
+    subi r6, #1
+    bne rd1
+    ; sweep 2: write $55 to every address $8000-$80FF (no start bits set)
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r5, #$55
+    ldi r6, #0
+wr1:
+    sti_p r5, [p1]+
+    subi r6, #1
+    bne wr1
+    ; sweep 3: read again -> RAM $0500
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r6, #0
+rd2:
+    ldi_p r4, [p1]+
+    sti_p r4, [p0]+
+    subi r6, #1
+    bne rd2
+    ; sweep 4: write $AA everywhere (bit 7 set: DMA start, link start)
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r5, #$AA
+    ldi r6, #0
+wr2:
+    sti_p r5, [p1]+
+    subi r6, #1
+    bne wr2
+    ldi r4, #1
+    stz r4, $60
+    hlt
+.org $FFFE
+.word boot

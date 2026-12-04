@@ -1,15 +1,31 @@
+# ---- Build output: never commit (hundreds of MB) ----
 obj_dir/
+sim/obj_*/
+sim/parity_out/
+sim/viewportarchive*/
+lang/viewportarchive/
+__pycache__/
+*.py[cod]
 *.vvp
 *.vcd
 *.fst
 *.o
 *.a
 *.out
-*.bin
-*.owfc
-*.bmp
-*.ppm
-__pycache__/
-*.py[cod]
 .DS_Store
 Thumbs.db
+
+# ---- Made by the tools: run scripts/run_tests.sh to regenerate ----
+asm/parity/noise.inc
+asm/parity/oam_rand.inc
+asm/parity/20_alu_matrix.owfc
+asm/parity/30_fuzz_*.owfc
+asm/parity/31_fuzz_*.owfc
+sim/smoke_rom.hex
+sim/spec_cycles.svh
+sim/smoke_layout.svh
+sim/ppu_*.ppm
+lang/oq85_kit.bin
+lang/oq85_kit.bmp
+
+# NOTE: hand-written .owfc files (asm/parity/01..14, asm/*.owfc) and sim/golden_station.ppm ARE source: they are committed.

@@ -1,0 +1,183 @@
+; SYS block: ID / caps / size readback, reserved decode, IRQ-cause latch seen by polling (IRQs masked) and by a handler.
+; PARITY cycles=600000
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ; a. read $8080-$808F -> RAM $0200
+    ldi r0, #$02
+    ldi r1, #$00
+    ldi r2, #$80
+    ldi r3, #$80
+    ldi r6, #16
+rd1:
+    ldi_p r4, [p1]+
+    sti_p r4, [p0]+
+    subi r6, #1
+    bne rd1
+    ; b. write $FF to $8080-$808F except the cause register, then read back -> RAM $0210
+    ldi r2, #$80
+    ldi r3, #$80
+    ldi r5, #$FF
+    ldi r6, #6
+wr1:
+    sti_p r5, [p1]+         ; $8080-$8085
+    subi r6, #1
+    bne wr1
+    ldi r3, #$87
+    ldi r6, #9
+wr2:
+    sti_p r5, [p1]+         ; $8087-$808F
+    subi r6, #1
+    bne wr2
+    ldi r2, #$80
+    ldi r3, #$80
+    ldi r6, #16
+rd2:
+    ldi_p r4, [p1]+
+    sti_p r4, [p0]+
+    subi r6, #1
+    bne rd2
+    ; c. reserved area $8090-$80FF: write $A5, read back -> RAM $0220..
+    ldi r2, #$80
+    ldi r3, #$90
+    ldi r5, #$A5
+    ldi r6, #112
+wr3:
+    sti_p r5, [p1]+
+    subi r6, #1
+    bne wr3
+    ldi r2, #$80
+    ldi r3, #$90
+    ldi r6, #112
+rd3:
+    ldi_p r4, [p1]+
+    sti_p r4, [p0]+
+    subi r6, #1
+    bne rd3
+
+    ; d. polled phase: IRQs stay masked, the latch still collects.  Sources: LYC (line 3), DMA done, link done, VBlank.
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r4, #3
+    st r4, [p1 + 5]         ; LYC = 3
+    ldi r4, #$E4            ; display + VBlank IRQ + LYC IRQ + BG
+    st r4, [p1 + 0]
+    ldi r2, #$80
+    ldi r3, #$70            ; DMA: fill 4 bytes at $0600 with $77, IRQ on done
+    ldi r4, #$77
+    st r4, [p1 + 0]
+    ldi r4, #$00
+    st r4, [p1 + 1]
+    st r4, [p1 + 2]
+    ldi r4, #$06
+    st r4, [p1 + 3]
+    ldi r4, #4
+    st r4, [p1 + 4]
+    ldi r4, #0
+    st r4, [p1 + 5]
+    ldi r4, #$86            ; start + fill + IRQ
+    st r4, [p1 + 6]
+    ldi r3, #$60            ; link master transfer with IRQ
+    ldi r4, #$C3
+    st r4, [p1 + 0]
+    ldi r4, #$E0
+    st r4, [p1 + 1]
+    ldi r0, #$07            ; p0 = $0700 poll log
+    ldi r1, #$00
+    ldi r5, #$00            ; last value seen
+    ldi r6, #$00            ; poll counter (low)
+    ldi r2, #$80
+    ldi r3, #$86            ; p1 = SYS_IRQ_CAUSE
+poll:
+    ld r4, [p1 + 0]
+    addi r6, #1
+    cmp r4, r5
+    beq nochg
+    mov r5, r4
+    sti_p r6, [p0]+         ; log: poll count, new value
+    sti_p r4, [p0]+
+nochg:
+    andi r4, #1             ; stop once the VBlank bit is set
+    beq poll
+    ; e. partial clear: clear LYC only, read, then clear the rest
+    ldi r4, #$02
+    st r4, [p1 + 0]
+    ld r4, [p1 + 0]
+    stz r4, $30
+    ldi r4, #$00
+    st r4, [p1 + 0]         ; writing 0 clears nothing
+    ld r4, [p1 + 0]
+    stz r4, $31
+    ldi r4, #$FF
+    st r4, [p1 + 0]
+    ld r4, [p1 + 0]
+    stz r4, $32
+
+    ; f. handler phase: the ISR logs the cause and clears it (alternating "bits seen" and "all")
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r4, #6
+    st r4, [p1 + 1]         ; clear PPU flags
+    ldi r0, #$08            ; p0 = $0800 ISR log
+    ldi r1, #$00
+    stz r0, $20
+    stz r1, $21
+    ldi r4, #0
+    stz r4, $10
+    sei
+idle:
+    wai
+    ldz r4, $10
+    cmpi r4, #6
+    bcc idle
+    cli
+    hlt
+
+isr:
+    push r2
+    push r3
+    push r4
+    push r5
+    ldi r2, #$80
+    ldi r3, #$86
+    ld r4, [p1 + 0]         ; cause
+    ldz r5, $10
+    shl r5
+    ldi r2, #$00            ; log[count*2] = cause, log[count*2+1] = STAT
+    ldi r3, #$00
+    add r5, r3              ; r5 = index (low byte; count < 128)
+    ; store through RAM pointer: base $0800 + index
+    ldi r2, #$08
+    mov r3, r5
+    st r4, [p1 + 0]
+    ldi r2, #$80
+    ldi r3, #$00
+    ld r5, [p1 + 1]         ; PPU STAT
+    ldi r2, #$08
+    ldz r3, $10
+    shl r3
+    st r5, [p1 + 1]
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r5, #6
+    st r5, [p1 + 1]         ; clear PPU flags
+    ldi r3, #$86
+    ldz r5, $10
+    andi r5, #1
+    beq part
+    ldi r4, #$FF            ; odd call: clear everything
+part:
+    st r4, [p1 + 0]         ; even call: clear only the bits that were seen
+    ldz r4, $10
+    addi r4, #1
+    stz r4, $10
+    pop r5
+    pop r4
+    pop r3
+    pop r2
+    reti
+
+.org $FFFE
+.word isr

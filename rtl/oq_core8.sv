@@ -1,11 +1,13 @@
 // ============================================================================
 // OQ-CORE8: 8-Bit Load/Store RISC CPU Core (Fixed 16-Bit Little-Endian Words)
+// Spec: OQ85-REV2 | Multi-Cycle FSM (3/4/5/6 Clocks) | 32 Instructions
 // ============================================================================
 `timescale 1ns/1ps
 `default_nettype none
 
 module oq_core8 (
     input  logic        clk,
+    input  logic        ce,            // 1 system-cycle advance pulse
     input  logic        reset_n,
     input  logic        stall,
     input  logic        irq,
@@ -13,8 +15,10 @@ module oq_core8 (
     output logic [7:0]  bus_wdata,
     input  logic [7:0]  bus_rdata,
     output logic        bus_we,
-    output logic        bus_req
+    output logic        bus_req,
+    output logic        halted
 );
+    import oq85_pkg::*;
 
     // ------------------------------------------------------------------------
     // Architectural State: R0-R7 (R7 = SP into $0100-$01FF), PC, FLAGS
@@ -22,11 +26,10 @@ module oq_core8 (
     // ------------------------------------------------------------------------
     logic [7:0]  r [0:7];
     logic [15:0] pc;
-    logic [15:0] ret_pc;     // Saved return address for CALL
-    logic [15:0] ir;
-    logic [7:0]  lo_latch;
-    logic [7:0]  tmp_lo;     // Holds popped low byte for 16-bit RET/RETI
-    logic [7:0]  tmp_flags;  // Holds popped FLAGS byte for RETI
+    logic [7:0]  ret_pc_lo;  // Saved return address low byte for CALL
+    logic [2:0]  rd_latch;   // Destination register for ST_MEM_RD
+    logic [7:0]  lo_latch;   // Low byte of fetched 16-bit instruction
+    logic [7:0]  tmp_lo;     // Popped low byte for RET / RETI / IRQ vector
     logic        flag_z, flag_c, flag_n, flag_v, flag_i;
     logic        irq_pending;
     logic        halted_wai;
@@ -53,14 +56,26 @@ module oq_core8 (
     } state_t;
 
     state_t state;
-    logic [8:0] alu_tmp;
+
+    // ------------------------------------------------------------------------
+    // Combinational Instruction Decode & ALU (Clean, Zero BLKSEQ Warnings)
+    // ------------------------------------------------------------------------
+    wire [4:0]  dec_op  = bus_rdata[7:3];
+    wire [2:0]  dec_rd  = bus_rdata[2:0]; // Also branch cond for OP_BR
+    wire [2:0]  dec_rs  = lo_latch[7:5];
+    wire [1:0]  dec_pid = lo_latch[7:6];
+    wire [5:0]  dec_o6  = lo_latch[5:0];
+    wire [7:0]  dec_i8  = lo_latch;
+
+    wire [7:0]  a_val   = r[dec_rd];
+    wire [7:0]  b_val   = r[dec_rs];
 
     function automatic logic [15:0] get_ptr(input logic [1:0] sel);
         case (sel)
             2'd0:    get_ptr = p0;
             2'd1:    get_ptr = p1;
             2'd2:    get_ptr = p2;
-            default: get_ptr = {r[6], r[7]};
+            default: get_ptr = 16'h0000; // pid == 3 reserved (never collides with R7/SP)
         endcase
     endfunction
 
@@ -77,16 +92,38 @@ module oq_core8 (
         endcase
     endfunction
 
+    wire [15:0] p_mem  = get_ptr(dec_pid);
+    wire [15:0] p_jmp  = get_ptr(dec_i8[1:0]);
+
+    wire [8:0] alu_add  = {1'b0, a_val} + {1'b0, b_val};
+    wire [8:0] alu_addi = {1'b0, a_val} + {1'b0, dec_i8};
+    wire [8:0] alu_adc  = {1'b0, a_val} + {1'b0, b_val} + {8'd0, flag_c};
+    wire [8:0] alu_sub  = {1'b0, a_val} - {1'b0, b_val};
+    wire [8:0] alu_subi = {1'b0, a_val} - {1'b0, dec_i8};
+    wire [8:0] alu_sbc  = {1'b0, a_val} - {1'b0, b_val} - {8'd0, ~flag_c};
+
+    wire [7:0] res_and  = a_val & b_val;
+    wire [7:0] res_andi = a_val & dec_i8;
+    wire [7:0] res_or   = a_val | b_val;
+    wire [7:0] res_ori  = a_val | dec_i8;
+    wire [7:0] res_xor  = a_val ^ b_val;
+    wire [7:0] res_shl  = {a_val[6:0], 1'b0};
+    wire [7:0] res_shr  = {1'b0, a_val[7:1]};
+    wire [7:0] res_rol  = {a_val[6:0], flag_c};
+    wire [7:0] res_ror  = {flag_c, a_val[7:1]};
+
+    // ------------------------------------------------------------------------
+    // Sequential Control & Execution FSM
+    // ------------------------------------------------------------------------
     always_ff @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
             state       <= ST_IF_LO;
-            pc          <= 16'hC000;
-            ret_pc      <= 16'h0000;
-            ir          <= 16'h0000;
+            pc          <= PC_RESET;
+            ret_pc_lo   <= 8'h00;
+            rd_latch    <= 3'd0;
             lo_latch    <= 8'h00;
             tmp_lo      <= 8'h00;
-            tmp_flags   <= 8'h00;
-            bus_addr    <= 16'hC000;
+            bus_addr    <= PC_RESET;
             bus_wdata   <= 8'h00;
             bus_we      <= 1'b0;
             bus_req     <= 1'b0;
@@ -97,133 +134,129 @@ module oq_core8 (
             flag_i      <= 1'b0;
             irq_pending <= 1'b0;
             halted_wai  <= 1'b0;
-            for (int i = 0; i < 8; i++) r[i] <= 8'h00;
-        end else if (!stall) begin
+            halted      <= 1'b0;
+            for (int i = 0; i < 7; i++) r[i] <= 8'h00;
+            r[7]        <= SP_RESET;
+        end else begin
+            // Capture IRQ pulses on any subtick so no peripheral pulse is lost
             if (irq)
                 irq_pending <= 1'b1;
 
-            bus_we  <= 1'b0;
-            bus_req <= 1'b0;
+            if (ce && !stall) begin
+                bus_we  <= 1'b0;
+                bus_req <= 1'b0;
 
-            case (state)
-                ST_IF_LO: begin
-                    if (irq_pending && flag_i) begin
-                        // Push PC_HI first onto stack ($0100 + SP--)
-                        irq_pending <= 1'b0;
-                        halted_wai  <= 1'b0;
-                        bus_addr    <= {8'h01, r[7]};
-                        bus_wdata   <= pc[15:8];
-                        bus_we      <= 1'b1;
-                        bus_req     <= 1'b1;
-                        r[7]        <= r[7] - 8'd1;
-                        state       <= ST_IRQ_PUSH_PCL;
-                    end else if (halted_wai) begin
-                        // Stay halted in WAI until an IRQ wakes the core
-                        state <= ST_IF_LO;
-                    end else begin
+                case (state)
+                    ST_IF_LO: begin
+                        if (halted) begin
+                            state <= ST_IF_LO;
+                        end else if (irq_pending && flag_i) begin
+                            // Push PC_HI onto hardware stack ($0100 + SP--)
+                            irq_pending <= 1'b0;
+                            halted_wai  <= 1'b0;
+                            bus_addr    <= {8'h01, r[7]};
+                            bus_wdata   <= pc[15:8];
+                            bus_we      <= 1'b1;
+                            bus_req     <= 1'b1;
+                            r[7]        <= r[7] - 8'd1;
+                            state       <= ST_IRQ_PUSH_PCL;
+                        end else if (halted_wai) begin
+                            // Wake from WAI on any pending IRQ even when I == 0
+                            if (irq_pending) begin
+                                irq_pending <= 1'b0;
+                                halted_wai  <= 1'b0;
+                                bus_addr    <= pc;
+                                bus_req     <= 1'b1;
+                                pc          <= pc + 16'd1;
+                                state       <= ST_IF_HI;
+                            end else begin
+                                state <= ST_IF_LO;
+                            end
+                        end else begin
+                            bus_addr <= pc;
+                            bus_req  <= 1'b1;
+                            pc       <= pc + 16'd1;
+                            state    <= ST_IF_HI;
+                        end
+                    end
+
+                    ST_IF_HI: begin
+                        lo_latch <= bus_rdata;
                         bus_addr <= pc;
                         bus_req  <= 1'b1;
                         pc       <= pc + 16'd1;
-                        state    <= ST_IF_HI;
+                        state    <= ST_EXEC;
                     end
-                end
 
-                ST_IF_HI: begin
-                    lo_latch <= bus_rdata;
-                    bus_addr <= pc;
-                    bus_req  <= 1'b1;
-                    pc       <= pc + 16'd1;
-                    state    <= ST_EXEC;
-                end
+                    ST_EXEC: begin
+                        rd_latch <= dec_rd;
 
-                ST_EXEC: begin
-                    ir <= {bus_rdata, lo_latch};
-                    begin
-                        logic [4:0]  op;
-                        logic [2:0]  rd, rs, cnd;
-                        logic [1:0]  pid;
-                        logic [5:0]  o6;
-                        logic [7:0]  i8, a_val, b_val, res8;
-                        logic [15:0] p_val, next_pc;
+                        case (dec_op)
+                            OP_NOP: state <= ST_IF_LO;
 
-                        op      = bus_rdata[7:3];
-                        rd      = bus_rdata[2:0];
-                        cnd     = bus_rdata[2:0];
-                        rs      = lo_latch[7:5];
-                        pid     = lo_latch[7:6];
-                        o6      = lo_latch[5:0];
-                        i8      = lo_latch;
-                        a_val   = r[rd];
-                        b_val   = r[rs];
-                        p_val   = get_ptr(pid);
-                        next_pc = pc;
-
-                        case (op)
-                            5'h00: state <= ST_IF_LO; // NOP
-
-                            5'h01: begin // LDI Rd, #imm8
-                                r[rd]  <= i8;
-                                flag_z <= (i8 == 8'h00);
-                                flag_n <= i8[7];
-                                state  <= ST_IF_LO;
+                            OP_LDI: begin
+                                r[dec_rd] <= dec_i8;
+                                flag_z    <= (dec_i8 == 8'h00);
+                                flag_n    <= dec_i8[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h02: begin // MOV Rd, Rs
-                                r[rd]  <= b_val;
-                                flag_z <= (b_val == 8'h00);
-                                flag_n <= b_val[7];
-                                state  <= ST_IF_LO;
+                            OP_MOV: begin
+                                r[dec_rd] <= b_val;
+                                flag_z    <= (b_val == 8'h00);
+                                flag_n    <= b_val[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h03: begin // LDZ Rd, zp8
-                                bus_addr <= {8'h00, i8};
+                            OP_LDZ: begin
+                                bus_addr <= {8'h00, dec_i8};
                                 bus_req  <= 1'b1;
                                 state    <= ST_MEM_RD;
                             end
 
-                            5'h04: begin // STZ Rd, zp8
-                                bus_addr  <= {8'h00, i8};
+                            OP_STZ: begin
+                                bus_addr  <= {8'h00, dec_i8};
                                 bus_wdata <= a_val;
                                 bus_we    <= 1'b1;
                                 bus_req   <= 1'b1;
                                 state     <= ST_IF_LO;
                             end
 
-                            5'h05: begin // LD Rd, [Ptr + off6]
-                                bus_addr <= p_val + {10'd0, o6};
+                            OP_LD: begin
+                                bus_addr <= p_mem + {10'd0, dec_o6};
                                 bus_req  <= 1'b1;
                                 state    <= ST_MEM_RD;
                             end
 
-                            5'h06: begin // ST Rd, [Ptr + off6]
-                                bus_addr  <= p_val + {10'd0, o6};
+                            OP_ST: begin
+                                bus_addr  <= p_mem + {10'd0, dec_o6};
                                 bus_wdata <= a_val;
                                 bus_we    <= 1'b1;
                                 bus_req   <= 1'b1;
                                 state     <= ST_IF_LO;
                             end
 
-                            5'h07: begin // LDI_P Rd, [Ptr]+
-                                bus_addr <= p_val;
+                            OP_LDI_P: begin
+                                bus_addr <= p_mem;
                                 bus_req  <= 1'b1;
-                                if (pid == 2'd0)      {r[0], r[1]} <= p_val + 16'd1;
-                                else if (pid == 2'd1) {r[2], r[3]} <= p_val + 16'd1;
-                                else if (pid == 2'd2) {r[4], r[5]} <= p_val + 16'd1;
+                                if (dec_pid == 2'd0)      {r[0], r[1]} <= p_mem + 16'd1;
+                                else if (dec_pid == 2'd1) {r[2], r[3]} <= p_mem + 16'd1;
+                                else if (dec_pid == 2'd2) {r[4], r[5]} <= p_mem + 16'd1;
                                 state    <= ST_MEM_RD;
                             end
 
-                            5'h08: begin // STI_P Rd, [Ptr]+
-                                bus_addr  <= p_val;
+                            OP_STI_P: begin
+                                bus_addr  <= p_mem;
                                 bus_wdata <= a_val;
                                 bus_we    <= 1'b1;
                                 bus_req   <= 1'b1;
-                                if (pid == 2'd0)      {r[0], r[1]} <= p_val + 16'd1;
-                                else if (pid == 2'd1) {r[2], r[3]} <= p_val + 16'd1;
-                                else if (pid == 2'd2) {r[4], r[5]} <= p_val + 16'd1;
+                                if (dec_pid == 2'd0)      {r[0], r[1]} <= p_mem + 16'd1;
+                                else if (dec_pid == 2'd1) {r[2], r[3]} <= p_mem + 16'd1;
+                                else if (dec_pid == 2'd2) {r[4], r[5]} <= p_mem + 16'd1;
                                 state     <= ST_IF_LO;
                             end
 
-                            5'h09: begin // PUSH Rd ($0100 + SP--)
+                            OP_PUSH: begin
                                 bus_addr  <= {8'h01, r[7]};
                                 bus_wdata <= a_val;
                                 bus_we    <= 1'b1;
@@ -232,217 +265,201 @@ module oq_core8 (
                                 state     <= ST_IF_LO;
                             end
 
-                            5'h0A: begin // POP Rd (++SP -> $0100 + SP)
+                            OP_POP: begin
                                 r[7]     <= r[7] + 8'd1;
                                 bus_addr <= {8'h01, (r[7] + 8'd1)};
                                 bus_req  <= 1'b1;
                                 state    <= ST_MEM_RD;
                             end
 
-                            5'h0B: begin // ADD Rd, Rs
-                                alu_tmp = {1'b0, a_val} + {1'b0, b_val};
-                                res8    = alu_tmp[7:0];
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_c <= alu_tmp[8];
-                                flag_n <= res8[7];
-                                flag_v <= (~(a_val[7] ^ b_val[7])) & (a_val[7] ^ res8[7]);
+                            OP_ADD: begin
+                                r[dec_rd] <= alu_add[7:0];
+                                flag_z    <= (alu_add[7:0] == 8'h00);
+                                flag_c    <= alu_add[8];
+                                flag_n    <= alu_add[7];
+                                flag_v    <= (~(a_val[7] ^ b_val[7])) & (a_val[7] ^ alu_add[7]);
+                                state     <= ST_IF_LO;
+                            end
+
+                            OP_ADDI: begin
+                                r[dec_rd] <= alu_addi[7:0];
+                                flag_z    <= (alu_addi[7:0] == 8'h00);
+                                flag_c    <= alu_addi[8];
+                                flag_n    <= alu_addi[7];
+                                flag_v    <= (~(a_val[7] ^ dec_i8[7])) & (a_val[7] ^ alu_addi[7]);
+                                state     <= ST_IF_LO;
+                            end
+
+                            OP_ADC: begin
+                                r[dec_rd] <= alu_adc[7:0];
+                                flag_z    <= (alu_adc[7:0] == 8'h00);
+                                flag_c    <= alu_adc[8];
+                                flag_n    <= alu_adc[7];
+                                flag_v    <= (~(a_val[7] ^ b_val[7])) & (a_val[7] ^ alu_adc[7]);
+                                state     <= ST_IF_LO;
+                            end
+
+                            OP_SUB: begin
+                                r[dec_rd] <= alu_sub[7:0];
+                                flag_z    <= (alu_sub[7:0] == 8'h00);
+                                flag_c    <= ~alu_sub[8];
+                                flag_n    <= alu_sub[7];
+                                flag_v    <= (a_val[7] ^ b_val[7]) & (a_val[7] ^ alu_sub[7]);
+                                state     <= ST_IF_LO;
+                            end
+
+                            OP_SUBI: begin
+                                r[dec_rd] <= alu_subi[7:0];
+                                flag_z    <= (alu_subi[7:0] == 8'h00);
+                                flag_c    <= ~alu_subi[8];
+                                flag_n    <= alu_subi[7];
+                                flag_v    <= (a_val[7] ^ dec_i8[7]) & (a_val[7] ^ alu_subi[7]);
+                                state     <= ST_IF_LO;
+                            end
+
+                            OP_SBC: begin
+                                r[dec_rd] <= alu_sbc[7:0];
+                                flag_z    <= (alu_sbc[7:0] == 8'h00);
+                                flag_c    <= ~alu_sbc[8];
+                                flag_n    <= alu_sbc[7];
+                                flag_v    <= (a_val[7] ^ b_val[7]) & (a_val[7] ^ alu_sbc[7]);
+                                state     <= ST_IF_LO;
+                            end
+
+                            OP_CMP: begin
+                                flag_z <= (alu_sub[7:0] == 8'h00);
+                                flag_c <= ~alu_sub[8];
+                                flag_n <= alu_sub[7];
+                                flag_v <= (a_val[7] ^ b_val[7]) & (a_val[7] ^ alu_sub[7]);
                                 state  <= ST_IF_LO;
                             end
 
-                            5'h0C: begin // ADDI Rd, #imm8
-                                alu_tmp = {1'b0, a_val} + {1'b0, i8};
-                                res8    = alu_tmp[7:0];
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_c <= alu_tmp[8];
-                                flag_n <= res8[7];
-                                flag_v <= (~(a_val[7] ^ i8[7])) & (a_val[7] ^ res8[7]);
+                            OP_CMPI: begin
+                                flag_z <= (alu_subi[7:0] == 8'h00);
+                                flag_c <= ~alu_subi[8];
+                                flag_n <= alu_subi[7];
+                                flag_v <= (a_val[7] ^ dec_i8[7]) & (a_val[7] ^ alu_subi[7]);
                                 state  <= ST_IF_LO;
                             end
 
-                            5'h0D: begin // ADC Rd, Rs
-                                alu_tmp = {1'b0, a_val} + {1'b0, b_val} + {8'd0, flag_c};
-                                res8    = alu_tmp[7:0];
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_c <= alu_tmp[8];
-                                flag_n <= res8[7];
-                                flag_v <= (~(a_val[7] ^ b_val[7])) & (a_val[7] ^ res8[7]);
-                                state  <= ST_IF_LO;
+                            OP_AND: begin
+                                r[dec_rd] <= res_and;
+                                flag_z    <= (res_and == 8'h00);
+                                flag_n    <= res_and[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h0E: begin // SUB Rd, Rs
-                                alu_tmp = {1'b0, a_val} - {1'b0, b_val};
-                                res8    = alu_tmp[7:0];
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_c <= ~alu_tmp[8];
-                                flag_n <= res8[7];
-                                flag_v <= (a_val[7] ^ b_val[7]) & (a_val[7] ^ res8[7]);
-                                state  <= ST_IF_LO;
+                            OP_ANDI: begin
+                                r[dec_rd] <= res_andi;
+                                flag_z    <= (res_andi == 8'h00);
+                                flag_n    <= res_andi[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h0F: begin // SUBI Rd, #imm8
-                                alu_tmp = {1'b0, a_val} - {1'b0, i8};
-                                res8    = alu_tmp[7:0];
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_c <= ~alu_tmp[8];
-                                flag_n <= res8[7];
-                                flag_v <= (a_val[7] ^ i8[7]) & (a_val[7] ^ res8[7]);
-                                state  <= ST_IF_LO;
+                            OP_OR: begin
+                                r[dec_rd] <= res_or;
+                                flag_z    <= (res_or == 8'h00);
+                                flag_n    <= res_or[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h10: begin // SBC Rd, Rs
-                                alu_tmp = {1'b0, a_val} - {1'b0, b_val} - {8'd0, ~flag_c};
-                                res8    = alu_tmp[7:0];
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_c <= ~alu_tmp[8];
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
+                            OP_ORI: begin
+                                r[dec_rd] <= res_ori;
+                                flag_z    <= (res_ori == 8'h00);
+                                flag_n    <= res_ori[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h11: begin // CMP Rd, Rs
-                                alu_tmp = {1'b0, a_val} - {1'b0, b_val};
-                                flag_z <= (alu_tmp[7:0] == 8'h00);
-                                flag_c <= ~alu_tmp[8];
-                                flag_n <= alu_tmp[7];
-                                state  <= ST_IF_LO;
+                            OP_XOR: begin
+                                r[dec_rd] <= res_xor;
+                                flag_z    <= (res_xor == 8'h00);
+                                flag_n    <= res_xor[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h12: begin // CMPI Rd, #imm8
-                                alu_tmp = {1'b0, a_val} - {1'b0, i8};
-                                flag_z <= (alu_tmp[7:0] == 8'h00);
-                                flag_c <= ~alu_tmp[8];
-                                flag_n <= alu_tmp[7];
-                                state  <= ST_IF_LO;
+                            OP_SHL: begin
+                                flag_c    <= a_val[7];
+                                r[dec_rd] <= res_shl;
+                                flag_z    <= (res_shl == 8'h00);
+                                flag_n    <= res_shl[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h13: begin // AND Rd, Rs
-                                res8   = a_val & b_val;
-                                r[rd] <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
+                            OP_SHR: begin
+                                flag_c    <= a_val[0];
+                                r[dec_rd] <= res_shr;
+                                flag_z    <= (res_shr == 8'h00);
+                                flag_n    <= res_shr[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h14: begin // ANDI Rd, #imm8
-                                res8   = a_val & i8;
-                                r[rd] <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
+                            OP_ROL: begin
+                                flag_c    <= a_val[7];
+                                r[dec_rd] <= res_rol;
+                                flag_z    <= (res_rol == 8'h00);
+                                flag_n    <= res_rol[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h15: begin // OR Rd, Rs
-                                res8   = a_val | b_val;
-                                r[rd] <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
+                            OP_ROR: begin
+                                flag_c    <= a_val[0];
+                                r[dec_rd] <= res_ror;
+                                flag_z    <= (res_ror == 8'h00);
+                                flag_n    <= res_ror[7];
+                                state     <= ST_IF_LO;
                             end
 
-                            5'h16: begin // ORI Rd, #imm8
-                                res8   = a_val | i8;
-                                r[rd] <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
-                            end
-
-                            5'h17: begin // XOR Rd, Rs
-                                res8   = a_val ^ b_val;
-                                r[rd] <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
-                            end
-
-                            5'h18: begin // SHL Rd
-                                flag_c <= a_val[7];
-                                res8    = {a_val[6:0], 1'b0};
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
-                            end
-
-                            5'h19: begin // SHR Rd
-                                flag_c <= a_val[0];
-                                res8    = {1'b0, a_val[7:1]};
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
-                            end
-
-                            5'h1A: begin // ROL Rd (through Carry)
-                                flag_c <= a_val[7];
-                                res8    = {a_val[6:0], flag_c};
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
-                            end
-
-                            5'h1B: begin // ROR Rd (through Carry)
-                                flag_c <= a_val[0];
-                                res8    = {flag_c, a_val[7:1]};
-                                r[rd]  <= res8;
-                                flag_z <= (res8 == 8'h00);
-                                flag_n <= res8[7];
-                                state  <= ST_IF_LO;
-                            end
-
-                            5'h1C: begin // BR cond, rel8
-                                if (cond_met(cnd))
-                                    pc <= next_pc + {{8{i8[7]}}, i8};
+                            OP_BR: begin
+                                if (cond_met(dec_rd))
+                                    pc <= pc + {{8{dec_i8[7]}}, dec_i8};
                                 state <= ST_IF_LO;
                             end
 
-                            5'h1D: begin // JMP Ptr (pid in i8[1:0])
-                                pc    <= get_ptr(i8[1:0]);
+                            OP_JMP: begin
+                                pc    <= p_jmp;
                                 state <= ST_IF_LO;
                             end
 
-                            5'h1E: begin // CALL Ptr: push return PC_HI, save ret_pc, jump to Ptr
+                            OP_CALL: begin
                                 bus_addr  <= {8'h01, r[7]};
-                                bus_wdata <= next_pc[15:8];
+                                bus_wdata <= pc[15:8];
                                 bus_we    <= 1'b1;
                                 bus_req   <= 1'b1;
                                 r[7]      <= r[7] - 8'd1;
-                                ret_pc    <= next_pc;
-                                pc        <= get_ptr(i8[1:0]);
+                                ret_pc_lo <= pc[7:0];
+                                pc        <= p_jmp;
                                 state     <= ST_CALL_PUSH_PCL;
                             end
 
-                            5'h1F: begin // SYS: 0=CLI, 1=SEI, 2=RET, 3=RETI, 4=WAI
-                                case (i8[2:0])
-                                    3'd0: begin
+                            OP_SYS: begin
+                                case (dec_i8[2:0])
+                                    SYS_CLI: begin
                                         flag_i <= 1'b0;
                                         state  <= ST_IF_LO;
                                     end
-                                    3'd1: begin
+                                    SYS_SEI: begin
                                         flag_i <= 1'b1;
                                         state  <= ST_IF_LO;
                                     end
-                                    3'd2: begin // RET: pop PC_LO, then PC_HI
+                                    SYS_RET: begin
                                         r[7]     <= r[7] + 8'd1;
                                         bus_addr <= {8'h01, (r[7] + 8'd1)};
                                         bus_req  <= 1'b1;
                                         state    <= ST_POP_PCH_JUMP;
                                     end
-                                    3'd3: begin // RETI: pop FLAGS, then PC_LO, then PC_HI
+                                    SYS_RETI: begin
                                         r[7]     <= r[7] + 8'd1;
                                         bus_addr <= {8'h01, (r[7] + 8'd1)};
                                         bus_req  <= 1'b1;
                                         state    <= ST_POP_FLAGS;
                                     end
-                                    3'd4: begin // WAI
+                                    SYS_WAI: begin
                                         halted_wai <= 1'b1;
                                         state      <= ST_IF_LO;
+                                    end
+                                    SYS_HLT: begin
+                                        halted <= 1'b1;
+                                        state  <= ST_IF_LO;
                                     end
                                     default: state <= ST_IF_LO;
                                 endcase
@@ -451,84 +468,83 @@ module oq_core8 (
                             default: state <= ST_IF_LO;
                         endcase
                     end
-                end
 
-                ST_MEM_RD: begin
-                    r[ir[10:8]] <= bus_rdata;
-                    flag_z      <= (bus_rdata == 8'h00);
-                    flag_n      <= bus_rdata[7];
-                    state       <= ST_IF_LO;
-                end
+                    ST_MEM_RD: begin
+                        r[rd_latch] <= bus_rdata;
+                        flag_z      <= (bus_rdata == 8'h00);
+                        flag_n      <= bus_rdata[7];
+                        state       <= ST_IF_LO;
+                    end
 
-                ST_CALL_PUSH_PCL: begin
-                    bus_addr  <= {8'h01, r[7]};
-                    bus_wdata <= ret_pc[7:0];
-                    bus_we    <= 1'b1;
-                    bus_req   <= 1'b1;
-                    r[7]      <= r[7] - 8'd1;
-                    state     <= ST_IF_LO;
-                end
+                    ST_CALL_PUSH_PCL: begin
+                        bus_addr  <= {8'h01, r[7]};
+                        bus_wdata <= ret_pc_lo;
+                        bus_we    <= 1'b1;
+                        bus_req   <= 1'b1;
+                        r[7]      <= r[7] - 8'd1;
+                        state     <= ST_IF_LO;
+                    end
 
-                ST_POP_FLAGS: begin
-                    tmp_flags <= bus_rdata;
-                    flag_z    <= bus_rdata[0];
-                    flag_c    <= bus_rdata[1];
-                    flag_n    <= bus_rdata[2];
-                    flag_v    <= bus_rdata[3];
-                    flag_i    <= bus_rdata[4];
-                    r[7]      <= r[7] + 8'd1;
-                    bus_addr  <= {8'h01, (r[7] + 8'd1)};
-                    bus_req   <= 1'b1;
-                    state     <= ST_POP_PCH_JUMP;
-                end
+                    ST_POP_FLAGS: begin
+                        flag_z   <= bus_rdata[0];
+                        flag_c   <= bus_rdata[1];
+                        flag_n   <= bus_rdata[2];
+                        flag_v   <= bus_rdata[3];
+                        flag_i   <= bus_rdata[4];
+                        r[7]     <= r[7] + 8'd1;
+                        bus_addr <= {8'h01, (r[7] + 8'd1)};
+                        bus_req  <= 1'b1;
+                        state    <= ST_POP_PCH_JUMP;
+                    end
 
-                ST_POP_PCH_JUMP: begin
-                    tmp_lo   <= bus_rdata;
-                    r[7]     <= r[7] + 8'd1;
-                    bus_addr <= {8'h01, (r[7] + 8'd1)};
-                    bus_req  <= 1'b1;
-                    state    <= ST_POP_PCL;
-                end
+                    ST_POP_PCH_JUMP: begin
+                        tmp_lo   <= bus_rdata;
+                        r[7]     <= r[7] + 8'd1;
+                        bus_addr <= {8'h01, (r[7] + 8'd1)};
+                        bus_req  <= 1'b1;
+                        state    <= ST_POP_PCL;
+                    end
 
-                ST_POP_PCL: begin
-                    pc    <= {bus_rdata, tmp_lo};
-                    state <= ST_IF_LO;
-                end
+                    ST_POP_PCL: begin
+                        pc    <= {bus_rdata, tmp_lo};
+                        state <= ST_IF_LO;
+                    end
 
-                ST_IRQ_PUSH_PCL: begin
-                    bus_addr  <= {8'h01, r[7]};
-                    bus_wdata <= pc[7:0];
-                    bus_we    <= 1'b1;
-                    bus_req   <= 1'b1;
-                    r[7]      <= r[7] - 8'd1;
-                    state     <= ST_IRQ_PUSH_FLG;
-                end
+                    ST_IRQ_PUSH_PCL: begin
+                        bus_addr  <= {8'h01, r[7]};
+                        bus_wdata <= pc[7:0];
+                        bus_we    <= 1'b1;
+                        bus_req   <= 1'b1;
+                        r[7]      <= r[7] - 8'd1;
+                        state     <= ST_IRQ_PUSH_FLG;
+                    end
 
-                ST_IRQ_PUSH_FLG: begin
-                    bus_addr  <= {8'h01, r[7]};
-                    bus_wdata <= flags_pack;
-                    bus_we    <= 1'b1;
-                    bus_req   <= 1'b1;
-                    r[7]      <= r[7] - 8'd1;
-                    flag_i    <= 1'b0; // Mask further IRQs inside handler
-                    state     <= ST_IRQ_VEC_LO;
-                end
+                    ST_IRQ_PUSH_FLG: begin
+                        bus_addr  <= {8'h01, r[7]};
+                        bus_wdata <= flags_pack;
+                        bus_we    <= 1'b1;
+                        bus_req   <= 1'b1;
+                        r[7]      <= r[7] - 8'd1;
+                        flag_i    <= 1'b0;
+                        state     <= ST_IRQ_VEC_LO;
+                    end
 
-                ST_IRQ_VEC_LO: begin
-                    bus_addr <= 16'hFFFE;
-                    bus_req  <= 1'b1;
-                    state    <= ST_IRQ_VEC_HI;
-                end
+                    ST_IRQ_VEC_LO: begin
+                        bus_addr <= IRQ_VEC_LO;
+                        bus_req  <= 1'b1;
+                        state    <= ST_IRQ_VEC_HI;
+                    end
 
-                ST_IRQ_VEC_HI: begin
-                    tmp_lo   <= bus_rdata;
-                    bus_addr <= 16'hFFFF;
-                    bus_req  <= 1'b1;
-                    state    <= ST_POP_PCL;
-                end
+                    ST_IRQ_VEC_HI: begin
+                        tmp_lo   <= bus_rdata;
+                        bus_addr <= IRQ_VEC_HI;
+                        bus_req  <= 1'b1;
+                        state    <= ST_POP_PCL;
+                    end
 
-                default: state <= ST_IF_LO;
-            endcase
+                    default: state <= ST_IF_LO;
+                endcase
+            end
         end
     end
 

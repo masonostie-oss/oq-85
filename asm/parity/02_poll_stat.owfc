@@ -1,0 +1,27 @@
+; Poll PPU_STAT and PPU_LY thousands of times into RAM: pins down the PPU timing as seen by the CPU.
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r4, #$84            ; display + BG
+    st r4, [p1 + 0]
+    ldi r0, #$04            ; p0 = $0400 sample buffer
+    ldi r1, #$00
+    ldi r6, #20
+outer:
+    ldi r5, #0
+inner:
+    ld r4, [p1 + 1]
+    sti_p r4, [p0]+
+    ld r4, [p1 + 4]
+    sti_p r4, [p0]+
+    subi r5, #1
+    bne inner
+    subi r6, #1
+    bne outer
+    hlt
+.org $FFFE
+.word boot

@@ -1,0 +1,92 @@
+; BG rendering with pseudo-random tiles/map (copied from ROM), per-line scroll changes from LYC IRQs.
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80
+    ldi r3, #$70            ; p1 = DMA
+    ; tiles: noise ROM $E000.. -> RAM $2000, $1FF0 bytes
+    ldi r4, #$00
+    st r4, [p1 + 0]
+    ldi r4, #$E0
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$20
+    st r4, [p1 + 3]
+    ldi r4, #$F0
+    st r4, [p1 + 4]
+    ldi r4, #$1F
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ; map: noise $E400.. -> RAM $4000, $800 bytes
+    ldi r4, #$00
+    st r4, [p1 + 0]
+    ldi r4, #$E4
+    st r4, [p1 + 1]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$40
+    st r4, [p1 + 3]
+    ldi r4, #$00
+    st r4, [p1 + 4]
+    ldi r4, #$08
+    st r4, [p1 + 5]
+    ldi r4, #$81
+    st r4, [p1 + 6]
+    ; PPU setup
+    ldi r3, #$00            ; p1 = $8000
+    ldi r4, #$20
+    st r4, [p1 + 6]         ; tile base $2000
+    ldi r4, #$40
+    st r4, [p1 + 7]         ; map base $4000
+    ldi r4, #20
+    st r4, [p1 + 5]         ; LYC = 20
+    ldi r4, #$A4            ; display + LYC IRQ + BG
+    st r4, [p1 + 0]
+    ldi r4, #3
+    stz r4, $50             ; scx step
+    sei
+loop:
+    wai
+    bra loop
+
+isr:
+    push r2
+    push r3
+    push r4
+    push r5
+    ldi r2, #$80
+    ldi r3, #$00
+    ldi r4, #4
+    st r4, [p1 + 1]         ; clear LYC flag
+    ld r4, [p1 + 2]
+    ldz r5, $50
+    add r4, r5
+    st r4, [p1 + 2]         ; SCX += step
+    ldz r5, $10
+    andi r5, #1
+    st r5, [p1 + 9]         ; 9th scroll bit toggles with every interrupt
+    ld r4, [p1 + 3]
+    addi r4, #1
+    st r4, [p1 + 3]         ; SCY += 1
+    ld r4, [p1 + 5]
+    addi r4, #13
+    cmpi r4, #230
+    bcc lycok
+    ldi r4, #3
+lycok:
+    st r4, [p1 + 5]         ; next LYC
+    ldz r4, $10
+    addi r4, #1
+    stz r4, $10
+    pop r5
+    pop r4
+    pop r3
+    pop r2
+    reti
+.include "noise.inc"
+.org $FFFE
+.word isr

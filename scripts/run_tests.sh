@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run from the repo root (the OQ-85 folder):  bash scripts/run_tests.sh
+set -e
+RTL="rtl/oq85_pkg.sv rtl/oq_core8.sv rtl/oq_ppu.sv rtl/oq_psg.sv rtl/oq_dma.sv rtl/oq_io_link.sv rtl/oq_sys.sv rtl/oq_top.sv"
+# Testbench-only relaxed warnings. The RTL itself is linted strictly below (-Wall, no -Wno-WIDTH).
+TBW="--binary --timing -Wno-fatal -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-UNUSED -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-BLKSEQ -Wno-INITIALDLY -Wno-PINMISSING -Wno-LATCH -Irtl -Isim"
+run() { # name top params files...
+  local n=$1 top=$2 par=$3; shift 3
+  rm -rf sim/obj_$n; verilator $TBW $par --top-module $top -Mdir sim/obj_$n "$@" >/dev/null 2>&1
+  ./sim/obj_$n/V$top | grep -E "FAIL|checks|PASSED|info:"
+}
+
+echo "--- generate"; python3 tools/gen_spec.py; python3 tools/gen_cycles_svh.py; python3 tools/mk_smoke_rom.py
+echo "--- strict lint (-Wall, whole chip)"
+verilator --lint-only -Wall --top-module oq_top -Irtl $RTL && echo "lint clean"
+
+echo "--- CPU, ce every clock";    run core1 tb_core8  ""            rtl/oq85_pkg.sv rtl/oq_core8.sv sim/tb_core8.sv
+echo "--- CPU, ce every 4th clock"; run core4 tb_core8  "-GCE_DIV=4"  rtl/oq85_pkg.sv rtl/oq_core8.sv sim/tb_core8.sv
+echo "--- DMA / PSG / LINK / SYS";        run per1  tb_periph ""           rtl/oq85_pkg.sv rtl/oq_dma.sv rtl/oq_psg.sv rtl/oq_io_link.sv rtl/oq_sys.sv sim/tb_periph.sv
+echo "--- DMA / PSG / LINK / SYS, ce every 4th clock"; run per4 tb_periph "-GCE_DIV=4" rtl/oq85_pkg.sv rtl/oq_dma.sv rtl/oq_psg.sv rtl/oq_io_link.sv rtl/oq_sys.sv sim/tb_periph.sv
+echo "--- FULL CHIP (400x200 golden frame)"; run top tb_top "" $RTL sim/tb_top.sv
+echo "--- PPU pixel dump (standalone)"; run ppu tb_ppu_dump "" rtl/oq85_pkg.sv rtl/oq_ppu.sv sim/tb_ppu_dump.sv
+
+echo "--- toolchain unit tests (assembler rules, emulator cycle table, owsc)"
+python3 tools/test_toolchain.py | grep -E "FAIL|PASSED|FAILED"
+echo "--- generate parity ROMs"; python3 tools/mk_parity_roms.py
+echo "--- PARITY: every ROM in asm/parity on RTL and emulator, trace diff"
+python3 tools/parity_suite.py | grep -E "FAIL|zero trace"

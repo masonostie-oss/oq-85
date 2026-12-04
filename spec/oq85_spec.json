@@ -1,0 +1,617 @@
+{
+  "spec_version": "OQ85-REV3",
+  "architecture": {
+    "cpu_type": "8-bit Load/Store RISC",
+    "instruction_bits": 16,
+    "endianness": "little",
+    "ram_bytes": 32768,
+    "stack_page": "0x0100",
+    "sp_reset": "0xFF",
+    "pc_reset": "0xC000",
+    "irq_vector": "0xFFFE",
+    "pid3_policy": "reserved_zero",
+    "wai_policy": "wake_on_any_pending_irq_vector_if_flag_i"
+  },
+  "memory_map": {
+    "zp_start": "0x0000",
+    "zp_end": "0x00FF",
+    "stack_start": "0x0100",
+    "stack_end": "0x01FF",
+    "ram_start": "0x0000",
+    "ram_end": "0x7FFF",
+    "mmio_start": "0x8000",
+    "mmio_end": "0x80FF",
+    "cart_start": "0x8100",
+    "cart_end": "0xBFFF",
+    "rom_start": "0xC000",
+    "rom_end": "0xFFFF"
+  },
+  "video": {
+    "clock_hz": 8000000,
+    "width": 400,
+    "height": 200,
+    "h_total": 592,
+    "v_total": 225,
+    "bpp": 4,
+    "bytes_per_tile": 32,
+    "bytes_per_tile_row": 4,
+    "map_cols": 64,
+    "map_rows": 32,
+    "map_bytes": 2048,
+    "max_sprites": 32,
+    "max_sprites_per_line": 8,
+    "oam_bytes_per_sprite": 4,
+    "palette_entries": 16,
+    "palette_bits": 6,
+    "pix_out_bits": 6,
+    "oam_attr_layout": {
+      "bit7": "priority (0=front, 1=behind non-zero BG)",
+      "bit6": "y_flip",
+      "bit5": "x_flip",
+      "bit4": "x_hi (9th bit of sprite X, 0..399)",
+      "bits3_0": "reserved"
+    }
+  },
+  "audio": {
+    "channels": 4,
+    "wave_ram_bytes": 16,
+    "wave_samples": 32,
+    "wave_bits_per_sample": 4
+  },
+  "mmio": [
+    {
+      "name": "PPU_CTRL",
+      "addr": "0x8000",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_STAT",
+      "addr": "0x8001",
+      "access": "RW1C",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_SCX",
+      "addr": "0x8002",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_SCY",
+      "addr": "0x8003",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_LY",
+      "addr": "0x8004",
+      "access": "RO",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_LYC",
+      "addr": "0x8005",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_TILE_HI",
+      "addr": "0x8006",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_MAP_HI",
+      "addr": "0x8007",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_OAM_HI",
+      "addr": "0x8008",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_SCX_HI",
+      "addr": "0x8009",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_PAL_BASE",
+      "addr": "0x8010",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PSG_P1_LO",
+      "addr": "0x8020",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_P1_HI",
+      "addr": "0x8021",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_P1_ENV",
+      "addr": "0x8022",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_P1_SWP",
+      "addr": "0x8023",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_P2_LO",
+      "addr": "0x8024",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_P2_HI",
+      "addr": "0x8025",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_P2_ENV",
+      "addr": "0x8026",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_P2_SWP",
+      "addr": "0x8027",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_WAV_LO",
+      "addr": "0x8028",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_WAV_HI",
+      "addr": "0x8029",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_WAV_VOL",
+      "addr": "0x802A",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_NOI_RATE",
+      "addr": "0x802B",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_NOI_ENV",
+      "addr": "0x802C",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_NOI_TRIG",
+      "addr": "0x802D",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_MASTER",
+      "addr": "0x802F",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PSG_WAVE_RAM",
+      "addr": "0x8030",
+      "access": "RW",
+      "block": "PSG"
+    },
+    {
+      "name": "PAD_STATE",
+      "addr": "0x8040",
+      "access": "RO",
+      "block": "IO"
+    },
+    {
+      "name": "LINK_DATA",
+      "addr": "0x8060",
+      "access": "RW",
+      "block": "IO"
+    },
+    {
+      "name": "LINK_CTRL",
+      "addr": "0x8061",
+      "access": "RW",
+      "block": "IO"
+    },
+    {
+      "name": "DMA_SRC_L",
+      "addr": "0x8070",
+      "access": "RW",
+      "block": "DMA"
+    },
+    {
+      "name": "DMA_SRC_H",
+      "addr": "0x8071",
+      "access": "RW",
+      "block": "DMA"
+    },
+    {
+      "name": "DMA_DST_L",
+      "addr": "0x8072",
+      "access": "RW",
+      "block": "DMA"
+    },
+    {
+      "name": "DMA_DST_H",
+      "addr": "0x8073",
+      "access": "RW",
+      "block": "DMA"
+    },
+    {
+      "name": "DMA_LEN_L",
+      "addr": "0x8074",
+      "access": "RW",
+      "block": "DMA"
+    },
+    {
+      "name": "DMA_LEN_H",
+      "addr": "0x8075",
+      "access": "RW",
+      "block": "DMA"
+    },
+    {
+      "name": "DMA_CTRL",
+      "addr": "0x8076",
+      "access": "RW",
+      "block": "DMA"
+    },
+    {
+      "name": "SYS_ID",
+      "addr": "0x8080",
+      "access": "RO",
+      "block": "SYS"
+    },
+    {
+      "name": "SYS_REV",
+      "addr": "0x8081",
+      "access": "RO",
+      "block": "SYS"
+    },
+    {
+      "name": "SYS_CAPS",
+      "addr": "0x8082",
+      "access": "RO",
+      "block": "SYS"
+    },
+    {
+      "name": "SYS_CAPS2",
+      "addr": "0x8083",
+      "access": "RO",
+      "block": "SYS"
+    },
+    {
+      "name": "SYS_RES_W",
+      "addr": "0x8084",
+      "access": "RO",
+      "block": "SYS"
+    },
+    {
+      "name": "SYS_RES_H",
+      "addr": "0x8085",
+      "access": "RO",
+      "block": "SYS"
+    },
+    {
+      "name": "SYS_IRQ_CAUSE",
+      "addr": "0x8086",
+      "access": "RW1C",
+      "block": "SYS"
+    }
+  ],
+  "opcodes": [
+    {
+      "op": "0x00",
+      "mnem": "NOP",
+      "fmt": "NONE",
+      "cycles": 3,
+      "flags": ""
+    },
+    {
+      "op": "0x01",
+      "mnem": "LDI",
+      "fmt": "RD_IMM",
+      "cycles": 3,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x02",
+      "mnem": "MOV",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x03",
+      "mnem": "LDZ",
+      "fmt": "RD_ZP",
+      "cycles": 4,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x04",
+      "mnem": "STZ",
+      "fmt": "RD_ZP",
+      "cycles": 3,
+      "flags": ""
+    },
+    {
+      "op": "0x05",
+      "mnem": "LD",
+      "fmt": "RD_MEM",
+      "cycles": 4,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x06",
+      "mnem": "ST",
+      "fmt": "RD_MEM",
+      "cycles": 3,
+      "flags": ""
+    },
+    {
+      "op": "0x07",
+      "mnem": "LDI_P",
+      "fmt": "RD_PTRP",
+      "cycles": 4,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x08",
+      "mnem": "STI_P",
+      "fmt": "RD_PTRP",
+      "cycles": 3,
+      "flags": ""
+    },
+    {
+      "op": "0x09",
+      "mnem": "PUSH",
+      "fmt": "RD",
+      "cycles": 3,
+      "flags": ""
+    },
+    {
+      "op": "0x0A",
+      "mnem": "POP",
+      "fmt": "RD",
+      "cycles": 4,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x0B",
+      "mnem": "ADD",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x0C",
+      "mnem": "ADDI",
+      "fmt": "RD_IMM",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x0D",
+      "mnem": "ADC",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x0E",
+      "mnem": "SUB",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x0F",
+      "mnem": "SUBI",
+      "fmt": "RD_IMM",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x10",
+      "mnem": "SBC",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x11",
+      "mnem": "CMP",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x12",
+      "mnem": "CMPI",
+      "fmt": "RD_IMM",
+      "cycles": 3,
+      "flags": "ZCNV"
+    },
+    {
+      "op": "0x13",
+      "mnem": "AND",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x14",
+      "mnem": "ANDI",
+      "fmt": "RD_IMM",
+      "cycles": 3,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x15",
+      "mnem": "OR",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x16",
+      "mnem": "ORI",
+      "fmt": "RD_IMM",
+      "cycles": 3,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x17",
+      "mnem": "XOR",
+      "fmt": "RD_RS",
+      "cycles": 3,
+      "flags": "ZN"
+    },
+    {
+      "op": "0x18",
+      "mnem": "SHL",
+      "fmt": "RD",
+      "cycles": 3,
+      "flags": "ZCN"
+    },
+    {
+      "op": "0x19",
+      "mnem": "SHR",
+      "fmt": "RD",
+      "cycles": 3,
+      "flags": "ZCN"
+    },
+    {
+      "op": "0x1A",
+      "mnem": "ROL",
+      "fmt": "RD",
+      "cycles": 3,
+      "flags": "ZCN"
+    },
+    {
+      "op": "0x1B",
+      "mnem": "ROR",
+      "fmt": "RD",
+      "cycles": 3,
+      "flags": "ZCN"
+    },
+    {
+      "op": "0x1C",
+      "mnem": "BR",
+      "fmt": "COND_REL",
+      "cycles": 3,
+      "flags": ""
+    },
+    {
+      "op": "0x1D",
+      "mnem": "JMP",
+      "fmt": "PTR",
+      "cycles": 3,
+      "flags": ""
+    },
+    {
+      "op": "0x1E",
+      "mnem": "CALL",
+      "fmt": "PTR",
+      "cycles": 4,
+      "flags": ""
+    },
+    {
+      "op": "0x1F",
+      "mnem": "SYS",
+      "fmt": "SYS",
+      "cycles": 3,
+      "flags": ""
+    }
+  ],
+  "branches": {
+    "BEQ": 0,
+    "BNE": 1,
+    "BCS": 2,
+    "BCC": 3,
+    "BMI": 4,
+    "BPL": 5,
+    "BVS": 6,
+    "BRA": 7
+  },
+  "sys_subops": [
+    {
+      "sub": 0,
+      "mnem": "CLI",
+      "cycles": 3
+    },
+    {
+      "sub": 1,
+      "mnem": "SEI",
+      "cycles": 3
+    },
+    {
+      "sub": 2,
+      "mnem": "RET",
+      "cycles": 5
+    },
+    {
+      "sub": 3,
+      "mnem": "RETI",
+      "cycles": 6
+    },
+    {
+      "sub": 4,
+      "mnem": "WAI",
+      "cycles": 3
+    },
+    {
+      "sub": 5,
+      "mnem": "HLT",
+      "cycles": 3
+    }
+  ],
+  "irq_entry_cycles": 6,
+  "sys": {
+    "id": "0x85",
+    "rev": "0x03",
+    "caps": "0x00",
+    "caps2": "0x00",
+    "caps_bits": {
+      "attr_map": 0,
+      "sprite_palette": 1,
+      "timer": 2,
+      "multiplier": 3,
+      "spi": 4
+    },
+    "irq_cause_bits": {
+      "vblank": 0,
+      "lyc": 1,
+      "dma": 2,
+      "link": 3,
+      "timer": 4,
+      "spi": 5
+    }
+  }
+}
