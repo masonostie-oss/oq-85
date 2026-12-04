@@ -1,5 +1,8 @@
 # OQ 85 REV3 change list
 
+> **Update 2026-12-04:** this list is partly superseded. R3-4 (SPI) is **cancelled**; the clock becomes a bus-attached chip and a second pad line (`PAD_STATE3`) takes one freed pin. The multiplier gains a MAC accumulator. No second tile layer in REV3. See `docs/DECISIONS.md`.
+
+
 **Status (2026-12-03): package 1 built and verified (R3-0 one screen, R3-1 SYS block). R3-2 to R3-6 not started.**
 
 Decided: one screen for the whole family (400x200, 4bpp, 8 MHz), plus sections 1 to 3 of the Phase 2.5 talk.

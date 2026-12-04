@@ -1,0 +1,57 @@
+# Decisions and open items (2026-12-04)
+
+Where this disagrees with an older doc, this file wins. Status words: **LOCKED** (decided), **PAPER-OK** (checked on paper and against the RTL), **MEASURED** (ran in RTL or emulator), **VERIFIED** (FPGA or silicon).
+
+## 1. LOCKED
+1. **SPI port dropped** (R3-4 cancelled). The real-time clock becomes a bus-attached chip behind the board mapper. `SYS_CAPS` bit 4 and `SYS_IRQ_CAUSE` bit 5 become reserved. Keyboards and mice use the link port.
+2. **Packaging:** chip-on-board with wafer.space's default 56-pin ring.
+3. **Sprite palettes stay shared** (4 banks of 16).
+4. **PopPol's base fact file lives in board ROM**; the card holds additions.
+5. **Second controller:** `PAD_STATE3`, read in the same scan as `PAD_STATE2`, on one freed pin. Pins after REV3: 52 + 1 = 53 of 56.
+6. **Paper pause:** no new product, app or game docs until a real program has run; ideas go on a parking list.
+7. **Multiplier block with writable accumulator** (section 2).
+8. **Ten 85 is built from scratch**, not ported from Ten:One. Version 0 is single bank, solo against bots, no card.
+9. **No second tile layer in REV3.** Sprite priority and per-tile priority give the NES-style layering; the fetch budget is 5 of 8 slots now, 6 with the attribute map, 8 with an overlay (no slack). Revisit at OQ 90.
+10. **Sprites:** keep 32 total, 8 per scanline; decide at the freeze with data.
+11. **Tile fetch from the cartridge window or system ROM is a supported feature** (section 3).
+12. **Ten 85 rules v1 frozen** (`games/ten85/TEN85_RULES.md`): equal turns with every finisher scoring 1; both pile tops face up; a card still in hand at the end of a round goes to the discard; first to 3 points with a single leader wins; three seeded bot levels.
+13. **Ten 85 randomness:** 32-bit Galois LFSR (polynomial `$80200003`) with a 16-byte warm-up after seeding. Seeds must come from timing.
+
+## 2. Multiplier block (REV3), LOCKED
+| Addr | Name | Access | Meaning |
+|---|---|---|---|
+| $80A0 | MUL_A | RW | operand A |
+| $80A1 | MUL_B | RW | operand B; writing starts the product (and adds it to ACC if ACC_EN) |
+| $80A2 | MUL_CTRL | RW | bit0 signed; bit1 ACC_EN; bit2 ACC_CLR (write 1 clears, reads 0); bits 7:3 reserved |
+| $80A3/4 | MUL_RES_L/H | RO | last product |
+| $80A5-7 | ACC_L/M/H | RW | 24-bit accumulator; reading gives the sum, writing loads it |
+| $80A8-F | | | reserved, read 0 |
+
+Signed products sign-extend to 24 bits; the accumulator wraps with no flag; the result is ready one system cycle after the write. `SYS_CAPS` bit 3 = multiplier, bit 5 = MAC accumulate. Cost about 24 flops plus a 24-bit adder, no pins. Planned tests: parity ROM `16_mul` (edge operands, a 128-term accumulate chain, clear/load/read-back) and new mutations.
+
+## 3. Tile fetch from the window or system ROM (PAPER-OK)
+The PPU builds a full 16-bit address for every fetch with no masking, so tiles, map and OAM may sit in RAM, the cartridge window or system ROM. Only the MMIO page `$80xx` reads 0 for the PPU.
+- Bases are high bytes only (256-byte aligned). A table must not cross into `$8000-$80FF`.
+- **Reset defaults are a trap:** tile `$60xx`, map `$70xx`, OAM `$78xx` overlap, so only tiles 0 to 127 fit in RAM by default. Boot code must set all three bases.
+- The mapper must answer the PPU's reads like the CPU's, and the cart must meet 62.5 ns.
+- The bank must not change while a frame is drawing (VBlank only), unless tiles stay in system ROM.
+- Mixing ROM tiles and RAM tiles needs a second tile base register; decide at the freeze.
+
+## 4. RTL audit (read 2026-12-04)
+- **DMA copy is 1 byte per 2 cycles = 4 MB/s**; fill is 1 byte per cycle. Suspend of 32 KB = 8.2 ms, 64 KB install through RAM = 33 ms, 512 KB card copy = 262 ms, 4 KB copy = 1.0 ms. The file header comment "1 Byte/Cycle Block Copy" is misleading.
+- **Memory budget:** every CPU, DMA or PPU access gets two sub-ticks = 62.5 ns.
+- **DMA:** start is bit 7 of `DMA_CTRL` with length not 0; registers read back live; **bit 0 (`ctrl_en`) is stored but used by nothing**.
+- **Sprites:** 8 per scanline is an area limit (about 43 flops per extra sprite), not a time limit.
+- **Suspend read-back rules:** write PSG trigger bits (bit 7 of `$8021`, `$8025`, `$8029`, `$802D`) as 0 on restore; `LINK_CTRL` bit 7 is not stored; `SYS_IRQ_CAUSE` is write-1-to-clear and cannot be restored; `LINK_DATA` reads the receive register, so a pending transmit byte cannot be saved.
+- **Pins:** `oq_top` has 52 today.
+- **CPU timing:** most instructions 3 cycles; `LD`, `LDZ`, `LDI_P`, `POP`, `CALL` 4; `RET` 5; `RETI` 6; interrupt entry 6.
+
+## 5. Ten 85 balance and randomness (host engine, 20,000 rounds)
+1v1 starter win 50.4%; 4-player seats about 25% each; ties 10.3% (1v1) and 22.8% (4 players); Hard beats Easy in 60.4% of rounds and 65.9% of matches; about 4.6 turns per round. A 16-bit LFSR gives only about 65,000 deals; a 32-bit one without warm-up gives near-identical shuffles for neighbouring seeds, hence the warm-up.
+
+## 6. Open items
+**Next:** extend OWSC (`games/ten85/OWSC_NEEDS.md`), write the Ten 85 engine in OWSC, compare against `games/ten85/vectors/`.
+**Before the freeze:** `DMA_CTRL` bit 0 (dead or a gate); sprite per-line decision with synthesis numbers; second tile base register; shared pad scan length; parity ROMs for REV3 packages 2 and 3 (do not exist yet).
+**Housekeeping:** `oq_dma.sv` and `oq_core8.sv` headers say REV2; the spec JSON still lists `spi`; remove SPI mentions from older docs; the SoC map page still shows REV2.
+**Tools:** mapper and card model in the emulator; link harness and slave-mode parity; emulator audio and an audio hash; frame PNG dump.
+**Later:** real board (PCBWay); address-hold check and real synthesis and timing; OQ 90 pin plan.

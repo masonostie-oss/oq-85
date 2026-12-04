@@ -1,10 +1,63 @@
-# OQ-85 (Ostie Works 1985 8-Bit SoC)
+# OQ-85 (Ostie Works 1985 8-bit SoC)
 
-Ground-up 8-bit load/store RISC SoC (OQ-CORE8), unified 64 KB memory bus, OQ-DMA, OQ-PPU, OQ-PSG, and OQ-LINK for OWOS / OWL Nano-8 (Pocket 85 & Station 85).
+Ground-up 8-bit load/store RISC system-on-chip for the Ostie Works Pocket 85 and Station 85: the OQ-CORE8 CPU, a unified 64 KB memory bus, OQ-DMA, OQ-PPU (video), OQ-PSG (sound), OQ-LINK (pad and serial link) and a SYS block (ID, capabilities, IRQ cause). It is the base for OWOS / OWL Nano-8 and the first Ostie Works chip.
+
+**Status (2026-12-04):** REV3 package 1 is built and verified on RTL and emulator. The first real program, the card game **Ten 85**, is in progress (rules frozen, reference engine and test vectors done, compiler extension next). No real program has run on the chip yet; that is the point of Ten 85. See `docs/ROADMAP.md`.
+
+## The machine
+| | |
+|---|---|
+| CPU | OQ-CORE8, 8 MHz, 16-bit fixed-width instructions, 3 to 6 cycles each |
+| Memory map | RAM `$0000-$7FFF`, MMIO `$8000-$80FF`, cartridge window `$8100-$BFFF`, system ROM `$C000-$FFFF` |
+| Screen | 400x200, 4 bits per pixel, 60 Hz; 32 sprites, 8 per scanline; one screen for the whole family |
+| Sound | 4-channel PSG (2 pulse, wave, noise) |
+| DMA | copy 1 byte per 2 cycles (4 MB/s), fill 1 byte per cycle |
+| Pins | 52 today (53 with the planned second pad line) of the 56-pin chip-on-board ring |
+
+`spec/oq85_spec.json` is the single source of numbers: it generates the RTL headers, the assembler tables and the emulator constants (`tools/gen_spec.py`, `tools/oq85_spec_gen.py`).
 
 ## Layout
-- rtl/ — SystemVerilog SoC modules
-- sim/ — Verilator top-level testbench
-- asm/ — Two-pass OWFC assembler and .owfc sources
-- emu/ — 64 KB Python emulator and BMP renderer
-- lang/ — OWSC compiler and .owsc programs
+| Folder | What |
+|---|---|
+| `rtl/` | SystemVerilog: core, PPU, PSG, DMA, link/pad, SYS block, top level |
+| `sim/` | Verilator testbenches and the golden frame (`golden_station.ppm`) |
+| `asm/` | OWFC assembler (`owfc.py`), hand-written `.owfc` programs, `parity/` ROMs |
+| `emu/` | cycle-exact Python emulator of the RTL |
+| `lang/` | OWSC compiler (`owsc.py`) and `.owsc` programs |
+| `tools/` | spec generators, trace diff, parity suite, mutation tests, toolchain tests |
+| `games/ten85/` | Ten 85: rules, reference engine, test vectors, compiler needs |
+| `docs/` | roadmap, decisions, workflow, change lists |
+| `scripts/` | `run_tests.sh`, the one-command check |
+
+## Run the checks
+Needs Python 3 and Verilator (tested with 5.x). From this folder:
+
+    bash scripts/run_tests.sh
+
+It generates the headers, lints the whole chip strictly, runs the CPU, peripheral, full-chip and PPU testbenches, the toolchain unit tests, then **parity**: every ROM in `asm/parity/` runs on the RTL and on the emulator and the cycle-by-cycle traces must match. Expect `25/25 runs with zero trace differences` and `0 / 80000 pixels differ`.
+
+Smaller pieces:
+
+    python3 tools/test_toolchain.py          # assembler, emulator cycle table, compiler (no Verilator)
+    python3 tools/parity_suite.py            # parity only
+    python3 tools/mutate_emu.py              # break the emulator on purpose, one change at a time; the suite must notice (slow: re-runs parity per change, tens of minutes)
+    python3 games/ten85/ten85_host.py selftest
+
+## Write and run a program
+    python3 asm/owfc.py asm/hello_oq85.owfc -o hello.bin       # assemble OWFC
+    python3 lang/owsc.py lang/counter_demo.owsc --bin -o c.bin   # compile OWSC to a ROM
+    python3 emu/oq85_emu.py hello.bin --frames 2                 # run it in the emulator
+
+(`python3 emu/oq85_emu.py -h` lists the options.) `*.bin` and `*.bmp` outputs are not committed.
+
+## What "verified" means here
+Parity proves the emulator behaves exactly like the RTL. It does not prove the RTL is the right design. Status words used in the docs: **LOCKED** (decided), **PAPER-OK** (checked on paper and against the RTL), **MEASURED** (ran in RTL or emulator), **VERIFIED** (FPGA or silicon). Nothing is VERIFIED yet.
+
+## Docs
+- `docs/ROADMAP.md` where we are and what is next
+- `docs/DECISIONS.md` locked decisions, the multiplier spec, the RTL audit, open items
+- `docs/WORKFLOW.md` how to apply an update and push to GitHub
+- `docs/REV3_CHANGELIST.md`, `docs/REV3_PACKAGE1_NOTES.md`, `docs/PHASE2_NOTES.md` build notes (the change list is partly superseded; see its banner)
+- `games/ten85/TEN85_RULES.md` the frozen Ten 85 rules
+
+The larger design documents (OWL Nano-8, PopPol, Station/Pocket, games, store, Studio) live in the Claude project "oq 85 soc", not in this repo.

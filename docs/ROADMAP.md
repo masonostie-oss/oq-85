@@ -1,42 +1,57 @@
-# OQ 85 roadmap (as of 2026-12-03)
+# OQ 85 roadmap v3 (2026-12-04)
+
+Status words: LOCKED / PAPER-OK / MEASURED / VERIFIED (see `DECISIONS.md`).
+
+## Principle
+The hardware list only has to be **frozen before fab** (Phase 5). Until then the RTL can change. Real programs are the only thing that can show the hardware is wrong, so they run **before** the REV3 packages 2 and 3 are built, not after.
 
 ## Done
 | Phase | What | Evidence |
 |---|---|---|
-| 0 | Spec lock, REV2 (`spec/oq85_spec.json` is the single source of numbers) | generates RTL headers, assembler tables, emulator constants |
-| 1A | OQ-PPU RTL | pixel dump tests, golden frame |
-| 1B | CPU, PSG, DMA, link/pad, top-level bus | 184 CPU checks (x2 clocking), 23 peripheral checks (x2), full-chip tests on Pocket and Station, strict lint |
-| 2 | Emulator, assembler, compiler on REV2; trace parity | 48 of 48 RTL vs emulator runs identical, 29 of 29 mutations caught |
-| 2.5a | REV3 package 1: one 400x200 screen (Pocket mode and `bin_mode` pin removed), SYS block at $8080 (ID, caps, native size, IRQ cause latch, reserved decode) | strict lint clean, 51 peripheral checks (x2), 34 full-chip checks with a real 4bpp golden frame (0 of 80,000 pixels differ), 25 of 25 parity runs identical, 41 of 41 mutations caught |
-| - | SoC map page | published artifact (still shows REV2, to be updated in package 3) |
+| 0 | Spec lock (`spec/oq85_spec.json` is the single source of numbers) | generates RTL headers, assembler tables, emulator constants |
+| 1A / 1B | PPU, CPU, PSG, DMA, link and pad, top level | 184 CPU checks (x2), peripheral checks, full-chip tests, strict lint |
+| 2 | Emulator, assembler, compiler; trace parity | MEASURED |
+| 2.5a | REV3 package 1: one 400x200 screen, SYS block | 25 of 25 parity runs identical (re-checked 2026-12-04 from a fresh clone of GitHub), 41 of 41 mutations caught (recorded earlier), golden frame 0 of 80,000 pixels differ |
+| B2 (part) | Spec audit from the RTL: DMA copy timing, 62.5 ns memory budget, PPU fetch slots and window fetch, register read-back, pins, sprite capacity | `DECISIONS.md` section 4 |
+| A4 (part) | Ten 85 rules v1 frozen, reference engine, test vectors | `games/ten85/` |
+| Repo | All of the above committed and pushed (`de1697e`); `.gitignore` fixed so hand-written ROM sources are kept | |
 
-## Open decisions (before the spec is frozen for a fab)
-1. Hardware additions (REV3): multiplier (easy), per-tile attributes with palette banks and tile flip (medium, biggest value), more sprites (medium). Banking stays a board-level mapper.
-2. Pin plan: the chip has about 52 signals now (bin_mode removed), 56 once SPI is added. Tiny Tapeout gives 8 in, 8 out, 8 bidirectional. A shared bidirectional data bus cuts it to about 45.
-3. Target shuttle: Tiny Tapeout (130 nm, small, too few pins as designed) or a wafer.space GF180 slot (180 nm, 56 I/O on the half-width slot, 1,000 dies).
-4. Memory access budget: 2 bus clocks (about 125 ns Pocket, 62.5 ns Station). Station is the tight one for ROM and SRAM.
+**We are here:** Ten 85 build path step 3. The rules are frozen and the oracle exists; the OWSC compiler cannot yet express the engine (`games/ten85/OWSC_NEEDS.md`). Next is the small compiler extension (A1), then the engine, then a headless comparison against the vectors.
 
-## Decisions made in Phase 2.5 (2026-12-03)
-- One screen for the whole OQ 85 family: 400x200, 4bpp, 8 MHz, 60 Hz. Pocket and Station run identical software; they differ in body, ports and extras, not resolution. The Pocket 200x100 / 2bpp mode and the compatibility-mode ideas are dropped.
-- Aspect ratio is 2:1 for every future device (OQ 90 and the Portal, Slate and Folio lines): only resolution and physical size grow, in whole-number steps (800x400 and up).
-- Scaling: up by whole numbers only, never down. Software declares a minimum resolution in the cartridge header. The board scaler handles monitor shape (1080p = 4x, 1440p = 6x, 4K = 9x, black borders); software never sees it.
-- Approved for REV3: ID and capability register, reserved MMIO space, IRQ status register (section 1); timer, SPI storage port, 8x8 multiplier (section 2); sprite palette select and a tile attribute map with palette banks and flips (section 3).
-- Parked for later: standard bank-switch interface (5), pin plan and shuttle choice (6, including the shared data bus).
-- REV3 change list approved and package 1 (R3-0, R3-1) built. Packages 2 (timer, multiplier, SPI) and 3 (palette banks, attribute map) remain. Pin count after REV3 is about 56 (bin_mode out, 4 SPI pins in), so the pin plan must be reopened before pins are fixed.
-- Still to write: the Platform Contract doc; earlier plan was the REV3 change list for review, then the "Ostie Platform Contract" doc (memory map, boot, ID register, cartridge header, bank interface).
+## Track A: build
+| Step | What | Notes |
+|---|---|---|
+| A1 | **Phase 3 minimum, driven by Ten 85:** arrays above page 0, `&&` `||` `!`, `break`, named variables in `asm{}`, `.incbin` / constant tables, comment lexer | keep all toolchain tests and 25 parity runs green |
+| A2 | **Tools to see and hear:** frame PNG dump; emulator audio and an audio hash in the parity trace; WAV render | today only the PSG registers are compared |
+| A3 | **Hardware demo:** scrolling, 8 sprites on a line plus overflow, sound, palette change, tiles drawn from the cart bank | human check by eye and ear |
+| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC engine -> headless comparison with vectors -> static UI -> interaction -> bots -> sound | first real program |
+| A5 | **REV3 packages 2 and 3,** with lessons from A3 and A4: `PAD_STATE2` and `PAD_STATE3`, timer, multiplier with MAC accumulate, palette banks, attribute map; mutation run; update the SoC map page | SPI is cancelled |
+| A6 | **Mapper and card model** in the emulator and testbench | needed for saves, run-in-place, suspend, tile fetch from the window |
+| A7 | **Link harness** (two emulators) and slave-mode parity | gates two-player |
+| A8 | **Ten 85 v1:** palette-banked suits, card saves, second pad, link, party variant, unlocks | needs A5, A6, A7 |
+| A9 | **Freeze the OWSC grammar** after A4 and A8, then guidebooks and the code checker | guidebooks wait for real programs |
+| A10 | **PopPol kernel experiment:** ternary and int8 kernels in the emulator | any time after A1 |
 
-## Next
+## Track B: paper and decisions
+| Step | What |
+|---|---|
+| B1 | **Platform Contract v0, memory model first:** bank-call and copy-from-bank routines, streaming loops run from RAM, itemised 16 KB system-ROM budget; then mapper, card header, readback list, input model, app lifecycle, clipboard |
+| B2 | **Spec audit, remaining:** sprite per-line decision with real synthesis, second tile base register, `DMA_CTRL` bit 0 |
+| B3 | **Pin plan and freeze** on the 56-pin chip-on-board ring |
+
+## Later
 | Phase | What |
 |---|---|
-| 2.5 | REV3 packages 2 and 3 (R3-2 to R3-6), same loop: RTL, tests, emulator, parity ROM, mutation run; then update the SoC map page |
-| 3 | owsc comment lexer, named variables in asm{}, .incbin |
-| 3.5 | A real demo or small game on both machines (Station 4bpp picture, scrolling, sprites, sound). Independent check that the RTL is not only self-consistent |
-| 4 | OWOS Nano-8 and OWL |
-| 5 | FPGA prototype with real SRAM, then real synthesis and timing at 16 and 32 MHz, address-hold check, then shuttle |
+| 4 | OWL Nano-8 in stages: boot, launcher, Drives, Arcade, Settings first |
+| 4b | Engine v1 extracted from Ten 85 and Jumper 85; Combat 85 and Monster 85 on it; Studio; Royale 85 |
+| 5 | FPGA with real SRAM and cards; real synthesis and timing; address-hold check; shuttle (wafer.space, chip-on-board); the board (PCBWay) |
+
+## Decisions recorded
+No second tile layer and no extra sprites in REV3 (the PPU fetch budget is full with the attribute map; revisit at OQ 90). Sprite per-line limit stays 8 until the freeze (area, not time, is the cost).
 
 ## Known gaps
-- Parity proves emulator = RTL, not that the RTL is the right design. Phase 3.5 covers that.
-- Gate count (about 7,200 gates, 880 flops) is a rough Yosys estimate, not a timing-clean synthesis.
-- Link slave not covered by parity. No emulator audio. The Station golden frame is now a real 4bpp test card, but still not a real game picture (Phase 3.5).
-- Address hold after the write strobe depends on clock-to-output skew (Phase 1B note); settle in Phase 5.
-- Guidebooks (SoC, OWFC, OWSC, "for dummies") wait until after Phase 3.
+- Parity proves emulator = RTL, not that the RTL is right: A3 and A4 address this.
+- Gate count (about 7,200 gates, 880 flops) is a rough estimate; real synthesis and timing wait for Phase 5.
+- Link slave mode is not covered by parity; no emulator audio; the golden frame is a test card, not a game picture.
+- Address hold after the write strobe depends on clock-to-output skew; settle in Phase 5.
+- Several RTL file headers still say OQ85-REV2 (`oq_dma.sv`, `oq_core8.sv`); the spec JSON still lists `spi` in `caps_bits` and `irq_cause_bits`.
