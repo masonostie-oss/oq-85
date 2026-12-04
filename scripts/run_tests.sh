@@ -23,6 +23,8 @@ echo "--- PPU pixel dump (standalone)"; run ppu tb_ppu_dump "" rtl/oq85_pkg.sv r
 
 echo "--- toolchain unit tests (assembler rules, emulator cycle table, owsc)"
 python3 tools/test_toolchain.py | grep -E "FAIL|PASSED|FAILED"
+echo "--- Ten 85 table screen (emulator frame vs independent Python drawing)"
+python3 tools/test_ten85_screen.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- generate parity ROMs"; python3 tools/mk_parity_roms.py
 echo "--- PARITY: every ROM in asm/parity on RTL and emulator, trace diff"
 python3 tools/parity_suite.py | grep -E "FAIL|zero trace"

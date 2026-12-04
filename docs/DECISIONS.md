@@ -17,6 +17,9 @@ Where this disagrees with an older doc, this file wins. Status words: **LOCKED**
 12. **Ten 85 rules v1 frozen** (`games/ten85/TEN85_RULES.md`): equal turns with every finisher scoring 1; both pile tops face up; a card still in hand at the end of a round goes to the discard; first to 3 points with a single leader wins; three seeded bot levels.
 13. **OWSC changes made for Ten 85 (A1):** unconditional jumps are `jra` (short or long); expression temporaries and call arguments live on the stack; `a - b - c` is now left to right (it was right to left); arrays are RAM-only with 8-bit index, `data` tables are ROM-only. See `docs/OWSC_REFERENCE.md`.
 14. **Ten 85 randomness:** 32-bit Galois LFSR (polynomial `$80200003`) with a 16-byte warm-up after seeding. Seeds must come from timing.
+15. **File types:** `.owfc` (assembly), `.owsc` (compiler source), `.inc`, `.bin` (raw development image) and **`.owp` = Ostie Works Program** (games, apps and tools: one extension, the header says which). The `.owp` header layout is written in the Platform Contract (B1); until then programs run as raw images. See `docs/FILES_AND_LANGUAGE_PLAN.md`.
+16. **OWSC is to become a proper, teachable language:** the 1.0 pass (after Ten 85 v0 shows what hurts, before the freeze at A9) is normal operator precedence, `include`, 16-bit arithmetic, multiply/divide/modulo helpers, `for` loops, forward calls. Then the guidebook(s), including a beginner book.
+17. **Ten 85 screen layout (first picture, 2026-12-04):** cards are tiles; the tile table is in the cart window at `$A000`; the map is at `$7000` (64 columns, so `row*64+col`), OAM at `$7800`; the font is ASCII-ordered from the space (tile id = char - 32) so tile 0 is the blank felt; 204 of 256 tiles used. Details: `games/ten85/SCREEN.md`.
 
 ## 2. Multiplier block (REV3), LOCKED
 | Addr | Name | Access | Meaning |
@@ -51,7 +54,7 @@ The PPU builds a full 16-bit address for every fetch with no masking, so tiles, 
 1v1 starter win 50.4%; 4-player seats about 25% each; ties 10.3% (1v1) and 22.8% (4 players); Hard beats Easy in 60.4% of rounds and 65.9% of matches; about 4.6 turns per round. The OWSC version matches the frozen vectors and costs about 2,100 cycles per byte (4.2 ms to seed), so a 54-card shuffle is about one frame. A 16-bit LFSR gives only about 65,000 deals; a 32-bit one without warm-up gives near-identical shuffles for neighbouring seeds, hence the warm-up.
 
 ## 6. Open items
-**Next:** write the Ten 85 engine in OWSC (random numbers are done: `games/ten85/engine/prng.owsc`) and compare it against `games/ten85/vectors/`.
+**Next:** write the Ten 85 engine in OWSC (random numbers are done: `games/ten85/engine/prng.owsc`; the static table screen is done: `games/ten85/SCREEN.md`) and compare it against `games/ten85/vectors/`.
 **Before the freeze:** `DMA_CTRL` bit 0 (dead or a gate); sprite per-line decision with synthesis numbers; second tile base register; shared pad scan length; parity ROMs for REV3 packages 2 and 3 (do not exist yet).
 **Housekeeping:** `oq_dma.sv` and `oq_core8.sv` headers say REV2; the spec JSON still lists `spi`; remove SPI mentions from older docs; the SoC map page still shows REV2.
 **Tools:** mapper and card model in the emulator; link harness and slave-mode parity; emulator audio and an audio hash; frame PNG dump.

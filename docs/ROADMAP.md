@@ -16,7 +16,7 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 | A4 (part) | Ten 85 rules v1 frozen, reference engine, test vectors | `games/ten85/` |
 | Repo | All of the above committed and pushed (`de1697e`); `.gitignore` fixed so hand-written ROM sources are kept | |
 
-**We are here:** Ten 85 build path step 4. The rules are frozen, the oracle exists and **the OWSC compiler now expresses the engine** (A1 done, see `docs/OWSC_REFERENCE.md`); the random numbers are already written in OWSC and match all 6 frozen vectors. Next: the rules engine in OWSC (deck, deal, turn, bots), then a headless comparison against the rounds, matches and unit vectors.
+**We are here:** Ten 85 build path steps 3 and 4 are being done in the other order: **the static table screen is done** (first picture, `docs/ten85_table_first_picture.png`; drawn by an OWSC program on the emulator, tiles read from the cart window, checked pixel for pixel against an independent Python drawing). Still to do: the rules engine in OWSC. The rules are frozen, the oracle exists and **the OWSC compiler now expresses the engine** (A1 done, see `docs/OWSC_REFERENCE.md`); the random numbers are already written in OWSC and match all 6 frozen vectors. Next: the rules engine in OWSC (deck, deal, turn, bots), then a headless comparison against the rounds, matches and unit vectors.
 
 ## Track A: build
 | Step | What | Notes |
@@ -24,7 +24,7 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 | A1 | ~~Phase 3 minimum, driven by Ten 85~~ **done 2026-12-04** | `docs/OWSC_REFERENCE.md` |
 | A2 | **Tools to see and hear:** frame PNG dump; emulator audio and an audio hash in the parity trace; WAV render | today only the PSG registers are compared |
 | A3 | **Hardware demo:** scrolling, 8 sprites on a line plus overflow, sound, palette change, tiles drawn from the cart bank | human check by eye and ear |
-| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC random numbers (done) -> OWSC engine -> headless comparison with vectors -> static UI -> interaction -> bots -> sound | first real program |
+| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC random numbers (done) -> **static UI (done)** -> OWSC engine -> headless comparison with vectors -> interaction -> bots -> sound | first real program |
 | A5 | **REV3 packages 2 and 3,** with lessons from A3 and A4: `PAD_STATE2` and `PAD_STATE3`, timer, multiplier with MAC accumulate, palette banks, attribute map; mutation run; update the SoC map page | SPI is cancelled |
 | A6 | **Mapper and card model** in the emulator and testbench | needed for saves, run-in-place, suspend, tile fetch from the window |
 | A7 | **Link harness** (two emulators) and slave-mode parity | gates two-player |
@@ -50,6 +50,7 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 No second tile layer and no extra sprites in REV3 (the PPU fetch budget is full with the attribute map; revisit at OQ 90). Sprite per-line limit stays 8 until the freeze (area, not time, is the cost).
 
 ## Known gaps
+- The Ten 85 table picture has only been drawn by the emulator. The RTL testbench loads only system ROM, so it cannot yet draw tiles from the cart window; a small testbench change (load a cart image) lets parity run this same picture on the RTL. That is the proof that the cart-window tile fetch works in hardware.
 - Parity proves emulator = RTL, not that the RTL is right: A3 and A4 address this.
 - Gate count (about 7,200 gates, 880 flops) is a rough estimate; real synthesis and timing wait for Phase 5.
 - Link slave mode is not covered by parity; no emulator audio; the golden frame is a test card, not a game picture.

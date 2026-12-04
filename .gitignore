@@ -29,3 +29,10 @@ lang/oq85_kit.bin
 lang/oq85_kit.bmp
 
 # NOTE: hand-written .owfc files (asm/parity/01..14, asm/*.owfc) and sim/golden_station.ppm ARE source: they are committed.
+
+# ---- Ten 85 art: made by games/ten85/art/*.py and tools/build_ten85.py ----
+build/
+games/ten85/art/ten85_art.owsc
+games/ten85/art/ten85_snap.owsc
+games/ten85/art/tilesheet.png
+games/ten85/ui/_table_joined.owsc
