@@ -1,14 +1,17 @@
-# What OWSC needs before the Ten 85 engine can be written in it (read from lang/owsc.py, 2026-12-04)
+# What OWSC needed for the Ten 85 engine, and what is done (2026-12-04)
 
-**What it has:** `let` (u8, i8, u16), `const`, `fn` with parameters and one return value, `if`/`else`, `while`, `return`, `asm { }` blocks, `mem_read(addr_lo)`, `mem_write`, `mmio_read`, `mmio_write`. Expressions are 8-bit, evaluated left to right with **no precedence**, operators `+ - & | ^ << >>`, conditions `== != < > <= >=`. `//` comments. Variables live in zero page ($30-$7F), parameters in $80-$BF (fixed slots, so **no recursion**), call arguments in $C0-$DF, temporaries in $E0-$EF.
+Everything on the original list is done and tested (`tools/test_toolchain.py`, 93 checks); see `docs/OWSC_REFERENCE.md`.
 
-**What Ten 85 needs and OWSC lacks:**
-1. **Arrays and RAM above page 0.** `mem_read` and `mem_write` take an 8-bit address, so only page 0 is reachable, and the compiler's own variables fill most of it. The game needs about 300 bytes: 4 mats (flags + cards = 80), draw pile and discard pile (108), log, scores. Proposal: `let draw: u8[54] @ $0300;` with `draw[i]` as an expression and as an assignment target (index is u8, base is a constant 16-bit address). This is a few dozen lines in the compiler (address = base + index through a pointer pair, which the CPU does natively).
-2. **`&&`, `||`, `!`** (or, as a fallback, writing nested `if`s). The rules engine has many compound conditions.
-3. **`break`** (and ideally `continue`) inside `while`.
-4. **Named variables inside `asm { }`** (already a Phase 3 item) so the PRNG step can be a short asm function that reads and writes four state bytes. A 32-bit shift-right with a conditional xor of `$80200003` needs the carry flag, which OWSC's `>>` does not expose.
-5. **Constant tables in ROM** (`.incbin` or a `data` declaration, Phase 3) for the tile table, text and sound patterns. Not needed for the rules engine itself, needed for the game.
-6. **Calling a function inside an expression more than 8 levels deep**: arguments pass through $C0-$DF, which is fine; the expression temporaries `$E0 + (label_seq % 15)` are reused modulo 15, which can collide in deep expressions. The compiler should allocate temporaries by nesting depth, or the engine must keep expressions shallow. Check with a test before relying on it.
-7. **A test harness** that runs a compiled program headless in the emulator and compares RAM against the vectors (the emulator already has `OQ85Emulator`; this is a small Python script).
+| # | Need | Result |
+|---|---|---|
+| 1 | Arrays and RAM above page 0 | `let a: u8[N] @ $0300;`, auto-placed from `$0200`, 8-bit index, read and assign, compound assign |
+| 2 | `&&` `||` `!` | with grouping and short-circuit, in `if` and `while` |
+| 3 | `break` (and `continue`) | done, plus `else if` |
+| 4 | Named variables in `asm { }` | `@name` for variables, arrays, constants, data and functions, `@name+1` |
+| 5 | Constant tables in ROM | `data t = [..]`, `data s = "text"`, `data b = incbin("file")`; assembler `.incbin` |
+| 6 | Temporaries that collide in deep expressions | fixed by moving temporaries and call arguments to the stack; nested calls in arguments and conditions now work |
+| 7 | Headless test harness | **still to do**: run a compiled program in the emulator and compare RAM with `vectors/` (the test suite already does this for the random numbers) |
 
-Plan: do 1, 2, 3 and 4 as one small compiler change with tests in `tools/test_toolchain.py`; keep every existing test and the 25 parity runs green.
+Also found and fixed while doing this: `a - b - c` was evaluated right to left; branches reach only 128 bytes, so every loop body over about 60 instructions failed to assemble (now `jra`, a short or long jump); the old tokenizer rejected any `.` or odd character inside an `asm` block, including in comments.
+
+First program written in the new OWSC: `games/ten85/engine/prng.owsc` (32-bit LFSR, seeding with warm-up, unbiased `rng_below`), matching all 6 frozen vectors.

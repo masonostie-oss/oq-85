@@ -15,7 +15,8 @@ Where this disagrees with an older doc, this file wins. Status words: **LOCKED**
 10. **Sprites:** keep 32 total, 8 per scanline; decide at the freeze with data.
 11. **Tile fetch from the cartridge window or system ROM is a supported feature** (section 3).
 12. **Ten 85 rules v1 frozen** (`games/ten85/TEN85_RULES.md`): equal turns with every finisher scoring 1; both pile tops face up; a card still in hand at the end of a round goes to the discard; first to 3 points with a single leader wins; three seeded bot levels.
-13. **Ten 85 randomness:** 32-bit Galois LFSR (polynomial `$80200003`) with a 16-byte warm-up after seeding. Seeds must come from timing.
+13. **OWSC changes made for Ten 85 (A1):** unconditional jumps are `jra` (short or long); expression temporaries and call arguments live on the stack; `a - b - c` is now left to right (it was right to left); arrays are RAM-only with 8-bit index, `data` tables are ROM-only. See `docs/OWSC_REFERENCE.md`.
+14. **Ten 85 randomness:** 32-bit Galois LFSR (polynomial `$80200003`) with a 16-byte warm-up after seeding. Seeds must come from timing.
 
 ## 2. Multiplier block (REV3), LOCKED
 | Addr | Name | Access | Meaning |
@@ -47,10 +48,10 @@ The PPU builds a full 16-bit address for every fetch with no masking, so tiles, 
 - **CPU timing:** most instructions 3 cycles; `LD`, `LDZ`, `LDI_P`, `POP`, `CALL` 4; `RET` 5; `RETI` 6; interrupt entry 6.
 
 ## 5. Ten 85 balance and randomness (host engine, 20,000 rounds)
-1v1 starter win 50.4%; 4-player seats about 25% each; ties 10.3% (1v1) and 22.8% (4 players); Hard beats Easy in 60.4% of rounds and 65.9% of matches; about 4.6 turns per round. A 16-bit LFSR gives only about 65,000 deals; a 32-bit one without warm-up gives near-identical shuffles for neighbouring seeds, hence the warm-up.
+1v1 starter win 50.4%; 4-player seats about 25% each; ties 10.3% (1v1) and 22.8% (4 players); Hard beats Easy in 60.4% of rounds and 65.9% of matches; about 4.6 turns per round. The OWSC version matches the frozen vectors and costs about 2,100 cycles per byte (4.2 ms to seed), so a 54-card shuffle is about one frame. A 16-bit LFSR gives only about 65,000 deals; a 32-bit one without warm-up gives near-identical shuffles for neighbouring seeds, hence the warm-up.
 
 ## 6. Open items
-**Next:** extend OWSC (`games/ten85/OWSC_NEEDS.md`), write the Ten 85 engine in OWSC, compare against `games/ten85/vectors/`.
+**Next:** write the Ten 85 engine in OWSC (random numbers are done: `games/ten85/engine/prng.owsc`) and compare it against `games/ten85/vectors/`.
 **Before the freeze:** `DMA_CTRL` bit 0 (dead or a gate); sprite per-line decision with synthesis numbers; second tile base register; shared pad scan length; parity ROMs for REV3 packages 2 and 3 (do not exist yet).
 **Housekeeping:** `oq_dma.sv` and `oq_core8.sv` headers say REV2; the spec JSON still lists `spi`; remove SPI mentions from older docs; the SoC map page still shows REV2.
 **Tools:** mapper and card model in the emulator; link harness and slave-mode parity; emulator audio and an audio hash; frame PNG dump.

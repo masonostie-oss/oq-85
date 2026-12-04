@@ -2,7 +2,7 @@
 
 Ground-up 8-bit load/store RISC system-on-chip for the Ostie Works Pocket 85 and Station 85: the OQ-CORE8 CPU, a unified 64 KB memory bus, OQ-DMA, OQ-PPU (video), OQ-PSG (sound), OQ-LINK (pad and serial link) and a SYS block (ID, capabilities, IRQ cause). It is the base for OWOS / OWL Nano-8 and the first Ostie Works chip.
 
-**Status (2026-12-04):** REV3 package 1 is built and verified on RTL and emulator. The first real program, the card game **Ten 85**, is in progress (rules frozen, reference engine and test vectors done, compiler extension next). No real program has run on the chip yet; that is the point of Ten 85. See `docs/ROADMAP.md`.
+**Status (2026-12-04):** REV3 package 1 is built and verified on RTL and emulator. The first real program, the card game **Ten 85**, is in progress (rules frozen, reference engine and test vectors done, compiler extended, random numbers running in OWSC; the rules engine is next). No real program has run on the chip yet; that is the point of Ten 85. See `docs/ROADMAP.md`.
 
 ## The machine
 | | |
@@ -25,7 +25,7 @@ Ground-up 8-bit load/store RISC system-on-chip for the Ostie Works Pocket 85 and
 | `emu/` | cycle-exact Python emulator of the RTL |
 | `lang/` | OWSC compiler (`owsc.py`) and `.owsc` programs |
 | `tools/` | spec generators, trace diff, parity suite, mutation tests, toolchain tests |
-| `games/ten85/` | Ten 85: rules, reference engine, test vectors, compiler needs |
+| `games/ten85/` | Ten 85: rules, reference engine, test vectors, `engine/` (OWSC code) |
 | `docs/` | roadmap, decisions, workflow, change lists |
 | `scripts/` | `run_tests.sh`, the one-command check |
 
@@ -55,6 +55,7 @@ Parity proves the emulator behaves exactly like the RTL. It does not prove the R
 
 ## Docs
 - `docs/ROADMAP.md` where we are and what is next
+- `docs/OWSC_REFERENCE.md` the OWSC language
 - `docs/DECISIONS.md` locked decisions, the multiplier spec, the RTL audit, open items
 - `docs/WORKFLOW.md` how to apply an update and push to GitHub
 - `docs/REV3_CHANGELIST.md`, `docs/REV3_PACKAGE1_NOTES.md`, `docs/PHASE2_NOTES.md` build notes (the change list is partly superseded; see its banner)

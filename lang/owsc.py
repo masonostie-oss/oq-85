@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
-"""OWSC (Ostie Works Script Code) compiler lowering to OWFC (and optional .bin)."""
+"""OWSC (Ostie Works Script Code) compiler lowering to OWFC (and optional .bin).
+
+Language summary (details: docs/OWSC_REFERENCE.md)
+  let x: u8 = expr;            variables live in zero page ($30-$7F); u8, i8, u16 (u16 is stored but 8-bit in expressions)
+  let a: u8[N];  let a: u8[N] @ $0300;   RAM array, N <= 256, index is u8; auto placed from $0200 up, or at a fixed address
+  data t = [1, 2, $FF];  data s = "text";  data b = incbin("file.bin");     read-only tables in ROM, read with t[i]
+  const C = expr;  fn f(a: u8, b: u8) -> u8 { ... }  (no recursion: parameters have fixed slots)
+  if / else if / else, while, break, continue, return, asm { ... } with @name for variables, arrays, constants, functions
+  conditions: == != < <= > >=, && || !, parentheses; && and || short-circuit
+  expressions are 8-bit, left to right, no operator precedence: + - & | ^ << >>   (use parentheses)
+  mem_read(a) mem_write(a, v)  page 0;   mmio_read(a) mmio_write(a, v)  page $80
+Code generation: expression temporaries and call arguments go on the CPU stack (push/pop), so calls inside
+expressions nest safely.  r4 is the accumulator, r5 a scratch, r0:r1 the array pointer, r2:r3 scratch (also used by
+long jumps and calls).
+"""
 
 from __future__ import annotations
 
@@ -24,13 +38,17 @@ class OWSCError(Exception):
 
 
 TOKEN_SPEC = [
+    ("BLOCKCOMMENT", r"/\*[\s\S]*?\*/"),
     ("COMMENT", r"//[^\n]*"),
     ("WS", r"[ \t\r\n]+"),
+    ("STRING", r'"[^"\n]*"'),
     ("ARROW", r"->"),
     ("LE", r"<="),
     ("GE", r">="),
     ("EQ", r"=="),
     ("NE", r"!="),
+    ("ANDAND", r"&&"),
+    ("OROR", r"\|\|"),
     ("PLUSEQ", r"\+="),
     ("MINUSEQ", r"-="),
     ("ANDEQ", r"&="),
@@ -45,10 +63,14 @@ TOKEN_SPEC = [
     ("BIN_0B", r"#?0[bB][01]+"),
     ("NUM", r"#?[0-9]+"),
     ("IDENT", r"[A-Za-z_][A-Za-z0-9_]*"),
-    ("PUNCT", r"[\{\}\(\)\[\],:;+\-*/%&|^~<>!=#]"),
+    ("PUNCT", r"[\{\}\(\)\[\],:;+\-*/%&|^~<>!=#@]"),
 ]
 
 MASTER_RE = re.compile("|".join(f"(?P<{name}>{pat})" for name, pat in TOKEN_SPEC))
+
+EXPR_OPS = ("+", "-", "&", "|", "^", "<<", ">>")
+CMP_OPS = ("==", "!=", "<", "<=", ">", ">=")
+INV_BRANCH = {"beq": "bne", "bne": "beq", "bcc": "bcs", "bcs": "bcc"}
 
 
 class Token:
@@ -63,10 +85,57 @@ class Token:
         return f"Token({self.kind}, {self.value!r}, line={self.line})"
 
 
+def scan_asm_block(src: str, start: int, line: int) -> int:
+    """`start` is the index just after the opening brace of an asm block; returns the index of the matching
+    closing brace.  Braces inside comments (`;` `//` `/* */`) and character literals do not count."""
+    depth = 1
+    i = start
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "'":
+            i += 4 if (i + 1 < n and src[i + 1] == "\\") else 3
+            continue
+        if ch == ";" or src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            if j < 0:
+                break
+            i = j + 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise OWSCError(f"Line {line}: unterminated asm {{ ... }} block")
+
+
+def strip_asm_comment(line: str) -> str:
+    """Remove a `;` or `//` comment from one asm line, leaving character literals such as ';' alone."""
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "'":
+            i += 4 if (i + 1 < n and line[i + 1] == "\\") else 3
+            continue
+        if ch == ";" or line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
+
+
 def tokenize(src: str) -> list[Token]:
     tokens: list[Token] = []
     line = 1
     pos = 0
+    after_asm = False
     while pos < len(src):
         m = MASTER_RE.match(src, pos)
         if not m:
@@ -75,10 +144,24 @@ def tokenize(src: str) -> list[Token]:
         kind = m.lastgroup or ""
         text = m.group(0)
         start, end = m.start(), m.end()
-        if kind == "WS":
+        if src.startswith("/*", pos) and kind != "BLOCKCOMMENT":
+            raise OWSCError(f"Line {line}: unterminated /* comment")
+        if kind in ("WS", "COMMENT", "BLOCKCOMMENT"):
             line += text.count("\n")
-        elif kind != "COMMENT":
-            tokens.append(Token(kind, text, line, start, end))
+            pos = end
+            continue
+        if after_asm:
+            after_asm = False
+            if text == "{":
+                close = scan_asm_block(src, end, line)
+                raw = src[end:close]
+                tokens.append(Token("ASMRAW", raw, line, end, close + 1))
+                line += raw.count("\n")
+                pos = close + 1
+                continue
+        if kind == "IDENT" and text == "asm":
+            after_asm = True
+        tokens.append(Token(kind, text, line, start, end))
         pos = end
     return tokens
 
@@ -91,11 +174,29 @@ class VarInfo:
         self.is_param = is_param
 
 
+class ArrInfo:
+    """A RAM array (fixed base address) or a read-only ROM table (`data`, addressed through a label)."""
+
+    def __init__(self, name: str, length: int, base: int | None, label: str | None = None) -> None:
+        self.name = name
+        self.length = length
+        self.base = base      # RAM address, or None for ROM data
+        self.label = label    # assembler label for ROM data
+
+    @property
+    def is_data(self) -> bool:
+        return self.base is None
+
+
 class FnInfo:
     def __init__(self, name: str, params: list[tuple[str, str, VarInfo]], ret_type: str | None) -> None:
         self.name = name
         self.params = params
         self.ret_type = ret_type
+
+
+ARRAY_POOL_START = 0x0200      # auto-placed arrays start here (page 1 is the stack)
+ARRAY_LIMIT = 0x8000           # arrays must end below the MMIO page
 
 
 class Compiler:
@@ -106,13 +207,18 @@ class Compiler:
         self.base_addr = base_addr
         self.consts: dict[str, int] = dict(MMIO_CONSTANTS)
         self.vars: dict[str, VarInfo] = {}
+        self.arrays: dict[str, ArrInfo] = {}
         self.next_zp = 0x30       # $0030-$007F for non-param OWSC variables
         self.next_param_zp = 0x80 # $0080-$00BF for function parameter slots
+        self.next_array = ARRAY_POOL_START
         self.funcs: dict[str, FnInfo] = {}
         self.lines: list[str] = []
+        self.data_lines: list[str] = []
+        self.loop_stack: list[tuple[str, str]] = []   # (continue label, break label)
         self.label_seq = 0
         self.current_fn: FnInfo | None = None
 
+    # ---- token helpers ----
     def peek(self, offset: int = 0) -> Token | None:
         idx = self.pos + offset
         return self.tokens[idx] if idx < len(self.tokens) else None
@@ -146,12 +252,23 @@ class Compiler:
     def emit(self, s: str) -> None:
         self.lines.append(s)
 
-    def emit_far_branch(self, cond_mnem: str, target_label: str) -> None:
-        """Emit a short conditional branch skipping a long `bra target_label`."""
+    # ---- jumps (all unconditional jumps use `jra`: short when in range, long otherwise) ----
+    def jump_unless(self, cond_mnem: str, target_label: str) -> None:
+        """Jump to target_label when the condition `cond_mnem` does NOT hold."""
         skip_lbl = self.new_label("skip")
         self.emit(f"    {cond_mnem} {skip_lbl}")
-        self.emit(f"    bra {target_label}")
+        self.emit(f"    jra {target_label}")
         self.emit(f"{skip_lbl}:")
+
+    def jump_when(self, cond_mnem: str, target_label: str) -> None:
+        self.jump_unless(INV_BRANCH[cond_mnem], target_label)
+
+    emit_far_branch = jump_unless   # old name
+
+    # ---- variables and arrays ----
+    def check_free_name(self, name: str, line: int) -> None:
+        if name in self.arrays or name in self.funcs or (name in self.vars and not self.vars[name].is_param):
+            raise OWSCError(f"Line {line}: duplicate name '{name}'")
 
     def alloc_var(self, name: str, vtype: str, line: int, is_param: bool = False) -> VarInfo:
         size = 2 if vtype == "u16" else 1
@@ -163,8 +280,7 @@ class Compiler:
             self.vars[name] = info
             return info
 
-        if name in self.vars and not self.vars[name].is_param:
-            raise OWSCError(f"Line {line}: duplicate variable '{name}'")
+        self.check_free_name(name, line)
         if self.next_zp + size > 0x80:
             raise OWSCError(f"Line {line}: out of Zero-Page variable space ($0030-$007F)")
         info = VarInfo(name, vtype, self.next_zp, is_param=False)
@@ -172,6 +288,27 @@ class Compiler:
         self.vars[name] = info
         return info
 
+    def alloc_array(self, name: str, length: int, addr: int | None, line: int) -> ArrInfo:
+        self.check_free_name(name, line)
+        if not 1 <= length <= 256:
+            raise OWSCError(f"Line {line}: array '{name}' length {length} must be 1..256 (the index is 8-bit)")
+        if addr is None:
+            addr = self.next_array
+        if addr < 0x0100:
+            raise OWSCError(f"Line {line}: array '{name}' at ${addr:04X} is in page 0 (use scalar variables there)")
+        if addr < 0x0200 and addr + length > 0x0100:
+            raise OWSCError(f"Line {line}: array '{name}' at ${addr:04X} overlaps the stack page ($0100-$01FF)")
+        if addr + length > ARRAY_LIMIT:
+            raise OWSCError(f"Line {line}: array '{name}' (${addr:04X} + {length}) runs past $7FFF")
+        for other in self.arrays.values():
+            if not other.is_data and addr < other.base + other.length and other.base < addr + length:
+                raise OWSCError(f"Line {line}: array '{name}' overlaps array '{other.name}'")
+        self.next_array = max(self.next_array, addr + length)
+        info = ArrInfo(name, length, addr)
+        self.arrays[name] = info
+        return info
+
+    # ---- constants ----
     def parse_int_literal(self, tok: Token) -> int:
         v = tok.value.lstrip("#")
         if v.startswith("$"):
@@ -192,23 +329,26 @@ class Compiler:
             raise OWSCError(f"Line {tok.line}: invalid char literal {v}")
         return int(v, 10)
 
-    def eval_const_expr(self) -> int:
+    def eval_const_primary(self) -> int:
         tok = self.consume()
         if tok.kind in ("NUM", "HEX_DOLLAR", "HEX_0X", "BIN_PCT", "BIN_0B", "CHAR"):
-            val = self.parse_int_literal(tok)
-        elif tok.kind == "IDENT":
+            return self.parse_int_literal(tok)
+        if tok.kind == "IDENT":
             if tok.value not in self.consts:
                 raise OWSCError(f"Line {tok.line}: unknown constant '{tok.value}'")
-            val = self.consts[tok.value]
-        elif tok.value == "(":
+            return self.consts[tok.value]
+        if tok.value == "(":
             val = self.eval_const_expr()
             self.consume("PUNCT", ")")
-        else:
-            raise OWSCError(f"Line {tok.line}: invalid constant expression at '{tok.value}'")
+            return val
+        raise OWSCError(f"Line {tok.line}: invalid constant expression at '{tok.value}'")
 
-        while (op_tok := self.peek()) is not None and op_tok.value in ("+", "-", "&", "|", "^", "<<", ">>"):
+    def eval_const_expr(self) -> int:
+        """Left to right, no precedence (same rule as run-time expressions)."""
+        val = self.eval_const_primary()
+        while (op_tok := self.peek()) is not None and op_tok.value in EXPR_OPS:
             self.consume()
-            rhs = self.eval_const_expr()
+            rhs = self.eval_const_primary()
             if op_tok.value == "+":
                 val += rhs
             elif op_tok.value == "-":
@@ -231,88 +371,76 @@ class Compiler:
         self.emit(f"    ldi {ptr_reg_hi}, #${hi:02X}")
         self.emit(f"    ldi {ptr_reg_lo}, #${lo:02X}")
 
-    def compile_expr_u8_into_r4(self) -> None:
+    # ---- expressions ----
+    def emit_array_addr(self, arr: ArrInfo, idx_reg: str) -> None:
+        """Leave the address of arr[idx_reg] in p0 (r0:r1).  Uses r3 as a zero when a carry is possible."""
+        if not arr.is_data:
+            hi, lo = arr.base >> 8, arr.base & 0xFF
+            if lo + arr.length <= 256:               # the whole array sits in one page: no carry
+                if lo == 0:
+                    self.emit(f"    mov r1, {idx_reg}")
+                    self.emit(f"    ldi r0, #${hi:02X}")
+                else:
+                    self.emit(f"    ldi r0, #${hi:02X}")
+                    self.emit(f"    ldi r1, #${lo:02X}")
+                    self.emit(f"    add r1, {idx_reg}")
+                return
+            self.emit(f"    ldi r0, #${hi:02X}")
+            self.emit("    ldi r3, #0")
+            self.emit(f"    ldi r1, #${lo:02X}")
+        else:
+            self.emit(f"    ldi r0, #({arr.label} >> 8)")
+            self.emit("    ldi r3, #0")
+            self.emit(f"    ldi r1, #({arr.label} & $FF)")
+        self.emit(f"    add r1, {idx_reg}")
+        self.emit("    adc r0, r3")
+
+    def const_operand_value(self) -> int | None:
+        """If the next token is a plain constant (literal, or a `const` name that is not shadowed by a variable,
+        array or call), return its value without consuming it."""
         tok = self.peek()
         if tok is None:
-            raise OWSCError("Expected expression")
+            return None
+        if tok.kind in ("NUM", "HEX_DOLLAR", "HEX_0X", "BIN_PCT", "BIN_0B", "CHAR"):
+            return self.parse_int_literal(tok)
+        if tok.kind == "IDENT" and tok.value in self.consts and tok.value not in self.vars \
+                and tok.value not in self.arrays:
+            after = self.peek(1)
+            if after is None or after.value != "(":
+                return self.consts[tok.value]
+        return None
 
-        if tok.value == "(":
-            self.consume("PUNCT", "(")
-            self.compile_expr_u8_into_r4()
-            self.consume("PUNCT", ")")
-        elif tok.kind in ("NUM", "HEX_DOLLAR", "HEX_0X", "BIN_PCT", "BIN_0B", "CHAR"):
-            self.consume()
-            val = self.parse_int_literal(tok) & 0xFF
-            self.emit(f"    ldi r4, #${val:02X}")
-        elif tok.kind == "IDENT":
-            ident = self.consume("IDENT")
-            name = ident.value
-            if name in self.vars:
-                vinfo = self.vars[name]
-                self.emit(f"    ldz r4, ${vinfo.zp_addr:02X}")
-            elif name in self.consts:
-                val = self.consts[name] & 0xFF
-                self.emit(f"    ldi r4, #${val:02X}")
-            elif self.match("PUNCT", "("):
-                args: list[str] = []
-                if not self.match("PUNCT", ")"):
-                    while True:
-                        self.compile_expr_u8_into_r4()
-                        lbl_arg = self.new_label("arg")
-                        zp_slot = 0xC0 + len(args)
-                        if zp_slot >= 0xE0:
-                            raise OWSCError(f"Line {ident.line}: too many call arguments")
-                        self.emit(f"    stz r4, ${zp_slot:02X} ; {lbl_arg}")
-                        args.append(name)
-                        if self.match("PUNCT", ")"):
-                            break
-                        self.consume("PUNCT", ",")
-
-                if name == "mmio_read":
-                    if len(args) != 1:
-                        raise OWSCError(f"Line {ident.line}: mmio_read(addr) expects 1 arg")
-                    self.emit("    ldz r1, $C0")
-                    self.emit("    ldi r0, #$80")
-                    self.emit("    ld r4, [p0 + 0]")
-                elif name == "mem_read":
-                    if len(args) != 1:
-                        raise OWSCError(f"Line {ident.line}: mem_read(addr_lo) expects 1 arg")
-                    self.emit("    ldz r1, $C0")
-                    self.emit("    ldi r0, #$00")
-                    self.emit("    ld r4, [p0 + 0]")
-                elif name in self.funcs:
-                    fn_info = self.funcs[name]
-                    if len(args) != len(fn_info.params):
-                        raise OWSCError(f"Line {ident.line}: '{name}' expects {len(fn_info.params)} args")
-                    for idx, (_, _, pvar) in enumerate(fn_info.params):
-                        self.emit(f"    ldz r4, ${0xC0 + idx:02X}")
-                        self.emit(f"    stz r4, ${pvar.zp_addr:02X}")
-                    self.emit(f"    ldi r2, #({name} >> 8)")
-                    self.emit(f"    ldi r3, #({name} & $FF)")
-                    self.emit("    call p1")
-                else:
-                    raise OWSCError(f"Line {ident.line}: unknown function '{name}'")
-            else:
-                raise OWSCError(f"Line {ident.line}: unknown identifier '{name}'")
-        else:
-            raise OWSCError(f"Line {tok.line}: unexpected token '{tok.value}' in expression")
-
-        while (op_tok := self.peek()) is not None and op_tok.value in (
-            "+",
-            "-",
-            "&",
-            "|",
-            "^",
-            "<<",
-            ">>",
-        ):
+    def compile_expr_u8_into_r4(self) -> None:
+        """expr := primary (op primary)*   evaluated left to right, no precedence."""
+        self.compile_primary()
+        while (op_tok := self.peek()) is not None and op_tok.value in EXPR_OPS:
             op = self.consume().value
-            slot = 0xE0 + (self.label_seq % 15)
-            self.label_seq += 1
-            self.emit(f"    stz r4, ${slot:02X}")
-            self.compile_expr_u8_into_r4()
+            cval = self.const_operand_value()
+            if cval is not None:                       # constant right operand: no push/pop, immediate forms
+                self.consume()
+                v = cval & 0xFF
+                if op == "+":
+                    self.emit(f"    addi r4, #${v:02X}")
+                elif op == "-":
+                    self.emit(f"    subi r4, #${v:02X}")
+                elif op == "&":
+                    self.emit(f"    andi r4, #${v:02X}")
+                elif op == "|":
+                    self.emit(f"    ori r4, #${v:02X}")
+                elif op == "^":
+                    self.emit(f"    ldi r5, #${v:02X}")
+                    self.emit("    xor r4, r5")
+                else:                                  # shift by a constant: written out, no loop
+                    if cval >= 8:
+                        self.emit("    ldi r4, #0")
+                    else:
+                        for _ in range(cval):
+                            self.emit("    shl r4" if op == "<<" else "    shr r4")
+                continue
+            self.emit("    push r4")
+            self.compile_primary()
             self.emit("    mov r5, r4")
-            self.emit(f"    ldz r4, ${slot:02X}")
+            self.emit("    pop r4")
 
             if op == "+":
                 self.emit("    add r4, r5")
@@ -324,92 +452,247 @@ class Compiler:
                 self.emit("    or r4, r5")
             elif op == "^":
                 self.emit("    xor r4, r5")
-            elif op == "<<":
-                lbl_lp = self.new_label("shl")
-                lbl_dn = self.new_label("shl_done")
+            elif op in ("<<", ">>"):
+                tag = "shl" if op == "<<" else "shr"
+                lbl_lp = self.new_label(tag)
+                lbl_dn = self.new_label(tag + "_done")
                 self.emit(f"{lbl_lp}:")
                 self.emit("    cmpi r5, #0")
                 self.emit(f"    beq {lbl_dn}")
-                self.emit("    shl r4")
-                self.emit("    subi r5, #1")
-                self.emit(f"    bra {lbl_lp}")
-                self.emit(f"{lbl_dn}:")
-            elif op == ">>":
-                lbl_lp = self.new_label("shr")
-                lbl_dn = self.new_label("shr_done")
-                self.emit(f"{lbl_lp}:")
-                self.emit("    cmpi r5, #0")
-                self.emit(f"    beq {lbl_dn}")
-                self.emit("    shr r4")
+                self.emit(f"    {tag} r4")
                 self.emit("    subi r5, #1")
                 self.emit(f"    bra {lbl_lp}")
                 self.emit(f"{lbl_dn}:")
 
-    def compile_condition_jump_if_false(self, false_label: str) -> None:
-        self.compile_expr_u8_into_r4()
-        slot = 0xEF
-        self.emit(f"    stz r4, ${slot:02X}")
+    def compile_primary(self) -> None:
+        tok = self.peek()
+        if tok is None:
+            raise OWSCError("Expected expression")
 
-        cmp_tok = self.peek()
-        if cmp_tok is None or cmp_tok.value not in ("==", "!=", "<", "<=", ">", ">="):
-            self.emit("    cmpi r4, #0")
-            self.emit_far_branch("bne", false_label)
+        if tok.value == "(" and tok.kind == "PUNCT":
+            self.consume("PUNCT", "(")
+            self.compile_expr_u8_into_r4()
+            self.consume("PUNCT", ")")
+        elif tok.kind in ("NUM", "HEX_DOLLAR", "HEX_0X", "BIN_PCT", "BIN_0B", "CHAR"):
+            self.consume()
+            val = self.parse_int_literal(tok) & 0xFF
+            self.emit(f"    ldi r4, #${val:02X}")
+        elif tok.kind == "IDENT":
+            ident = self.consume("IDENT")
+            name = ident.value
+            if name in self.vars:
+                self.emit(f"    ldz r4, ${self.vars[name].zp_addr:02X}")
+            elif name in self.arrays:
+                arr = self.arrays[name]
+                self.consume("PUNCT", "[")
+                self.compile_expr_u8_into_r4()
+                self.consume("PUNCT", "]")
+                self.emit_array_addr(arr, "r4")
+                self.emit("    ld r4, [p0 + 0]")
+            elif name in self.consts and not (self.peek() and self.peek().value == "("):
+                self.emit(f"    ldi r4, #${self.consts[name] & 0xFF:02X}")
+            elif self.match("PUNCT", "("):
+                self.compile_call(ident)
+            else:
+                raise OWSCError(f"Line {ident.line}: unknown identifier '{name}'")
+        else:
+            raise OWSCError(f"Line {tok.line}: unexpected token '{tok.value}' in expression")
+
+    def compile_call(self, ident: Token) -> None:
+        """The opening parenthesis is already consumed.  Arguments are evaluated left to right onto the
+        stack, then moved into the callee's parameter slots, so a call inside an argument cannot clobber
+        an earlier argument."""
+        name = ident.value
+        if name in ("mmio_read", "mem_read"):
+            self.compile_expr_u8_into_r4()
+            self.consume("PUNCT", ")")
+            self.emit("    mov r1, r4")
+            self.emit(f"    ldi r0, #${0x80 if name == 'mmio_read' else 0x00:02X}")
+            self.emit("    ld r4, [p0 + 0]")
             return
+        if name not in self.funcs:
+            raise OWSCError(f"Line {ident.line}: unknown function '{name}'")
+        fn_info = self.funcs[name]
+        nargs = 0
+        if not self.match("PUNCT", ")"):
+            while True:
+                self.compile_expr_u8_into_r4()
+                self.emit("    push r4")
+                nargs += 1
+                if self.match("PUNCT", ")"):
+                    break
+                self.consume("PUNCT", ",")
+        if nargs != len(fn_info.params):
+            raise OWSCError(f"Line {ident.line}: '{name}' expects {len(fn_info.params)} args")
+        for idx in reversed(range(nargs)):
+            self.emit("    pop r4")
+            self.emit(f"    stz r4, ${fn_info.params[idx][2].zp_addr:02X}")
+        self.emit(f"    ldi r2, #({name} >> 8)")
+        self.emit(f"    ldi r3, #({name} & $FF)")
+        self.emit("    call p1")
 
-        op = self.consume().value
-        self.compile_expr_u8_into_r4()
-        self.emit("    mov r5, r4")
-        self.emit(f"    ldz r4, ${slot:02X}")
-        self.emit("    cmp r4, r5")
-
-        if op == "==":
-            self.emit_far_branch("beq", false_label)
-        elif op == "!=":
-            self.emit_far_branch("bne", false_label)
-        elif op == "<":
-            self.emit_far_branch("bcc", false_label)
-        elif op == ">=":
-            self.emit_far_branch("bcs", false_label)
-        elif op == ">":
-            # emit_far_branch(c, L) jumps to L when c does NOT hold.  r4 > r5 holds when C=1 and Z=0.
-            self.emit_far_branch("bcs", false_label)
-            self.emit_far_branch("bne", false_label)
-        elif op == "<=":
-            # False only if r4 > r5 (neither BCC nor BEQ)
-            lbl_ok = self.new_label("le_ok")
-            self.emit(f"    bcc {lbl_ok}")
-            self.emit(f"    beq {lbl_ok}")
-            self.emit(f"    bra {false_label}")
-            self.emit(f"{lbl_ok}:")
-
-    def consume_raw_asm_block(self, asm_tok: Token) -> list[str]:
-        open_brace = self.consume("PUNCT", "{")
-        start_idx = open_brace.end
-        depth = 1
-        idx = start_idx
-        while idx < len(self.source) and depth > 0:
-            ch = self.source[idx]
-            if ch == "{":
+    # ---- conditions ----
+    # parse_cond_* build a small tree; leaves already hold their compiled code.  emit_cond then lays the tree
+    # out with jumps.  `&&` and `||` short-circuit.
+    def paren_is_cond(self) -> bool:
+        """At '(' : is this a grouped condition (contains && || ! or a comparison directly inside)?"""
+        depth = 0
+        i = self.pos
+        while i < len(self.tokens):
+            t = self.tokens[i]
+            if t.kind == "STRING" or t.kind == "ASMRAW":
+                pass
+            elif t.value == "(":
                 depth += 1
-            elif ch == "}":
+            elif t.value == ")":
                 depth -= 1
                 if depth == 0:
-                    break
-            idx += 1
-        if depth != 0:
-            raise OWSCError(f"Line {asm_tok.line}: unterminated asm {{ ... }} block")
+                    return False
+            elif depth == 1 and t.value in ("&&", "||", "!") + CMP_OPS:
+                return True
+            i += 1
+        raise OWSCError("Unbalanced parentheses in condition")
 
-        raw_block = self.source[start_idx:idx]
-        while self.pos < len(self.tokens) and self.tokens[self.pos].end <= idx + 1:
-            self.pos += 1
+    def parse_cond_or(self):
+        node = self.parse_cond_and()
+        while self.match("OROR"):
+            node = ("or", node, self.parse_cond_and())
+        return node
 
+    def parse_cond_and(self):
+        node = self.parse_cond_not()
+        while self.match("ANDAND"):
+            node = ("and", node, self.parse_cond_not())
+        return node
+
+    def parse_cond_not(self):
+        if self.match("PUNCT", "!"):
+            return ("not", self.parse_cond_not())
+        tok = self.peek()
+        if tok is not None and tok.value == "(" and self.paren_is_cond():
+            self.consume("PUNCT", "(")
+            node = self.parse_cond_or()
+            self.consume("PUNCT", ")")
+            return node
+        return self.parse_cond_leaf()
+
+    def parse_cond_leaf(self):
+        saved = self.lines
+        self.lines = []
+        self.compile_expr_u8_into_r4()
+        nxt = self.peek()
+        if nxt is not None and nxt.value in CMP_OPS:
+            op = self.consume().value
+            cval = self.const_operand_value()
+            after = self.peek(1)
+            if cval is not None and (after is None or after.value not in EXPR_OPS):
+                self.consume()
+                self.emit(f"    cmpi r4, #${cval & 0xFF:02X}")
+            else:
+                self.emit("    push r4")
+                self.compile_expr_u8_into_r4()
+                self.emit("    mov r5, r4")
+                self.emit("    pop r4")
+                self.emit("    cmp r4, r5")
+        else:
+            op = "nz"
+            self.emit("    cmpi r4, #0")
+        code = self.lines
+        self.lines = saved
+        return ("leaf", code, op)
+
+    def jump_if_false(self, op: str, label: str) -> None:
+        if op in ("==", "!=", "<", ">=", "nz"):
+            true_br = {"==": "beq", "!=": "bne", "<": "bcc", ">=": "bcs", "nz": "bne"}[op]
+            self.jump_unless(true_br, label)
+        elif op == ">":          # true when C=1 and Z=0
+            self.jump_unless("bcs", label)
+            self.jump_unless("bne", label)
+        elif op == "<=":         # false only when C=1 and Z=0
+            ok = self.new_label("le_ok")
+            self.emit(f"    bcc {ok}")
+            self.emit(f"    beq {ok}")
+            self.emit(f"    jra {label}")
+            self.emit(f"{ok}:")
+
+    def jump_if_true(self, op: str, label: str) -> None:
+        if op in ("==", "!=", "<", ">=", "nz"):
+            true_br = {"==": "beq", "!=": "bne", "<": "bcc", ">=": "bcs", "nz": "bne"}[op]
+            self.jump_when(true_br, label)
+        elif op == ">":          # true when C=1 and Z=0
+            no = self.new_label("gt_no")
+            self.emit(f"    bcc {no}")
+            self.emit(f"    beq {no}")
+            self.emit(f"    jra {label}")
+            self.emit(f"{no}:")
+        elif op == "<=":         # true when C=0 or Z=1
+            self.jump_when("bcc", label)
+            self.jump_when("beq", label)
+
+    def emit_cond(self, node, true_t: str | None, false_t: str | None) -> None:
+        """Lay out a condition tree.  A target of None means "fall through" for that outcome."""
+        kind = node[0]
+        if kind == "leaf":
+            self.lines.extend(node[1])
+            op = node[2]
+            if true_t is None:
+                self.jump_if_false(op, false_t)
+            elif false_t is None:
+                self.jump_if_true(op, true_t)
+            else:
+                self.jump_if_true(op, true_t)
+                self.emit(f"    jra {false_t}")
+        elif kind == "not":
+            self.emit_cond(node[1], false_t, true_t)
+        elif kind == "and":
+            if false_t is not None:
+                self.emit_cond(node[1], None, false_t)
+                self.emit_cond(node[2], true_t, false_t)
+            else:
+                skip = self.new_label("and_f")
+                self.emit_cond(node[1], None, skip)
+                self.emit_cond(node[2], true_t, None)
+                self.emit(f"{skip}:")
+        elif kind == "or":
+            if true_t is not None:
+                self.emit_cond(node[1], true_t, None)
+                self.emit_cond(node[2], true_t, false_t)
+            else:
+                skip = self.new_label("or_t")
+                self.emit_cond(node[1], skip, None)
+                self.emit_cond(node[2], None, false_t)
+                self.emit(f"{skip}:")
+
+    def compile_condition_jump_if_false(self, false_label: str) -> None:
+        node = self.parse_cond_or()
+        self.emit_cond(node, None, false_label)
+
+    # ---- asm blocks ----
+    def subst_asm_names(self, code: str, line: int) -> str:
+        def repl(m: re.Match) -> str:
+            name, plus = m.group(1), int(m.group(2) or 0)
+            if name in self.vars:
+                return f"${self.vars[name].zp_addr + plus:02X}"
+            if name in self.arrays:
+                arr = self.arrays[name]
+                return f"${arr.base + plus:04X}" if not arr.is_data else (f"{arr.label}+{plus}" if plus else arr.label)
+            if name in self.consts:
+                return f"${self.consts[name] + plus:X}"
+            if name in self.funcs:
+                return f"{name}+{plus}" if plus else name
+            raise OWSCError(f"Line {line}: unknown name '@{name}' in asm block")
+
+        return re.sub(r"@([A-Za-z_][A-Za-z0-9_]*)(?:\+(\d+))?", repl, code)
+
+    def asm_lines(self, asm_tok: Token) -> list[str]:
         out_lines: list[str] = []
-        for raw_line in raw_block.splitlines():
-            code_part = raw_line.split("//", 1)[0].split(";", 1)[0].strip()
+        for raw_line in asm_tok.value.splitlines():
+            code_part = strip_asm_comment(raw_line).strip()
             if code_part:
-                out_lines.append(f"    {code_part}")
+                out_lines.append(f"    {self.subst_asm_names(code_part, asm_tok.line)}")
         return out_lines
 
+    # ---- statements ----
     def parse_block(self) -> None:
         self.consume("PUNCT", "{")
         while (tok := self.peek()) is not None and tok.value != "}":
@@ -428,6 +711,15 @@ class Compiler:
             type_tok = self.consume("IDENT")
             if type_tok.value not in ("u8", "i8", "u16"):
                 raise OWSCError(f"Line {type_tok.line}: unsupported type '{type_tok.value}'")
+            if self.match("PUNCT", "["):
+                if type_tok.value == "u16":
+                    raise OWSCError(f"Line {type_tok.line}: arrays of u16 are not supported")
+                length = self.eval_const_expr()
+                self.consume("PUNCT", "]")
+                addr = self.eval_const_expr() if self.match("PUNCT", "@") else None
+                self.alloc_array(name_tok.value, length, addr, name_tok.line)
+                self.match("PUNCT", ";")
+                return
             vinfo = self.alloc_var(name_tok.value, type_tok.value, name_tok.line)
             if self.match("PUNCT", "="):
                 self.compile_expr_u8_into_r4()
@@ -436,9 +728,9 @@ class Compiler:
             return
 
         if tok.kind == "IDENT" and tok.value == "asm":
-            asm_tok = self.consume("IDENT", "asm")
-            raw_lines = self.consume_raw_asm_block(asm_tok)
-            self.lines.extend(raw_lines)
+            self.consume("IDENT", "asm")
+            raw = self.consume("ASMRAW")
+            self.lines.extend(self.asm_lines(raw))
             self.match("PUNCT", ";")
             return
 
@@ -449,9 +741,13 @@ class Compiler:
             self.compile_condition_jump_if_false(lbl_else)
             self.parse_block()
             if self.match("IDENT", "else"):
-                self.emit(f"    bra {lbl_end}")
+                self.emit(f"    jra {lbl_end}")
                 self.emit(f"{lbl_else}:")
-                self.parse_block()
+                nxt = self.peek()
+                if nxt is not None and nxt.kind == "IDENT" and nxt.value == "if":
+                    self.parse_statement()            # else if
+                else:
+                    self.parse_block()
                 self.emit(f"{lbl_end}:")
             else:
                 self.emit(f"{lbl_else}:")
@@ -463,9 +759,20 @@ class Compiler:
             lbl_exit = self.new_label("endwhile")
             self.emit(f"{lbl_top}:")
             self.compile_condition_jump_if_false(lbl_exit)
+            self.loop_stack.append((lbl_top, lbl_exit))
             self.parse_block()
-            self.emit(f"    bra {lbl_top}")
+            self.loop_stack.pop()
+            self.emit(f"    jra {lbl_top}")
             self.emit(f"{lbl_exit}:")
+            return
+
+        if tok.kind == "IDENT" and tok.value in ("break", "continue"):
+            self.consume("IDENT")
+            if not self.loop_stack:
+                raise OWSCError(f"Line {tok.line}: '{tok.value}' outside a while loop")
+            cont_lbl, brk_lbl = self.loop_stack[-1]
+            self.match("PUNCT", ";")
+            self.emit(f"    jra {brk_lbl if tok.value == 'break' else cont_lbl}")
             return
 
         if tok.kind == "IDENT" and tok.value == "return":
@@ -491,14 +798,35 @@ class Compiler:
             self.emit("    st r4, [p0 + 0]")
             return
 
-        if tok.kind == "IDENT" and tok.value in self.vars and self.peek(1) and self.peek(1).value in (
-            "=",
-            "+=",
-            "-=",
-            "&=",
-            "|=",
-            "^=",
-        ):
+        assign_ops = ("=", "+=", "-=", "&=", "|=", "^=")
+
+        if tok.kind == "IDENT" and tok.value in self.arrays and self.peek(1) and self.peek(1).value == "[":
+            arr = self.arrays[self.consume("IDENT").value]
+            if arr.is_data:
+                raise OWSCError(f"Line {tok.line}: '{arr.name}' is read-only ROM data")
+            self.consume("PUNCT", "[")
+            self.compile_expr_u8_into_r4()
+            self.consume("PUNCT", "]")
+            op_tok = self.peek()
+            if op_tok is None or op_tok.value not in assign_ops:
+                raise OWSCError(f"Line {tok.line}: expected an assignment after '{arr.name}[...]'")
+            op = self.consume().value
+            self.emit("    push r4")                    # index
+            self.compile_expr_u8_into_r4()              # value in r4
+            self.match("PUNCT", ";")
+            self.emit("    pop r5")                     # index
+            self.emit_array_addr(arr, "r5")
+            if op == "=":
+                self.emit("    st r4, [p0 + 0]")
+            else:
+                self.emit("    mov r2, r4")
+                self.emit("    ld r4, [p0 + 0]")
+                self.emit({"+=": "    add r4, r2", "-=": "    sub r4, r2", "&=": "    and r4, r2",
+                           "|=": "    or r4, r2", "^=": "    xor r4, r2"}[op])
+                self.emit("    st r4, [p0 + 0]")
+            return
+
+        if tok.kind == "IDENT" and tok.value in self.vars and self.peek(1) and self.peek(1).value in assign_ops:
             vinfo = self.vars[self.consume("IDENT").value]
             op = self.consume().value
             self.compile_expr_u8_into_r4()
@@ -524,6 +852,60 @@ class Compiler:
         self.compile_expr_u8_into_r4()
         self.match("PUNCT", ";")
 
+    # ---- top level ----
+    def parse_data_decl(self) -> None:
+        self.consume("IDENT", "data")
+        name_tok = self.consume("IDENT")
+        name = name_tok.value
+        self.check_free_name(name, name_tok.line)
+        self.consume("PUNCT", "=")
+        label = f"__d_{name}"
+        values: list[int] | None = None
+        incbin: str | None = None
+        nxt = self.peek()
+        if nxt is not None and nxt.kind == "STRING":
+            text = self.consume("STRING").value[1:-1]
+            esc = {"n": 10, "r": 13, "t": 9, "0": 0, "\\": 92, '"': 34}
+            values, i = [], 0
+            while i < len(text):
+                if text[i] == "\\" and i + 1 < len(text) and text[i + 1] in esc:
+                    values.append(esc[text[i + 1]])
+                    i += 2
+                else:
+                    values.append(ord(text[i]) & 0xFF)
+                    i += 1
+        elif nxt is not None and nxt.kind == "IDENT" and nxt.value == "incbin":
+            self.consume("IDENT", "incbin")
+            self.consume("PUNCT", "(")
+            incbin = self.consume("STRING").value[1:-1]
+            self.consume("PUNCT", ")")
+        else:
+            self.consume("PUNCT", "[")
+            values = []
+            while not self.match("PUNCT", "]"):
+                v = self.eval_const_expr()
+                if not 0 <= v <= 255:
+                    raise OWSCError(f"Line {name_tok.line}: data value {v} is not a byte (0..255)")
+                values.append(v)
+                if not self.match("PUNCT", ","):
+                    self.consume("PUNCT", "]")
+                    break
+        self.match("PUNCT", ";")
+        self.data_lines.append(f"{label}:")
+        if incbin is not None:
+            self.data_lines.append(f'    .incbin "{incbin}"')
+            length = 256
+        else:
+            if not values:
+                raise OWSCError(f"Line {name_tok.line}: data '{name}' is empty")
+            if len(values) > 256:
+                raise OWSCError(f"Line {name_tok.line}: data '{name}' has {len(values)} bytes; the index is 8-bit (max 256)")
+            for i in range(0, len(values), 16):
+                self.data_lines.append("    .byte " + ", ".join(f"${v:02X}" for v in values[i : i + 16]))
+            length = len(values)
+            self.consts[f"{name}_len"] = length
+        self.arrays[name] = ArrInfo(name, length, None, label)
+
     def compile_program(self) -> str:
         body_lines: list[str] = []
         fn_chunks: list[str] = []
@@ -543,6 +925,8 @@ class Compiler:
                 cval = self.eval_const_expr()
                 self.match("PUNCT", ";")
                 self.consts[cname] = cval
+            elif tok.kind == "IDENT" and tok.value == "data":
+                self.parse_data_decl()
             elif tok.kind == "IDENT" and tok.value == "fn":
                 self.consume("IDENT", "fn")
                 fname = self.consume("IDENT").value
@@ -593,6 +977,8 @@ class Compiler:
         self.emit("")
         self.lines.extend(fn_chunks)
         self.emit("")
+        self.lines.extend(self.data_lines)
+        self.emit("")
         self.emit(".org $FFFE")
         self.emit(".word owsc_entry")
         return "\n".join(self.lines) + "\n"
@@ -618,7 +1004,7 @@ def main() -> None:
     if args.bin:
         if assemble_owfc is None:
             raise OWSCError("Could not import assemble() from asm/owfc.py")
-        rom_bytes = assemble_owfc(owfc_text, base_addr=args.base)
+        rom_bytes = assemble_owfc(owfc_text, base_addr=args.base, base_dir=args.input.resolve().parent)
         out_path = args.output or args.input.with_suffix(".bin")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(rom_bytes)

@@ -268,7 +268,7 @@ mem_write($12, s1x);
 
 // Jump over inline ROM font table before program end
 asm {
-    bra __after_font_rom_data
+    jra __after_font_rom_data
 __font_rom_data:
     ; '0'..'9' (Tiles 10..19)
     .byte %01111100, %11000110, %11000110, %11000110, %11000110, %11000110, %01111100, %00000000

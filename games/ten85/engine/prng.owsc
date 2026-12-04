@@ -1,0 +1,68 @@
+// Ten 85 random numbers: 32-bit Galois LFSR, polynomial $80200003, shifting right (see TEN85_RULES.md).
+// State is four bytes, s0 = lowest.  Seed 0 becomes $ACE1ACE1.  One byte = 8 shifts, result = s0.
+// After seeding, 16 bytes are thrown away so neighbouring seeds do not give near-identical shuffles.
+// The player of the game must seed from timing (frame counter at a button press), never a small constant.
+
+let s0: u8 = 0;
+let s1: u8 = 0;
+let s2: u8 = 0;
+let s3: u8 = 0;
+
+fn rng_step() {
+    let lsb: u8 = s0 & 1;
+    s0 = ((s0 >> 1) | ((s1 & 1) << 7));
+    s1 = ((s1 >> 1) | ((s2 & 1) << 7));
+    s2 = ((s2 >> 1) | ((s3 & 1) << 7));
+    s3 = s3 >> 1;
+    if lsb {
+        s3 ^= $80;
+        s2 ^= $20;
+        s0 ^= $03;
+    }
+}
+
+fn rng_byte() -> u8 {
+    let n: u8 = 0;
+    while n < 8 {
+        rng_step();
+        n += 1;
+    }
+    return s0;
+}
+
+fn rng_seed(a: u8, b: u8, c: u8, d: u8) {
+    s0 = a;
+    s1 = b;
+    s2 = c;
+    s3 = d;
+    if (a | b | c | d) == 0 {
+        s0 = $E1;
+        s1 = $AC;
+        s2 = $E1;
+        s3 = $AC;
+    }
+    let w: u8 = 0;
+    while w < 16 {
+        rng_byte();
+        w += 1;
+    }
+}
+
+// Unbiased 0..n-1: mask to the smallest 2^k-1 >= n-1, retry while the value is >= n.  n <= 1 uses no randomness.
+fn rng_below(n: u8) -> u8 {
+    if n <= 1 {
+        return 0;
+    }
+    let mask: u8 = 1;
+    while mask < n - 1 {
+        mask = (mask << 1) | 1;
+    }
+    let x: u8 = 0;
+    while 1 {
+        x = rng_byte() & mask;
+        if x < n {
+            break;
+        }
+    }
+    return x;
+}

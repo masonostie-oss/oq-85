@@ -16,15 +16,15 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 | A4 (part) | Ten 85 rules v1 frozen, reference engine, test vectors | `games/ten85/` |
 | Repo | All of the above committed and pushed (`de1697e`); `.gitignore` fixed so hand-written ROM sources are kept | |
 
-**We are here:** Ten 85 build path step 3. The rules are frozen and the oracle exists; the OWSC compiler cannot yet express the engine (`games/ten85/OWSC_NEEDS.md`). Next is the small compiler extension (A1), then the engine, then a headless comparison against the vectors.
+**We are here:** Ten 85 build path step 4. The rules are frozen, the oracle exists and **the OWSC compiler now expresses the engine** (A1 done, see `docs/OWSC_REFERENCE.md`); the random numbers are already written in OWSC and match all 6 frozen vectors. Next: the rules engine in OWSC (deck, deal, turn, bots), then a headless comparison against the rounds, matches and unit vectors.
 
 ## Track A: build
 | Step | What | Notes |
 |---|---|---|
-| A1 | **Phase 3 minimum, driven by Ten 85:** arrays above page 0, `&&` `||` `!`, `break`, named variables in `asm{}`, `.incbin` / constant tables, comment lexer | keep all toolchain tests and 25 parity runs green |
+| A1 | ~~Phase 3 minimum, driven by Ten 85~~ **done 2026-12-04** | `docs/OWSC_REFERENCE.md` |
 | A2 | **Tools to see and hear:** frame PNG dump; emulator audio and an audio hash in the parity trace; WAV render | today only the PSG registers are compared |
 | A3 | **Hardware demo:** scrolling, 8 sprites on a line plus overflow, sound, palette change, tiles drawn from the cart bank | human check by eye and ear |
-| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC engine -> headless comparison with vectors -> static UI -> interaction -> bots -> sound | first real program |
+| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC random numbers (done) -> OWSC engine -> headless comparison with vectors -> static UI -> interaction -> bots -> sound | first real program |
 | A5 | **REV3 packages 2 and 3,** with lessons from A3 and A4: `PAD_STATE2` and `PAD_STATE3`, timer, multiplier with MAC accumulate, palette banks, attribute map; mutation run; update the SoC map page | SPI is cancelled |
 | A6 | **Mapper and card model** in the emulator and testbench | needed for saves, run-in-place, suspend, tile fetch from the window |
 | A7 | **Link harness** (two emulators) and slave-mode parity | gates two-player |
@@ -54,4 +54,6 @@ No second tile layer and no extra sprites in REV3 (the PPU fetch budget is full 
 - Gate count (about 7,200 gates, 880 flops) is a rough estimate; real synthesis and timing wait for Phase 5.
 - Link slave mode is not covered by parity; no emulator audio; the golden frame is a test card, not a game picture.
 - Address hold after the write strobe depends on clock-to-output skew; settle in Phase 5.
+- `lang/oq85_kit.owsc` compiles and runs again but still draws 2-bit tiles from the old Pocket mode, so its picture is wrong on the 4bpp screen; it needs redoing for REV3 (part of A3).
+- `scripts/run_tests.sh` has not been run end to end in the cloud (the testbench builds hit a compiler-cache problem there); it runs on the laptop. Lint, parity and the toolchain tests do run in the cloud.
 - Several RTL file headers still say OQ85-REV2 (`oq_dma.sv`, `oq_core8.sv`); the spec JSON still lists `spi` in `caps_bits` and `irq_cause_bits`.

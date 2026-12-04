@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """OWFC (Ostie Works Floor Code) two-pass assembler for OQ-CORE8 (OQ85-REV2).
 
-Directives: .org  .byte  .word  .equ NAME value  .include "file"
+Directives: .org  .byte  .word  .equ NAME value  .include "file"  .incbin "file"
+Pseudo-instruction: jra target  (short branch if in range, else a 6-byte long jump through r2:r3)
 All opcode, branch, SYS and MMIO numbers come from spec/oq85_spec.json (via tools/oq85_spec_gen.py).
 """
 
@@ -398,46 +399,84 @@ def split_line(raw: str, line_no: int) -> tuple[list[str], str, list[str]]:
     return labels, parts[0].lower(), split_operands(parts[1] if len(parts) > 1 else "")
 
 
-def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None) -> bytes:
-    source = expand_includes(source, base_dir or Path("."))
-    lines = source.splitlines()
-    labels: dict[str, int] = {}
-    pc = base_addr
+def _size_of_line(mnem: str, ops: list[str], line_no: int, long_jra: set[int], base_dir: Path) -> int:
+    """Bytes a source line occupies (0 for directives that take no space)."""
+    if mnem == ".byte":
+        return len(ops)
+    if mnem == ".word":
+        return 2 * len(ops)
+    if mnem == ".incbin":
+        return len(_read_incbin(ops, line_no, base_dir))
+    if mnem == "jra":
+        return 6 if line_no in long_jra else 2
+    return 2
 
-    # pass 1: addresses and .equ
-    for line_no, raw in enumerate(lines, start=1):
-        lbls, mnem, ops = split_line(raw, line_no)
-        for name in lbls:
-            if name in labels:
-                raise AssemblyError(f"Line {line_no}: label '{name}' defined twice")
-            labels[name] = pc
-        if not mnem:
-            continue
-        if mnem == ".org":
-            if len(ops) != 1:
-                raise AssemblyError(f"Line {line_no}: .org expects 1 address")
-            pc = parse_number(ops[0], labels, line_no)
-        elif mnem == ".equ":
-            parts = (ops[0] if ops else "").split(None, 1) if len(ops) == 1 else []
-            if len(ops) == 2:
-                name, expr = ops[0].strip(), ops[1]
-            elif len(parts) == 2:
-                name, expr = parts
+
+def _read_incbin(ops: list[str], line_no: int, base_dir: Path) -> bytes:
+    if len(ops) != 1 or not (ops[0].startswith('"') and ops[0].endswith('"') and len(ops[0]) >= 2):
+        raise AssemblyError(f'Line {line_no}: .incbin expects a quoted file name, e.g. .incbin "tiles.bin"')
+    path = (base_dir / ops[0][1:-1])
+    if not path.exists():
+        raise AssemblyError(f"Line {line_no}: .incbin file not found: {ops[0][1:-1]}")
+    return path.read_bytes()
+
+
+def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None) -> bytes:
+    """Two passes.  `jra target` is a jump that is a 2-byte `bra` when the target is within range
+    and otherwise 6 bytes (`ldi r2 / ldi r3 / jmp p1`, which uses r2:r3 as scratch).  Which one is
+    used is settled by repeating pass 1 until no `jra` changes size (sizes only grow, so it ends)."""
+    base_dir = base_dir or Path(".")
+    source = expand_includes(source, base_dir)
+    lines = source.splitlines()
+    parsed = [split_line(raw, n) for n, raw in enumerate(lines, start=1)]
+    long_jra: set[int] = set()
+
+    while True:
+        # pass 1: addresses and .equ
+        labels: dict[str, int] = {}
+        line_pc: dict[int, int] = {}
+        pc = base_addr
+        for line_no, (lbls, mnem, ops) in enumerate(parsed, start=1):
+            for name in lbls:
+                if name in labels:
+                    raise AssemblyError(f"Line {line_no}: label '{name}' defined twice")
+                labels[name] = pc
+            if not mnem:
+                continue
+            line_pc[line_no] = pc
+            if mnem == ".org":
+                if len(ops) != 1:
+                    raise AssemblyError(f"Line {line_no}: .org expects 1 address")
+                pc = parse_number(ops[0], labels, line_no)
+            elif mnem == ".equ":
+                parts = (ops[0] if ops else "").split(None, 1) if len(ops) == 1 else []
+                if len(ops) == 2:
+                    name, expr = ops[0].strip(), ops[1]
+                elif len(parts) == 2:
+                    name, expr = parts
+                else:
+                    raise AssemblyError(f"Line {line_no}: .equ expects 'NAME value'")
+                if name.lower() in labels:
+                    raise AssemblyError(f"Line {line_no}: '{name}' defined twice")
+                labels[name.lower()] = parse_number(expr, labels, line_no)
+            elif mnem.startswith(".") and mnem not in (".byte", ".word", ".incbin"):
+                raise AssemblyError(f"Line {line_no}: unknown directive '{mnem}'")
             else:
-                raise AssemblyError(f"Line {line_no}: .equ expects 'NAME value'")
-            if name.lower() in labels:
-                raise AssemblyError(f"Line {line_no}: '{name}' defined twice")
-            labels[name.lower()] = parse_number(expr, labels, line_no)
-        elif mnem == ".byte":
-            pc += len(ops)
-        elif mnem == ".word":
-            pc += 2 * len(ops)
-        elif mnem.startswith("."):
-            raise AssemblyError(f"Line {line_no}: unknown directive '{mnem}'")
-        else:
-            pc += 2
-        if pc > 0x10000:
-            raise AssemblyError(f"Line {line_no}: program runs past $FFFF")
+                pc += _size_of_line(mnem, ops, line_no, long_jra, base_dir)
+            if pc > 0x10000:
+                raise AssemblyError(f"Line {line_no}: program runs past $FFFF")
+
+        grew = False
+        for line_no, (_, mnem, ops) in enumerate(parsed, start=1):
+            if mnem == "jra" and line_no not in long_jra:
+                if len(ops) != 1:
+                    raise AssemblyError(f"Line {line_no}: jra expects 'target'")
+                rel = parse_number(ops[0], labels, line_no) - (line_pc[line_no] + 2)
+                if not (-128 <= rel <= 127):
+                    long_jra.add(line_no)
+                    grew = True
+        if not grew:
+            break
 
     # pass 2: bytes
     mem_bytes: dict[int, int] = {}
@@ -447,9 +486,12 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None)
             raise AssemblyError(f"Line {line_no}: address ${addr:04X} written twice (overlapping .org?)")
         mem_bytes[addr] = val
 
+    def put_word(pc: int, word_: int, line_no: int) -> None:
+        put(pc, word_ & 0xFF, line_no)
+        put(pc + 1, word_ >> 8, line_no)
+
     pc = base_addr
-    for line_no, raw in enumerate(lines, start=1):
-        _, mnem, ops = split_line(raw, line_no)
+    for line_no, (_, mnem, ops) in enumerate(parsed, start=1):
         if not mnem or mnem == ".equ":
             continue
         if mnem == ".org":
@@ -470,10 +512,22 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None)
                 put(pc, w & 0xFF, line_no)
                 put(pc + 1, w >> 8, line_no)
                 pc += 2
+        elif mnem == ".incbin":
+            for b in _read_incbin(ops, line_no, base_dir):
+                put(pc, b, line_no)
+                pc += 1
+        elif mnem == "jra":
+            target = parse_number(ops[0], labels, line_no)
+            if line_no in long_jra:
+                put_word(pc, encode_instruction("ldi", ["r2", f"#{(target >> 8) & 0xFF}"], pc, labels, line_no), line_no)
+                put_word(pc + 2, encode_instruction("ldi", ["r3", f"#{target & 0xFF}"], pc + 2, labels, line_no), line_no)
+                put_word(pc + 4, encode_instruction("jmp", ["p1"], pc + 4, labels, line_no), line_no)
+                pc += 6
+            else:
+                put_word(pc, encode_instruction("bra", [ops[0]], pc, labels, line_no), line_no)
+                pc += 2
         else:
-            word_ = encode_instruction(mnem, ops, pc, labels, line_no)
-            put(pc, word_ & 0xFF, line_no)
-            put(pc + 1, word_ >> 8, line_no)
+            put_word(pc, encode_instruction(mnem, ops, pc, labels, line_no), line_no)
             pc += 2
 
     if not mem_bytes:
