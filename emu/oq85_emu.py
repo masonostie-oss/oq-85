@@ -23,6 +23,7 @@ import argparse
 import struct
 import sys
 import time
+import zlib
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -91,10 +92,191 @@ def sign8(v: int) -> int:
     return v - 0x100 if v & 0x80 else v
 
 
+class Psg:
+    """OQ-PSG as in rtl/oq_psg.sv: two pulse channels (envelope, sweep on pulse 1), a 32-sample wave channel, a noise channel,
+    a frame sequencer and a 1st-order delta-sigma output.  The register file (ctrl, wave) is always kept.  The synthesis state
+    only runs when `synth` is on (the emulator is built with audio=True); then tick() must be called on every 4 MHz enable
+    (every second system cycle, on the odd ones counted from reset) and write() sees every register write.
+
+    audio hash: at every tick the pre-edge PDM bit (dsm_acc[9]) is folded into an FNV-1a hash (as one byte, 0 or 1), the
+    ticks and the one-bits are counted; the RTL testbench does the same, so parity compares the real waveform.
+    samples: with record=True the mixer value (0..420) of every tick is summed over `decim` ticks (80 gives 50,000 samples a
+    second at 4 MHz) and kept in `samples`; tools/oq85_wav.py style rendering turns them into a .wav."""
+
+    DUTY = (0x01, 0x03, 0x0F, 0x3F)          # duty_bit(d, s) = (DUTY[d] >> s) & 1: s == 0, s <= 1, s <= 3, s <= 5
+
+    def __init__(self, synth: bool = False, record: bool = False, decim: int = 80) -> None:
+        self.ctrl = [0] * 16
+        self.wave = [0x88] * 16
+        self.synth = synth
+        self.record = record
+        self.decim = decim
+        self.samples: list[int] = []
+        self._acc = 0
+        self._n = 0
+        self.p1_period_cur = 0
+        self.p1_cnt = self.p2_cnt = self.wav_cnt = 0
+        self.p1_step = self.p2_step = 0
+        self.wav_idx = 0
+        self.lfsr = 0x7FFF
+        self.noise_div = 0
+        self.p1_vol = self.p2_vol = self.noi_vol = 0
+        self.p1_env_cnt = self.p2_env_cnt = self.noi_env_cnt = 0
+        self.p1_swp_cnt = 0
+        self.frame_div = 0
+        self.frame_half = 0
+        self.dsm_acc = 0
+        self.ticks = 0
+        self.ones = 0
+        self.fnv = FNV_INIT
+
+    def write(self, off: int, v: int) -> None:
+        if off & 0x10:
+            self.wave[off & 0xF] = v
+            return
+        k = off & 0xF
+        c = self.ctrl
+        c[k] = v
+        if not self.synth:
+            return
+        if k == 0:
+            self.p1_period_cur = (self.p1_period_cur & 0x700) | v
+        elif k == 1:
+            self.p1_period_cur = (self.p1_period_cur & 0xFF) | ((v & 7) << 8)
+            if v & 0x80:
+                self.p1_step = 0
+                self.p1_vol = c[2] >> 4
+                self.p1_env_cnt = c[2] & 7
+                self.p1_swp_cnt = (c[3] >> 4) & 7
+        elif k == 5:
+            if v & 0x80:
+                self.p2_step = 0
+                self.p2_vol = c[6] >> 4
+                self.p2_env_cnt = c[6] & 7
+        elif k == 9:
+            if v & 0x80:
+                self.wav_idx = 0
+        elif k == 0xD:
+            if v & 0x80:
+                self.lfsr = 0x7FFF
+                self.noi_vol = c[12] >> 4
+                self.noi_env_cnt = c[12] & 7
+
+    def tick(self) -> None:
+        c = self.ctrl
+        # ---- output side, from the pre-edge state ----
+        bit = (self.dsm_acc >> 9) & 1
+        self.ticks += 1
+        self.ones += bit
+        self.fnv = ((self.fnv ^ bit) * 0x01000193) & 0xFFFFFFFF
+        master = c[15]
+        mix_prod = 0
+        if master & 0x80:
+            mask = master & 15
+            s = 0
+            if mask & 1 and (self.DUTY[(c[1] >> 5) & 3] >> self.p1_step) & 1:
+                s += self.p1_vol
+            if mask & 2 and (self.DUTY[(c[5] >> 5) & 3] >> self.p2_step) & 1:
+                s += self.p2_vol
+            if mask & 4:
+                b = self.wave[(self.wav_idx >> 1) & 0xF]
+                raw = (b & 0xF) if self.wav_idx & 1 else (b >> 4)
+                wv = c[10] & 3
+                s += raw if wv == 1 else (raw >> 1) if wv == 2 else (raw >> 2) if wv == 3 else 0
+            if mask & 8 and self.lfsr & 1:
+                s += self.noi_vol
+            mix_prod = s * ((master >> 4) & 7)
+        if self.record:
+            self._acc += mix_prod
+            self._n += 1
+            if self._n == self.decim:
+                self.samples.append(self._acc)
+                self._acc = 0
+                self._n = 0
+        # ---- next state (everything below reads pre-edge values) ----
+        p1_period, p1_cur = self.p1_period_cur, self.p1_period_cur
+        self.dsm_acc = (self.dsm_acc & 0x1FF) + mix_prod
+        if self.p1_cnt == 0:
+            self.p1_cnt = 1 if p1_cur == 0 else p1_cur
+            self.p1_step = (self.p1_step + 1) & 7
+        else:
+            self.p1_cnt -= 1
+        p2_period = ((c[5] & 7) << 8) | c[4]
+        if self.p2_cnt == 0:
+            self.p2_cnt = 1 if p2_period == 0 else p2_period
+            self.p2_step = (self.p2_step + 1) & 7
+        else:
+            self.p2_cnt -= 1
+        wav_period = ((c[9] & 7) << 8) | c[8]
+        if self.wav_cnt == 0:
+            self.wav_cnt = 1 if wav_period == 0 else wav_period
+            self.wav_idx = (self.wav_idx + 1) & 31
+        else:
+            self.wav_cnt -= 1
+        if self.noise_div == 0:
+            self.noise_div = (c[11] & 0x7F) + 4
+            l = self.lfsr
+            fb = ((l >> 1) ^ l) & 1
+            if c[11] & 0x80:
+                self.lfsr = (fb << 14) | (((l >> 8) & 0x7F) << 7) | (fb << 6) | ((l >> 1) & 0x3F)
+            else:
+                self.lfsr = (fb << 14) | (l >> 1)
+        else:
+            self.noise_div -= 1
+        if self.frame_div == 31249:
+            self.frame_div = 0
+            half = self.frame_half
+            self.frame_half ^= 1
+            swp_pc = (c[3] >> 4) & 7
+            if swp_pc:
+                if self.p1_swp_cnt <= 1:
+                    self.p1_swp_cnt = swp_pc
+                    delta = p1_cur >> (c[3] & 7)
+                    nxt = (p1_cur - delta) if c[3] & 8 else (p1_cur + delta)
+                    if 0 <= nxt < 2048:
+                        self.p1_period_cur = nxt
+                else:
+                    self.p1_swp_cnt -= 1
+            if half:
+                pc = c[2] & 7
+                if pc:
+                    if self.p1_env_cnt <= 1:
+                        self.p1_env_cnt = pc
+                        if c[2] & 8:
+                            if self.p1_vol < 15: self.p1_vol += 1
+                        elif self.p1_vol > 0:
+                            self.p1_vol -= 1
+                    else:
+                        self.p1_env_cnt -= 1
+                pc = c[6] & 7
+                if pc:
+                    if self.p2_env_cnt <= 1:
+                        self.p2_env_cnt = pc
+                        if c[6] & 8:
+                            if self.p2_vol < 15: self.p2_vol += 1
+                        elif self.p2_vol > 0:
+                            self.p2_vol -= 1
+                    else:
+                        self.p2_env_cnt -= 1
+                pc = c[12] & 7
+                if pc:
+                    if self.noi_env_cnt <= 1:
+                        self.noi_env_cnt = pc
+                        if c[12] & 8:
+                            if self.noi_vol < 15: self.noi_vol += 1
+                        elif self.noi_vol > 0:
+                            self.noi_vol -= 1
+                    else:
+                        self.noi_env_cnt -= 1
+        else:
+            self.frame_div += 1
+
+
 class OQ85Emulator:
     """Whole-chip model: OQ-CORE8 + OQ-PPU + OQ-PSG (registers only) + OQ-DMA + OQ-LINK/pad."""
 
-    def __init__(self) -> None:
+    def __init__(self, audio: bool = False, record_audio: bool = False) -> None:
+        self.audio = audio                    # run the PSG synthesis (about 15% slower); needed for the audio hash and the .wav
 
         # External memory: RAM $0000-$7FFF, cart $8100-$BFFF (empty reads $FF), ROM $C000-$FFFF
         self.mem = bytearray(0x10000)
@@ -167,8 +349,9 @@ class OQ85Emulator:
         self.vis_hash = FNV_INIT
 
         # ---- PSG (register file only; no audio synthesis) ----
-        self.psg_ctrl = [0] * 16
-        self.psg_wave = [0x88] * 16
+        self.psg = Psg(synth=audio, record=record_audio)
+        self.psg_ctrl = self.psg.ctrl
+        self.psg_wave = self.psg.wave
 
         # ---- DMA ----
         self.dma_src = 0
@@ -309,10 +492,7 @@ class OQ85Emulator:
             elif k == 8: self.oam_hi = v
             elif k == 9: self.scx_hi = v & 1
         elif top == 1:
-            if off & 0x10:
-                self.psg_wave[off & 0xF] = v
-            else:
-                self.psg_ctrl[off & 0xF] = v
+            self.psg.write(off, v)
         elif (off >> 6) == 1 and ((off >> 4) & 3) != 3:
             k = off & 0x3F
             if k == 0x20:
@@ -908,6 +1088,8 @@ class OQ85Emulator:
             self.irq_pending = True
         self.cpu_we_seen = seen
         self.dma_act_q = dma_now
+        if self.audio and self.cyc & 1:                       # 4 MHz PSG enable: every second system cycle, the odd ones
+            self.psg.tick()
         self.cyc += 1
 
     # ------------------------------------------------------------------
@@ -963,6 +1145,8 @@ class OQ85Emulator:
         out.append("E SYS cause=%02X" % self.irq_cause)
         out.append("E PSG " + " ".join("%02X" % x for x in self.psg_ctrl) + " | " +
                    " ".join("%02X" % x for x in self.psg_wave))
+        if self.audio:
+            out.append("E AUD ticks=%d ones=%d fnv=%08X" % (self.psg.ticks, self.psg.ones, self.psg.fnv))
         return out
 
     # ------------------------------------------------------------------
@@ -1009,6 +1193,48 @@ def save_ppm(path: Path, width: int, height: int, fb: list[tuple[int, int, int]]
         body[i * 3] = r; body[i * 3 + 1] = g; body[i * 3 + 2] = b
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(f"P6\n{width} {height}\n255\n".encode("ascii") + bytes(body))
+
+
+def save_png(path: Path, width: int, height: int, fb: list[tuple[int, int, int]], scale: int = 1) -> None:
+    """RGB888 pixels to a .png (no third-party libraries).  scale repeats every pixel scale x scale times (nearest neighbour)."""
+    raw = bytearray()
+    for y in range(height):
+        row = bytearray()
+        for (r, g, b) in fb[y * width:(y + 1) * width]:
+            row += bytes((r, g, b)) * scale
+        raw += (b"\x00" + bytes(row)) * scale
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width * scale, height * scale, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def save_wav(path: Path, samples: list[int], rate: int, full_scale: int, loud: bool = False) -> int:
+    """16-bit mono .wav from Psg.samples (sums of the 0..420 mixer value over `decim` ticks).  full_scale is the sum a fully loud
+    mix would give (420 * decim).  The mean is removed so a held level is silent; returns the peak amplitude written (0..32767).
+    loud=True scales the loudest sample up to 90% of full scale (the chip's own level is much lower, as a real amplifier would add gain)."""
+    n = len(samples)
+    mean = sum(samples) / n if n else 0.0
+    gain = 30000.0 / (full_scale / 2.0)
+    if loud and n:
+        top = max(abs(v - mean) for v in samples)
+        if top > 0:
+            gain = 29000.0 / top
+    pcm = bytearray()
+    peak = 0
+    for v in samples:
+        x = int(round((v - mean) * gain))
+        x = max(-32768, min(32767, x))
+        peak = max(peak, abs(x))
+        pcm += struct.pack("<h", x)
+    hdr = (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+           + b"data" + struct.pack("<I", len(pcm)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(hdr + bytes(pcm))
+    return peak
 
 
 def _fb_to_photo_rows(width: int, height: int, fb) -> str:
@@ -1154,13 +1380,17 @@ def main() -> None:
     ap.add_argument("--dump-zp", action="store_true", help="print non-zero Zero-Page bytes")
     ap.add_argument("--bmp", type=Path, default=None, help="save the last frame as .bmp")
     ap.add_argument("--ppm", type=Path, default=None, help="save the last frame as .ppm")
+    ap.add_argument("--png", type=Path, default=None, help="save the last frame as .png")
+    ap.add_argument("--scale", type=int, default=1, help="pixel repeat for --png (default 1)")
+    ap.add_argument("--wav-loud", action="store_true", help="with --wav: scale the loudest sample to 90 percent of full scale")
+    ap.add_argument("--wav", type=Path, default=None, help="render the PSG output to a 16-bit mono .wav (50 kHz)")
     ap.add_argument("--window", action="store_true", help="interactive Tk window")
     ap.add_argument("--trace", type=Path, default=None, help="write an RTL-comparable trace here")
     ap.add_argument("--trace-level", type=int, default=1, help="1 = F/Q/W/P/E lines, 2 = add per-cycle C lines")
     args = ap.parse_args()
 
     rom_bytes = args.rom.read_bytes()
-    emu = OQ85Emulator()
+    emu = OQ85Emulator(audio=args.wav is not None, record_audio=args.wav is not None)
     emu.pad_in = args.pad & 0xFF
     emu.load_rom(rom_bytes, base_addr=args.base)
 
@@ -1192,8 +1422,13 @@ def main() -> None:
         nz = [(a, emu.mem[a]) for a in range(0x100) if emu.mem[a]]
         print("Non-zero ZP:", ", ".join(f"${a:02X}=${v:02X}" for a, v in nz) or "(none)")
 
-    if args.bmp or args.ppm:
+    if args.wav:
+        peak = save_wav(args.wav, emu.psg.samples, 4_000_000 // emu.psg.decim, 420 * emu.psg.decim, args.wav_loud)
+        print(f"Saved {len(emu.psg.samples)} samples ({len(emu.psg.samples) / (4_000_000 // emu.psg.decim):.2f} s, peak {peak}) -> {args.wav}")
+    if args.bmp or args.ppm or args.png:
         w, h, fb = emu.render_frame()
+        if args.png:
+            save_png(args.png, w, h, fb, max(1, args.scale)); print(f"Saved {w}x{h} PNG -> {args.png}")
         if args.bmp:
             save_bmp(args.bmp, w, h, fb); print(f"Saved {w}x{h} BMP -> {args.bmp}")
         if args.ppm:

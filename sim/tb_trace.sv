@@ -54,6 +54,9 @@ module tb_trace;
     int     cyc = 0, maxcyc = 1000, level = 1;
     int     frame_no = 0, vis_count = 0;
     logic [31:0] vis_hash = 32'h811C9DC5;
+    // audio: the 1-bit PDM output sampled before every 4 MHz PSG enable (emu/oq85_emu.py Psg keeps the same hash)
+    int          aud_ticks = 0, aud_ones = 0;
+    logic [31:0] aud_hash = 32'h811C9DC5;
     string  romf, tracef;
     logic   running = 0;
 
@@ -83,6 +86,12 @@ module tb_trace;
                               dut.u_cpu.r[0], dut.u_cpu.r[1], dut.u_cpu.r[2], dut.u_cpu.r[3],
                               dut.u_cpu.r[4], dut.u_cpu.r[5], dut.u_cpu.r[6], dut.u_cpu.r[7],
                               dut.u_cpu.flags_pack);
+            end
+
+            if (dut.ce_psg) begin
+                aud_hash  = fnv_step(aud_hash, {7'd0, pwm_out});
+                aud_ticks = aud_ticks + 1;
+                if (pwm_out) aud_ones = aud_ones + 1;
             end
 
             if (blank_n) begin
@@ -128,6 +137,7 @@ module tb_trace;
             $fwrite(f, " |");
             for (int i = 0; i < 16; i++) $fwrite(f, " %02X", dut.u_psg.wave_ram[i]);
             $fwrite(f, "\n");
+            $fdisplay(f, "E AUD ticks=%0d ones=%0d fnv=%08X", aud_ticks, aud_ones, aud_hash);
             $fclose(f);
             $finish;
         end

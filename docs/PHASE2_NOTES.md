@@ -87,7 +87,7 @@ program past `$FFFF`. The output for existing programs is byte-identical.
   shifted in. In the GUI use `emu.pad_in`.
 - Link slave mode is not modelled (it needs an external clock). A slave transfer stays busy, like the RTL does
   with nothing on the clock line.
-- PSG is a register file only; there is no audio output.
+- Audio (2026-12-05): with `OQ85Emulator(audio=True)` the PSG is synthesised tick for tick like `rtl/oq_psg.sv` (class `Psg`; about 15% slower, so it is off unless asked). `--wav FILE` renders it to a 16-bit mono 50 kHz .wav (`--wav-loud` scales it up; the chip's own level is low), `--png FILE [--scale N]` saves the last frame as a .png. Parity compares the real waveform: the trace ends with `E AUD ticks=N ones=N fnv=H`, a hash of the 1-bit output sampled before every 4 MHz PSG enable, in both the RTL testbench and the emulator (`asm/parity/21_psg_audio.owfc`; breaking the noise taps, the sweep, a wave volume, the envelope clock, a duty or the tick phase each fails it).
 - Speed is about 1.2 M system cycles per second (Pocket runs at roughly 0.3x real time, about 17 frames/s).
 
 **`lang/owsc.py`**: the `>` fix only. The comment-lexer and named-variable work stays in Phase 3.
@@ -96,6 +96,6 @@ program past `$FFFF`. The output for existing programs is byte-identical.
 
 - Phase 3: owsc comment lexer, named variables in `asm{}`, `.incbin`.
 - The slave side of the link port is only covered by the RTL unit test, not by parity.
-- Audio: the PSG register file is compared, the synthesised waveform is not (no emulator audio yet).
+- Audio: compared tick for tick (see above). Not modelled: the analogue stage after the 1-bit output; the .wav is the mixer value averaged over 80 ticks (50 kHz), not a filtered PDM stream.
 - Station golden frame image check: parity proves emulator = RTL on Station frames; a human-meaningful 4bpp picture
   (not noise) is still to be made.

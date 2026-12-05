@@ -66,7 +66,7 @@ def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: i
                        cwd=ROOT, capture_output=True, text=True)
     if r.returncode != 0 or not t_rtl.exists():
         print(r.stdout[-2000:], r.stderr[-2000:]); sys.exit("RTL run failed")
-    emu = oq85_emu.OQ85Emulator()
+    emu = oq85_emu.OQ85Emulator(audio=True)
     emu.pad_in = pad
     emu.load_rom(data, base_addr=base)
     with open(t_emu, "w") as tf:

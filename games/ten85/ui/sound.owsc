@@ -1,0 +1,84 @@
+// Ten 85 - sound.  Pulse 1 plays the notes (the chip does the rest: the volume envelope fades each note out by itself),
+// the noise channel gives a short tick.  Every call only writes PSG registers and returns, except the jingles, which wait
+// J_NOTE frames between notes.  SND is 0 for the tests (no PSG writes at all) and J_NOTE comes from tools/build_ten85.py.
+// PSG registers (offset from $8000): 32 pulse-1 period low, 33 period high + duty + trigger, 34 envelope, 35 sweep,
+// 43 noise rate, 44 noise envelope, 45 noise trigger, 47 master (bit 7 on, volume in bits 6-4, channel mask in 3-0).
+// Period P gives 500000 / (P + 1) Hz.
+const SND_MASTER = $CF;           // on, volume 4, all four channels (pulse 2, wave and noise are silent until used)
+
+// note numbers
+const N_C4 = 0;
+const N_E4 = 1;
+const N_G4 = 2;
+const N_A4 = 3;
+const N_C5 = 4;
+const N_D5 = 5;
+const N_E5 = 6;
+const N_F5 = 7;
+const N_G5 = 8;
+const N_C6 = 9;
+data note_lo = [$76, $EC, $FA, $6F, $BB, $52, $F5, $CB, $7D, $DD];
+data note_hi = [7, 5, 4, 4, 3, 3, 2, 2, 2, 1];
+
+fn snd_init() {
+    if SND != 0 {
+        mmio_write(47, SND_MASTER);
+    }
+}
+
+// one note on pulse 1: env is the envelope byte (volume << 4, bit 3 up, bits 2-0 the speed), duty 0 to 3 (12.5, 25, 50, 75 percent)
+fn note(n: u8, env: u8, duty: u8) {
+    if SND != 0 {
+        mmio_write(34, env);
+        mmio_write(35, 0);
+        mmio_write(32, note_lo[n]);
+        mmio_write(33, $80 + (duty << 5) + note_hi[n]);
+    }
+}
+
+// a card goes down: you get the higher blip, a bot the lower
+fn sfx_place(seat: u8) {
+    if seat == 0 {
+        note(N_C6, $C1, 1);
+    } else {
+        note(N_G5, $B1, 1);
+    }
+}
+
+// a card is turned over: a short tick of noise
+fn sfx_flip() {
+    if SND != 0 {
+        mmio_write(43, $10);
+        mmio_write(44, $71);
+        mmio_write(45, $80);
+    }
+}
+
+// round over: three notes up
+fn jingle_round() {
+    note(N_C5, $D2, 2);
+    pause(J_NOTE);
+    note(N_E5, $D2, 2);
+    pause(J_NOTE);
+    note(N_G5, $F4, 2);
+}
+
+// you won the match: a rising run to the top
+fn jingle_win() {
+    note(N_C5, $D2, 2);
+    pause(J_NOTE);
+    note(N_E5, $D2, 2);
+    pause(J_NOTE);
+    note(N_G5, $D2, 2);
+    pause(J_NOTE);
+    note(N_C6, $F5, 2);
+}
+
+// a bot won the match: three notes down
+fn jingle_lose() {
+    note(N_G4, $D2, 1);
+    pause(J_NOTE);
+    note(N_E4, $D2, 1);
+    pause(J_NOTE);
+    note(N_C4, $F5, 1);
+}

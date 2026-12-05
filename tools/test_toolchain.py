@@ -460,5 +460,53 @@ check("window: a held key stays down while held and is up once released (after i
 pl = PadLatch(2); pl.press(1); pl.press(16); pl.clear()
 check("window: reset clears every key", pl.pad() == 0)
 
+# emulator audio and pictures: PSG pitch, silence, WAV and PNG writers
+import io, struct, tempfile, zlib
+def psg_rom(body):
+    src = (".include \"oq85_mmio.inc\"\n.org $C000\nboot:\n    cli\n    ldi r7, #$FF\n    ldi r2, #$80\n    ldi r3, #$20\n" + body + "idle:\n    bra idle\n")
+    return owfc.assemble(src, base_addr=0xC000, base_dir=ROOT / "asm")
+def psg_run(body, cycles, record=True):
+    e = oq85_emu.OQ85Emulator(audio=True, record_audio=record)
+    e.load_rom(psg_rom(body), base_addr=0xC000)
+    e.run(max_cycles=cycles, max_instr=None, frames=None, stop_on_halt=False)
+    return e
+tone = ("    ldi r4, #$F3\n    st r4, [p1 + 0]\n    ldi r4, #$F0\n    st r4, [p1 + 2]\n    ldi r4, #$81\n    st r4, [p1 + 1]\n"
+        "    ldi r4, #$F1\n    st r4, [p1 + 15]\n")      # period $1F3 = 499, volume 15 constant, duty 0 (1/8) is wrong for a clean count: fixed below
+tone = tone.replace("#$81", "#$C1")                           # duty 2 (50%), trigger, period high bits 1
+e = psg_run(tone, 800_000)                                   # 0.1 s
+sm = e.psg.samples
+mean = sum(sm[10:]) / len(sm[10:])
+rises = sum(1 for a, b in zip(sm[10:], sm[11:]) if a < mean <= b)
+check(f"emulator PSG: pulse period $1F3 makes a 1000 Hz tone ({rises} rising edges in 0.1 s, expect 100)", 98 <= rises <= 102)
+e = psg_run("    ldi r4, #$F3\n    st r4, [p1 + 0]\n    ldi r4, #$C1\n    st r4, [p1 + 1]\n    ldi r4, #$70\n    st r4, [p1 + 15]\n", 400_000)
+check("emulator PSG: master switch off gives a silent output (no one-bits at all)", e.psg.ones == 0 and set(e.psg.samples) == {0})
+e = psg_run(tone, 400_000, record=False)
+check("emulator PSG: ticks count is one per two system cycles and the hash is in the trace dump",
+      e.psg.ticks == 200_000 and any(l.startswith("E AUD ticks=200000 ") for l in e.final_dump()))
+e = oq85_emu.OQ85Emulator()
+e.load_rom(psg_rom(tone), base_addr=0xC000)
+e.run(max_cycles=100_000, max_instr=None, frames=None, stop_on_halt=False)
+check("emulator without audio: the PSG registers are still kept and no audio line is dumped",
+      e.psg_ctrl[15] == 0xF1 and not any("AUD" in l for l in e.final_dump()))
+with tempfile.TemporaryDirectory() as td:
+    wp = Path(td) / "t.wav"
+    pk = oq85_emu.save_wav(wp, [0, 100, 0, 100, 0, 100], 50000, 420 * 80)
+    w = wp.read_bytes()
+    check("save_wav: RIFF header, 16-bit mono 50 kHz, 6 samples of data",
+          w[:4] == b"RIFF" and w[8:16] == b"WAVEfmt " and struct.unpack("<HHI", w[20:28]) == (1, 1, 50000) and struct.unpack("<I", w[40:44])[0] == 12 and pk > 0)
+    pp = Path(td) / "t.png"
+    oq85_emu.save_png(pp, 3, 2, [(255, 0, 0), (0, 255, 0), (0, 0, 255), (1, 2, 3), (4, 5, 6), (7, 8, 9)], scale=2)
+    b = pp.read_bytes()
+    ok = b[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", b[16:24]) == (6, 4)
+    pos, idat = 8, b""
+    while pos < len(b):
+        n = struct.unpack(">I", b[pos:pos + 4])[0]; tag = b[pos + 4:pos + 8]; body = b[pos + 8:pos + 8 + n]
+        ok = ok and (zlib.crc32(tag + body) & 0xFFFFFFFF) == struct.unpack(">I", b[pos + 8 + n:pos + 12 + n])[0]
+        if tag == b"IDAT": idat += body
+        pos += 12 + n
+    rows = zlib.decompress(idat)
+    ok = ok and len(rows) == 4 * (1 + 18) and rows[1:7] == bytes([255, 0, 0, 255, 0, 0]) and rows[19 * 3 + 1:19 * 3 + 4] == bytes([1, 2, 3])
+    check("save_png: valid signature, chunk CRCs, 2x scale, pixels in the right place", ok)
+
 print(f"\n{'ALL TOOLCHAIN TESTS PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

@@ -13,6 +13,7 @@ let round_no: u8 = 1;
 let rounds_done: u8 = 0;
 let draw_up: u8 = 1;              // the rules: both pile tops are face up
 include "table_view.owsc";
+include "sound.owsc";
 
 const P_UP    = 1;
 const P_DOWN  = 2;
@@ -291,6 +292,7 @@ fn blink(seat: u8, k: u8, n: u8, on: u8, off: u8) {
 fn put_down(seat: u8, n: u8, on: u8, off: u8) {
     clear_rect(41, 13, 4, 5);
     if t_slot != NONE {
+        sfx_place(seat);
         blink(seat, t_slot, n, on, off);
     }
 }
@@ -325,6 +327,7 @@ fn human_turn() -> u8 {
         put_down(0, H_N, H_ON, H_OFF);
         if hd == 0 {
             draw_hand();
+            sfx_flip();
             pause(H_REV);
         }
     }
@@ -354,6 +357,7 @@ fn bot_turn(who: u8) -> u8 {
         put_down(who, B_N, B_ON, B_OFF);
         if bd == 0 {
             draw_hand();
+            sfx_flip();
             pause(B_REV);
         }
     }
@@ -553,6 +557,7 @@ fn run_match() {
                 k += 1;
             }
             say(S_ROVER, L_ROVER);
+            jingle_round();
             put_text(28, 12, S_PRESSA, L_PRESSA);
             wait_kind = 3;
             wait_a();
@@ -579,7 +584,9 @@ fn run_match() {
                 if ntop == 1 {
                     if leader == 0 {
                         say(S_WIN, L_WIN);
+                        jingle_win();
                     } else {
+                        jingle_lose();
                         say(name_off[leader], name_len[leader]);
                         put_text(29 + name_len[leader], 10, S_WINS, L_WINS);
                     }
@@ -625,6 +632,7 @@ if TIMED != 0 {
     s3 = SEED3;
 }
 rng_seed();
+snd_init();
 np = NP;
 scr_np = NP;
 thr[0] = 0;

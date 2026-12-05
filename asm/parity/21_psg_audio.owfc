@@ -1,0 +1,264 @@
+; PSG synthesis: both pulse channels with envelope and sweep, the wave channel, long and short noise, retriggers, volume and mask changes,
+; master off and on, period 0.  The trace's audio line (E AUD) hashes the 1-bit PDM output, so the emulator's synthesis must match the RTL tick for tick.
+; PARITY cycles=1300000
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$80            ; p1 = $8020 (PSG block)
+    ldi r3, #$20
+    ldi r0, #(delay >> 8)   ; p0 = delay routine (r5 = units of about 1.6k cycles)
+    ldi r1, #(delay & $FF)
+    ; wave RAM: a ramp up and down
+    ldi r4, #$01
+    st r4, [p1 + 16]
+    ldi r4, #$23
+    st r4, [p1 + 17]
+    ldi r4, #$45
+    st r4, [p1 + 18]
+    ldi r4, #$67
+    st r4, [p1 + 19]
+    ldi r4, #$89
+    st r4, [p1 + 20]
+    ldi r4, #$AB
+    st r4, [p1 + 21]
+    ldi r4, #$CD
+    st r4, [p1 + 22]
+    ldi r4, #$EF
+    st r4, [p1 + 23]
+    ldi r4, #$FE
+    st r4, [p1 + 24]
+    ldi r4, #$DC
+    st r4, [p1 + 25]
+    ldi r4, #$BA
+    st r4, [p1 + 26]
+    ldi r4, #$98
+    st r4, [p1 + 27]
+    ldi r4, #$76
+    st r4, [p1 + 28]
+    ldi r4, #$54
+    st r4, [p1 + 29]
+    ldi r4, #$32
+    st r4, [p1 + 30]
+    ldi r4, #$10
+    st r4, [p1 + 31]
+    ; phase 1: everything on, master volume 5
+    ldi r4, #$DF
+    st r4, [p1 + 15]        ; master: on, volume 5, all four channels
+    ldi r4, #$00
+    st r4, [p1 + 0]
+    ldi r4, #$F1
+    st r4, [p1 + 2]        ; p1 envelope: volume 15, down, every 1
+    ldi r4, #$11
+    st r4, [p1 + 3]        ; p1 sweep: every 1, up, shift 1
+    ldi r4, #$82
+    st r4, [p1 + 1]        ; p1 trigger, duty 2, period $200
+    ldi r4, #$55
+    st r4, [p1 + 4]
+    ldi r4, #$39
+    st r4, [p1 + 6]        ; p2 envelope: volume 3, up, every 1
+    ldi r4, #$55
+    st r4, [p1 + 7]
+    ldi r4, #$A1
+    st r4, [p1 + 5]        ; p2 trigger, duty 1, period $155
+    ldi r4, #$30
+    st r4, [p1 + 8]
+    ldi r4, #$01
+    st r4, [p1 + 10]        ; wave volume 100%
+    ldi r4, #$80
+    st r4, [p1 + 9]        ; wave trigger
+    ldi r4, #$05
+    st r4, [p1 + 11]        ; noise rate 5, long
+    ldi r4, #$A2
+    st r4, [p1 + 12]        ; noise envelope: volume 10, down, every 2
+    ldi r4, #$80
+    st r4, [p1 + 13]        ; noise trigger
+    ldi r5, #150
+    call p0
+    ; phase 2: short noise, quieter wave, other duties, sweep down, master volume 7
+    ldi r4, #$85
+    st r4, [p1 + 11]
+    ldi r4, #$80
+    st r4, [p1 + 13]
+    ldi r4, #$02
+    st r4, [p1 + 10]
+    ldi r4, #$E1
+    st r4, [p1 + 5]        ; p2 retrigger, duty 3
+    ldi r4, #$19
+    st r4, [p1 + 3]        ; p1 sweep: every 1, down, shift 1
+    ldi r4, #$C2
+    st r4, [p1 + 1]        ; p1 retrigger, duty 3
+    ldi r4, #$FF
+    st r4, [p1 + 15]
+    ldi r5, #150
+    call p0
+    ; phase 3: only the wave and noise channels, noise envelope up
+    ldi r4, #$BC
+    st r4, [p1 + 15]
+    ldi r4, #$03
+    st r4, [p1 + 10]
+    ldi r4, #$3A
+    st r4, [p1 + 12]
+    ldi r4, #$80
+    st r4, [p1 + 13]
+    ldi r5, #150
+    call p0
+    ; phase 4: master off, then on; periods changed without a trigger, sweep and envelopes off
+    ldi r4, #$5F
+    st r4, [p1 + 15]
+    ldi r5, #20
+    call p0
+    ldi r4, #$DF
+    st r4, [p1 + 15]
+    ldi r4, #$10
+    st r4, [p1 + 0]
+    ldi r4, #$01
+    st r4, [p1 + 4]
+    ldi r4, #$00
+    st r4, [p1 + 3]
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$00
+    st r4, [p1 + 6]
+    ldi r4, #$08
+    st r4, [p1 + 8]
+    ldi r4, #$00
+    st r4, [p1 + 9]
+    ldi r5, #100
+    call p0
+    ; phase 5: period 0, the fastest noise rate, wave period 0
+    ldi r4, #$00
+    st r4, [p1 + 0]
+    ldi r4, #$80
+    st r4, [p1 + 1]        ; p1 period 0 (counts as 1)
+    ldi r4, #$00
+    st r4, [p1 + 8]
+    ldi r4, #$80
+    st r4, [p1 + 9]        ; wave period 0
+    ldi r4, #$7F
+    st r4, [p1 + 11]
+    ldi r4, #$80
+    st r4, [p1 + 13]
+    ldi r5, #100
+    call p0
+    ; phase 6: the master switch toggled at many different offsets from the 4 MHz tick (the tick phase shows in the hash)
+    ldi r4, #$FF
+    st r4, [p1 + 15]
+    ldi r4, #$20
+    st r4, [p1 + 2]
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    ldi r5, #$5F
+    st r5, [p1 + 15]
+    nop
+    nop
+    nop
+    ldi r5, #$DF
+    st r5, [p1 + 15]
+    ldi r5, #40
+    call p0
+idle:
+    bra idle
+
+delay:
+    ldi r6, #0
+d2:
+    subi r6, #1
+    bne d2
+    subi r5, #1
+    bne delay
+    ret
