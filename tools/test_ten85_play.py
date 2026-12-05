@@ -214,7 +214,7 @@ def host_script(seed, rs):
 class Play:
     def __init__(self, seed, timed=False):
         name = f"play_{seed}" + ("_timed" if timed else "")
-        img, mp = build_ten85.build("play", ROOT / "build", name=name, seed=seed, pause=0, levels=BOT_LEVELS, timed=timed, step=0)
+        img, mp = build_ten85.build("play", ROOT / "build", name=name, seed=seed, levels=BOT_LEVELS, timed=timed, pace=0)
         self.sym = json.loads(mp.read_text())
         self.V = self.sym["vars"]
         self.e = OQ85Emulator()
