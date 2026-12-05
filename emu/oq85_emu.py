@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
+import time
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -1017,6 +1018,41 @@ def _fb_to_photo_rows(width: int, height: int, fb) -> str:
     return " ".join(rows)
 
 
+class PadLatch:
+    """Window keyboard to pad bits.  The emulator runs a frame in a fraction of a second, so a quick tap
+    can begin and end between two emulated frames and be missed.  A tapped key therefore stays down for at
+    least `min_frames` emulated frames; a key that is held stays down while held."""
+
+    def __init__(self, min_frames: int = 2) -> None:
+        self.min_frames = min_frames
+        self.held = 0
+        self.left: dict = {}
+
+    def press(self, bit: int) -> None:
+        self.held |= bit
+        self.left[bit] = self.min_frames
+
+    def release(self, bit: int) -> None:
+        self.held &= ~bit
+
+    def clear(self) -> None:
+        self.held = 0
+        self.left.clear()
+
+    def pad(self) -> int:
+        v = self.held
+        for bit, n in self.left.items():
+            if n > 0:
+                v |= bit
+        return v
+
+    def frame_done(self) -> None:
+        for bit in list(self.left):
+            self.left[bit] -= 1
+            if self.left[bit] <= 0:
+                del self.left[bit]
+
+
 def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pad: int,
                     scale: int = 2) -> bool:
     """Interactive Tk window.  Pure-Python cycle-exact emulation runs a few frames per second."""
@@ -1038,7 +1074,7 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
         emu.run_frame()
         width, height, fb = emu.render_frame()
         root = tk.Tk()
-        root.title(f"OQ 85 ({width}x{height}) - Arrows/WASD, Z/J=A, X/K=B, Enter=Start, R=Reset")
+        root.title(f"OQ 85 ({width}x{height}) - Arrows/WASD, Z/J=A, X/K=B, Enter=Start, Tab=fast, R=Reset")
         status = tk.StringVar()
         canvas = tk.Canvas(root, width=width * scale, height=height * scale, highlightthickness=0)
         canvas.pack()
@@ -1047,32 +1083,28 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
         img.put(_fb_to_photo_rows(width, height, fb))
         scaled = img.zoom(scale, scale)
         canvas.create_image(0, 0, anchor="nw", image=scaled)
-        held = 0
-        keep = {"emu": emu}
-
-        def refresh() -> None:
-            keep["emu"].pad_in = (base_pad | held) & 0xFF
+        pad = PadLatch(2)
+        keep = {"emu": emu, "fast": False, "fps": 0.0, "key": "-"}
 
         def on_press(ev) -> None:
-            nonlocal held
             k = getattr(ev, "keysym", "")
             if k in ("r", "R"):
-                held = 0
+                pad.clear()
                 e = OQ85Emulator()
                 e.load_rom(rom_bytes, base_addr=base_addr)
                 keep["emu"] = e
             elif k == "Escape":
                 root.destroy()
+            elif k == "Tab":
+                keep["fast"] = not keep["fast"]
             elif k in keys:
-                held |= keys[k]
-            refresh()
+                pad.press(keys[k])
+                keep["key"] = k
 
         def on_release(ev) -> None:
-            nonlocal held
             k = getattr(ev, "keysym", "")
             if k in keys:
-                held &= ~keys[k]
-            refresh()
+                pad.release(keys[k])
 
         root.bind("<KeyPress>", on_press)
         root.bind("<KeyRelease>", on_release)
@@ -1080,13 +1112,20 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
         def tick() -> None:
             nonlocal scaled
             e = keep["emu"]
-            refresh()
-            e.run_frame()
+            n = 8 if keep["fast"] else 1
+            t0 = time.time()
+            for _ in range(n):
+                e.pad_in = (base_pad | pad.pad()) & 0xFF
+                e.run_frame()
+                pad.frame_done()
             w, h, f = e.render_frame()
             img.put(_fb_to_photo_rows(w, h, f))
             scaled = img.zoom(scale, scale)
             canvas.itemconfigure(1, image=scaled)
-            status.set(f"PAD=${e.pad_state:02X} PC=${e.pc:04X} LY={e.ppu_ly:3d} cycles={e.cyc} frames={e.frames}")
+            dt = max(time.time() - t0, 1e-6)
+            keep["fps"] = 0.7 * keep["fps"] + 0.3 * (n / dt) if keep["fps"] else n / dt
+            status.set(f"{'FAST x8' if keep['fast'] else 'normal'} | {keep['fps']:4.1f} frames/s "
+                       f"(hardware is 60) | frame {e.frames} | last key {keep['key']} | PAD=${e.pad_state:02X}")
             root.after(1, tick)
 
         root.after(1, tick)

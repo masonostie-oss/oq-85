@@ -390,5 +390,23 @@ for v in vectors:
         print("   prng vector failed for seed", sd)
 check(f"ten85: OWSC random numbers match all {len(vectors)} frozen vectors (state after seeding and 32 bytes)", ok_all)
 
+# emulator window: a quick tap must reach the program even if it begins and ends between two emulated frames
+from oq85_emu import PadLatch
+pl = PadLatch(2)
+pl.press(16); pl.release(16)                      # tapped and released before any frame ran
+seen = []
+for _ in range(4):
+    seen.append(pl.pad() & 16); pl.frame_done()
+check("window: a tap is seen for exactly 2 emulated frames, then released", seen == [16, 16, 0, 0])
+pl = PadLatch(2); pl.press(16)
+held_seen = []
+for _ in range(5):
+    held_seen.append(pl.pad() & 16); pl.frame_done()
+pl.release(16)
+check("window: a held key stays down while held and is up once released (after its 2 frames)",
+      held_seen == [16] * 5 and (pl.pad() & 16) == 0)
+pl = PadLatch(2); pl.press(1); pl.press(16); pl.clear()
+check("window: reset clears every key", pl.pad() == 0)
+
 print(f"\n{'ALL TOOLCHAIN TESTS PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)
