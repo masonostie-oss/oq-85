@@ -126,18 +126,31 @@ def live_map(f, c, scores, rnd, draw, disc, last=None, banner=None, over=False):
     return s.m
 
 
-def play_map(f, c, scores, rnd, draw, disc, mover, panel, ring=None, caption=None, hint=False):
+def screen_pos(seat, np):
+    """Where a seat sits: 0 you, 1 left, 2 middle, 3 right.  Four players: seat k at k; three: the bots left and right; two: the bot in the middle."""
+    if seat == 0:
+        return 0
+    if np == 2:
+        return 2
+    if np == 3:
+        return 1 if seat == 1 else 3
+    return seat
+
+
+def play_map(f, c, scores, rnd, draw, disc, mover, panel, ring=None, caption=None, hint=False, np=4, end=False):
     """Play mode (games/ten85/ui/play.owsc).  The draw pile shows its top card (rules: both tops face up).
     panel: ("turn",) = YOUR TURN | ("hand", card, ask) = IN HAND with the card, and A PLACE if ask | ("last", first, src, won)
     ring: ("pile", 0 draw / 1 discard) or ("slot", k) or None.  caption: text in the caption row (ROUND OVER, a winner);
-    hint: PRESS A under it.  mover: the seat that has the > marker."""
+    hint: PRESS A under it; end: A REMATCH  B SETUP on the row under it (match over).  mover: the seat that has the > marker.
+    np: players at the table (2 to 4); only those seats are drawn."""
     s = Screen()
-    for seat in range(4):
-        s.text(NAME_COL[seat], NAME_ROW[seat], NAMES[seat]); s.pips(PIP_COL[seat], NAME_ROW[seat], scores[seat])
+    for seat in range(np):
+        p = screen_pos(seat, np)
+        s.text(NAME_COL[p], NAME_ROW[p], NAMES[seat]); s.pips(PIP_COL[p], NAME_ROW[p], scores[seat])
         if seat == 0:
             s.mat(13, 13, 0, f, c, True)
         else:
-            s.mat(MINI_COL[seat], 2, seat, f, c, False)
+            s.mat(MINI_COL[p], 2, seat, f, c, False)
     s.text(41, 10, "ROUND"); s.num(47, 10, rnd)
     s.big(1, 13, FACE if draw else EMPTY, draw[-1] if draw else 0); s.text(1, 19, "DRAW"); s.num(2, 20, len(draw))
     s.big(7, 13, FACE if disc else EMPTY, disc[-1] if disc else 0); s.text(7, 19, "DISC"); s.num(8, 20, len(disc))
@@ -152,7 +165,8 @@ def play_map(f, c, scores, rnd, draw, disc, mover, panel, ring=None, caption=Non
         s.text(41, 12, "LAST"); s.big(41, 13, FACE, first); s.text(41, 19, ["DRAW", "DISC", "FLIP"][src])
         if won:
             s.text(41, 21, "FINISHED")
-    s.m[NAME_ROW[mover]][NAME_COL[mover] - 1] = ord(">") - 32
+    p = screen_pos(mover, np)
+    s.m[NAME_ROW[p]][NAME_COL[p] - 1] = ord(">") - 32
     if ring is not None:
         if ring[0] == "pile":
             s.ring_at(1 if ring[1] == 0 else 7, 13)
@@ -162,6 +176,35 @@ def play_map(f, c, scores, rnd, draw, disc, mover, panel, ring=None, caption=Non
         s.text(28, 10, caption)
     if hint:
         s.text(28, 12, "PRESS A")
+    if end:
+        s.text(22, 12, "A REMATCH  B SETUP")
+    return s.m
+
+
+def title_map():
+    """The title screen: three cards (10, 8, 5), TEN 85 and PRESS A."""
+    s = Screen()
+    for col, rank in ((18, 10), (23, 8), (28, 5)):
+        s.big(col, 3, FACE, rank)
+    s.text(22, 10, "TEN 85"); s.text(21, 13, "PRESS A")
+    return s.m
+
+
+LEVEL_WORDS = ["EASY", "MEDIUM", "HARD"]
+
+
+def setup_map(np, lv, sel):
+    """The setup screen.  lv[k] is bot k's level (0 easy, 1 medium, 2 hard); sel the row the > is on (0 players, 1-3 bots)."""
+    s = Screen()
+    s.text(22, 3, "TEN 85"); s.text(21, 18, "A START"); s.text(18, 20, "ARROWS CHANGE")
+    for r in range(np):
+        row = 8 + 2 * r
+        if r == sel:
+            s.m[row][15] = ord(">") - 32
+        if r == 0:
+            s.text(17, row, "PLAYERS"); s.num(32, row, np)
+        else:
+            s.text(17, row, NAMES[r]); s.text(32, row, LEVEL_WORDS[lv[r]])
     return s.m
 
 

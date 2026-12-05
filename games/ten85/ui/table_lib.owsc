@@ -233,10 +233,29 @@ fn draw_mat_big() {
     }
 }
 
-// the three opponents' mini mats sit in one row: seat 1, 2, 3 at these columns, row 2.  Slot k of seat `seat`:
+// the opponents' mini mats sit in one row at screen positions 1, 2, 3 (columns below), row 2.  With four players seat k sits at
+// position k; with three the two bots sit at the left and the right; with two the bot sits in the middle.  scr_np is the number
+// of players at the table (a program that has no setup leaves it at 4).
+let scr_np: u8 = 4;
+fn scr(seat: u8) -> u8 {
+    if seat == 0 {
+        return 0;
+    }
+    if scr_np == 2 {
+        return 2;
+    }
+    if scr_np == 3 {
+        if seat == 2 {
+            return 3;
+        }
+    }
+    return seat;
+}
+
+// slot k of seat `seat`:
 data mini_col = [0, 1, 18, 35];
 fn draw_slot_mini(seat: u8, k: u8) {
-    let qc: u8 = mini_col[seat];
+    let qc: u8 = mini_col[scr(seat)];
     let qr: u8 = 2;
     let qk: u8 = k;
     let qb: u8 = (seat << 3) + (seat << 1);

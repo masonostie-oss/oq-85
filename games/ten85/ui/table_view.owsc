@@ -30,9 +30,11 @@ fn draw_mat_seat(seat: u8) {
     }
 }
 
+// name_col, name_row and pip_col are indexed by screen position (scr(seat)); name_off and name_len by seat
 fn draw_name(seat: u8) {
-    put_text(name_col[seat], name_row[seat], name_off[seat], name_len[seat]);
-    put_pips(pip_col[seat], name_row[seat], scores[seat]);
+    let nsp: u8 = scr(seat);
+    put_text(name_col[nsp], name_row[nsp], name_off[seat], name_len[seat]);
+    put_pips(pip_col[nsp], name_row[nsp], scores[seat]);
 }
 
 // a ">" in front of the name of the seat that just moved (255 = nobody)
@@ -43,7 +45,8 @@ fn draw_marker(seat: u8) {
         mi += 1;
     }
     if seat != 255 {
-        put_tile(name_col[seat] - 1, name_row[seat], 30);
+        mi = scr(seat);
+        put_tile(name_col[mi] - 1, name_row[mi], 30);
     }
 }
 

@@ -29,7 +29,7 @@ import gen_art  # noqa: E402
 
 fails = 0
 FRAME = 133200
-UP, DOWN, LEFT, RIGHT, A = 1, 2, 4, 8, 16
+UP, DOWN, LEFT, RIGHT, A, B = 1, 2, 4, 8, 16, 32
 LEVELS = ["hard", "easy", "medium", "hard"]          # seat 0 is the human; the engine never asks it
 BOT_LEVELS = LEVELS[1:]
 
@@ -118,12 +118,12 @@ def snap(g, rnd, scores):
     return dict(f=f, c=c, scores=list(scores), rnd=rnd, draw=list(g.draw), disc=list(g.disc), rng=g.rng.s)
 
 
-def host_script(seed, rs):
+def host_script(seed, rs, np=4):
     """Plays the match on the host engine; returns the list of waits ("events") with their expected state and the keys to press."""
-    g = host.Game(4, LEVELS, seed)
+    g = host.Game(np, LEVELS[:np], seed)
     r = random.Random(rs)
     ev = []
-    scores, starter, rnd = [0] * 4, 0, 1
+    scores, starter, rnd = [0] * np, 0, 1
     last = [None]
 
     def human_turn():
@@ -179,8 +179,8 @@ def host_script(seed, rs):
     while rnd < 60:
         won_any, void, cyc, finished, wins = False, False, 0, False, 0
         while not finished:
-            for u in range(4):
-                p = (starter + u) % 4
+            for u in range(np):
+                p = (starter + u) % np
                 won = human_turn() if p == 0 else bot_turn(p)
                 if won is None:
                     void, finished = not won_any, True
@@ -202,9 +202,12 @@ def host_script(seed, rs):
             top = max(scores)
             if top >= 3 and scores.count(top) == 1:
                 w = scores.index(top)
-                ev.append(dict(kind="end", st=snap(g, rnd, scores), last=last[0], banner="YOU WIN" if w == 0 else model.NAMES[w] + " WINS"))
+                end = dict(kind="end", st=snap(g, rnd, scores), last=last[0], banner="YOU WIN" if w == 0 else model.NAMES[w] + " WINS")
+                ev.append(end)
+                g.deal()                         # A (a rematch) deals a fresh match with the same random generator running on
+                end["after"] = snap(g, 1, [0] * np)
                 return ev
-            starter = (starter + 1) % 4
+            starter = (starter + 1) % np
         g.deal()
         rnd += 1
     raise RuntimeError("match did not end")
@@ -212,9 +215,11 @@ def host_script(seed, rs):
 
 # ---- the emulator side -------------------------------------------------------------------------------------------------
 class Play:
-    def __init__(self, seed, timed=False):
-        name = f"play_{seed}" + ("_timed" if timed else "")
-        img, mp = build_ten85.build("play", ROOT / "build", name=name, seed=seed, levels=BOT_LEVELS, timed=timed, pace=0)
+    def __init__(self, seed, timed=False, np=4, setup=None):
+        name = f"play_{seed}_{np}" + ("_timed" if timed else "") + ("_setup" if setup else "")
+        self.np = np
+        img, mp = build_ten85.build("play", ROOT / "build", name=name, seed=seed, levels=BOT_LEVELS[:np - 1], timed=timed, pace=0,
+                                    players=np, setup=setup)
         self.sym = json.loads(mp.read_text())
         self.V = self.sym["vars"]
         self.e = OQ85Emulator()
@@ -243,8 +248,9 @@ class Play:
 
     def state(self):
         dn, sn = self.var("dn"), self.var("sn")
-        return dict(f=self.arr("fs", 40), c=self.arr("cs", 40), draw=self.arr("dr", dn), disc=self.arr("ds", sn),
-                    scores=self.arr("scores", 4), rnd=self.var("round_no"),
+        n = self.np
+        return dict(f=self.arr("fs", 10 * n), c=self.arr("cs", 10 * n), draw=self.arr("dr", dn), disc=self.arr("ds", sn),
+                    scores=self.arr("scores", n), rnd=self.var("round_no"),
                     rng=sum(self.var(f"s{i}") << (8 * i) for i in range(4)))
 
     def tile_map(self):
@@ -258,51 +264,63 @@ class Play:
         return sum(1 for y in range(200) for x in range(400) if pal[px[y][x]] != frame[y * w + x])
 
 
-def expected_map(x, cur, now=None):
+def expected_map(x, cur, np=4):
     st, k = x["st"], x["kind"]
     ring = None if cur is None else (("pile", cur[0]) if cur[0] < 2 else ("slot", cur[1]))
     common = (st["f"], st["c"], st["scores"], st["rnd"], st["draw"], st["disc"])
     if k == "source":
-        return model.play_map(*common, 0, ("turn",), ring)
+        return model.play_map(*common, 0, ("turn",), ring, np=np)
     if k == "wild":
-        return model.play_map(*common, 0, ("hand", x["hand"], True), ring)
+        return model.play_map(*common, 0, ("hand", x["hand"], True), ring, np=np)
     first, src, won, mover = x["last"]
     if k == "roundover":
-        return model.play_map(*common, mover, ("last", first, src, won), None, "ROUND OVER", True)
-    return model.play_map(*common, mover, ("last", first, src, won), None, x["banner"], False)
+        return model.play_map(*common, mover, ("last", first, src, won), None, "ROUND OVER", True, np=np)
+    return model.play_map(*common, mover, ("last", first, src, won), None, x["banner"], False, np=np, end=True)
 
 
 def diff_cells(a, b):
     return [(r, c) for r in range(32) for c in range(64) if a[r][c] != b[r][c]]
 
 
-def match_case(seed, rs):
-    label = f"match seed {seed}, choices {rs}"
-    ev = host_script(seed, rs)
+def match_case(seed, rs, np=4, after=A):
+    """A whole match with np players.  `after` is the button pressed on the end screen: A (rematch) or B (back to setup)."""
+    label = f"match seed {seed}, choices {rs}, {np} players, then {'A' if after == A else 'B'}"
+    ev = host_script(seed, rs, np)
     n_src = sum(1 for x in ev if x["kind"] == "source")
     n_wild = sum(1 for x in ev if x["kind"] == "wild")
     n_keys = sum(len(x.get("keys", [])) + 1 for x in ev if x["kind"] != "end")
     print(f"  {label}: {len(ev)} waits ({n_src} source choices, {n_wild} wild placements, {n_keys} presses)")
     full = {min(i for i, x in enumerate(ev) if x["kind"] == k) for k in ("source", "wild", "roundover") if any(x["kind"] == k for x in ev)}
-    pl = Play(seed)
+    pl = Play(seed, np=np)
     bad_state, bad_map, bad_ring, bad_kind, bad_frame = [], [], [], [], []
     for i, x in enumerate(ev):
         if x["kind"] == "end":
-            for _ in range(400):
-                if pl.e.halted_wai:
-                    break
-                pl.e.run_cycles(20000)
-            check(f"{label}: the program halts after the winner banner", pl.e.halted_wai)
+            check(f"{label}: the program waits for A or B after the winner banner", pl.run_to_wait(400) and pl.var("wait_kind") == 5)
             got = pl.state()
             bad = [k for k in ("f", "c", "draw", "disc", "scores", "rnd", "rng") if got[k] != x["st"][k]]
             if bad:
                 bad_state.append((i, "end", bad))
-            d = diff_cells(pl.tile_map(), expected_map(x, None))
+            d = diff_cells(pl.tile_map(), expected_map(x, None, np))
             if d:
                 bad_map.append((i, "end", len(d), d[:3]))
-            nb = pl.frame_ok(expected_map(x, None))
+            nb = pl.frame_ok(expected_map(x, None, np))
             if nb:
                 bad_frame.append((i, nb))
+            pl.press(after)
+            if after == B:
+                check(f"{label}: B opens the setup screen", pl.run_to_wait(400) and pl.var("wait_kind") == 6)
+                d = diff_cells(pl.tile_map(), model.setup_map(np, [0, 0, 1, 2], 0))
+                check(f"{label}: the setup screen is the model's picture", not d, f"{len(d)} cells differ")
+                pl.press(A)
+            ok = pl.run_to_wait(600) and pl.var("wait_kind") == 1
+            check(f"{label}: the new match asks for your first choice", ok)
+            got = pl.state()
+            want = x["after"]
+            bad = [k for k in ("f", "c", "draw", "disc", "scores", "rnd", "rng") if got[k] != want[k]]
+            check(f"{label}: the new match is the host engine's next deal, everybody on 0, round 1", not bad, str(bad))
+            src = dict(kind="source", st=want)
+            d = diff_cells(pl.tile_map(), expected_map(src, (0, 0), np))
+            check(f"{label}: the new match's table is the model's picture", not d, f"{len(d)} cells differ")
             continue
         if not pl.run_to_wait():
             check(f"{label}: wait {i} ({x['kind']}) reached", False, "the program never asked for a button")
@@ -321,11 +339,11 @@ def match_case(seed, rs):
             seen = (pl.var("cur_kind"), pl.var("cur_slot"))
             if cur is not None and not same_cursor(seen, cur):
                 bad_ring.append((i, j, seen, cur))
-            d = diff_cells(pl.tile_map(), expected_map(x, cur))
+            d = diff_cells(pl.tile_map(), expected_map(x, cur, np))
             if d:
                 bad_map.append((i, j, len(d), d[:3]))
             if j == 0 and i in full:
-                nb = pl.frame_ok(expected_map(x, cur))
+                nb = pl.frame_ok(expected_map(x, cur, np))
                 if nb:
                     bad_frame.append((i, nb))
             if key is None:
@@ -345,21 +363,23 @@ def match_case(seed, rs):
 
 
 def title_case():
-    """The title screen and the timed seed: two different waits, two different valid deals."""
+    """The title screen and the timed seed: two different waits, two different valid deals; then the setup screen."""
     deals = []
     for wait_frames in (5, 11):
         pl = Play(279, timed=True)
         check(f"title: the program waits for A ({wait_frames} frames)", pl.run_to_wait(200) and pl.var("wait_kind") == 4)
         if wait_frames == 5:
-            m = pl.tile_map()
-            s = model.Screen()
-            s.text(22, 10, "TEN 85"); s.text(21, 13, "PRESS A")
-            d = diff_cells(m, s.m)
-            check("title: the screen shows TEN 85 and PRESS A and nothing else", not d, f"{len(d)} cells differ")
+            d = diff_cells(pl.tile_map(), model.title_map())
+            check("title: the screen shows the three cards, TEN 85 and PRESS A and nothing else", not d, f"{len(d)} cells differ")
         pl.e.run_cycles(FRAME * wait_frames)
         pl.press(A)
+        check("title: pressing A opens the setup screen", pl.run_to_wait(400) and pl.var("wait_kind") == 6)
+        if wait_frames == 5:
+            d = diff_cells(pl.tile_map(), model.setup_map(4, [0, 0, 1, 2], 0))
+            check("setup: the first picture is the model's (4 players, easy / medium / hard)", not d, f"{len(d)} cells differ")
+        pl.press(A)
         ok = pl.run_to_wait(400) and pl.var("wait_kind") == 1
-        check("title: pressing A starts the game (your first choice is asked)", ok)
+        check("title: pressing A on the setup screen starts the game (your first choice is asked)", ok)
         st = pl.state()
         cards = sorted(st["draw"] + st["c"][:40] + st["disc"])
         deck = sorted(host.make_deck())
@@ -368,13 +388,67 @@ def title_case():
     check("title: waiting a different time gives a different deal", deals[0] != deals[1])
 
 
+def setup_case():
+    """The setup screen: every key, with its own small model of the rules (players 2-4, a level per bot, clamped, rows of absent bots gone)."""
+    pl = Play(279, np=4, setup=True)
+    check("setup: the program starts on the setup screen", pl.run_to_wait(200) and pl.var("wait_kind") == 6)
+    np_, lv, sel = 4, [0, 0, 1, 2], 0
+    keys = [DOWN, RIGHT, RIGHT, RIGHT, DOWN, DOWN, DOWN, UP, LEFT, UP, UP, UP, LEFT, LEFT, LEFT, DOWN, DOWN, UP,
+            RIGHT, RIGHT, RIGHT, LEFT, DOWN, RIGHT]
+    bad = []
+    for n, key in enumerate(keys):
+        if key == UP:
+            sel = max(sel - 1, 0)
+        elif key == DOWN:
+            sel = min(sel + 1, np_ - 1)
+        elif key == LEFT:
+            if sel == 0:
+                np_ = max(np_ - 1, 2)
+            else:
+                lv[sel] = max(lv[sel] - 1, 0)
+        else:
+            if sel == 0:
+                np_ = min(np_ + 1, 4)
+            else:
+                lv[sel] = min(lv[sel] + 1, 2)
+        sel = min(sel, np_ - 1)
+        pl.press(key)
+        if not pl.run_to_wait(200) or pl.var("wait_kind") != 6:
+            check(f"setup: still on the setup screen after key {n}", False)
+            return
+        d = diff_cells(pl.tile_map(), model.setup_map(np_, lv, sel))
+        if d:
+            bad.append((n, key, len(d), d[:3]))
+    check("setup: the screen equals the model's picture after every key", not bad, str(bad[:3]))
+    check("setup: the program's own state (players, levels) is what the keys should give",
+          pl.var("np") == np_ and pl.arr("lvl", 4)[1:] == lv[1:], f"{pl.var('np')} {pl.arr('lvl', 4)} want {np_} {lv}")
+    pl.press(A)
+    check("setup: A starts the game", pl.run_to_wait(400) and pl.var("wait_kind") == 1)
+    thr = pl.arr("thr", 4)
+    want = [0] + [(102, 38, 0)[lv[k]] for k in range(1, np_)]
+    check("setup: the bots' error chances follow the chosen levels", thr[:np_] == want, f"{thr[:np_]} want {want}")
+    check("setup: the engine plays with the chosen number of players", pl.var("np") == np_ and pl.var("scr_np") == np_)
+    pl.np = np_
+    st = pl.state()
+    cards = sorted(st["draw"] + st["c"] + st["disc"])
+    check("setup: the deal is whole (every card of the deck is dealt or on the draw pile)", cards == sorted(host.make_deck()), f"{len(cards)} cards")
+    x = dict(kind="source", st=dict(st, scores=[0] * np_))
+    d = diff_cells(pl.tile_map(), expected_map(x, (0, 0), np_))
+    check(f"setup: the table for {np_} players is the model's picture", not d, f"{len(d)} cells differ")
+
+
 def main():
     allmode = sys.argv[1:2] == ["all"]
     title_case()
-    match_case(279, 1)
+    setup_case()
+    match_case(279, 1)                    # four players, then A (a rematch)
+    match_case(5, 4, np=2, after=B)       # two players, then B (back to setup, then A)
+    match_case(11, 6, np=3)               # three players
     if allmode:
         match_case(1234, 2)
         match_case(7, 3)
+        match_case(21, 8, np=2)
+        match_case(33, 9, np=3, after=B)
     print("\nALL PASS" if not fails else f"\n{fails} FAILED")
     sys.exit(1 if fails else 0)
 
