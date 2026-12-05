@@ -7,7 +7,7 @@
 //   $8083 SYS_CAPS2      RO   reserved, reads 0
 //   $8084 SYS_RES_W      RO   native width in 8-pixel tiles
 //   $8085 SYS_RES_H      RO   native height in tiles
-//   $8086 SYS_IRQ_CAUSE  RW1C bit0 VBlank, 1 LYC, 2 DMA, 3 link, 4 timer, 5 SPI
+//   $8086 SYS_IRQ_CAUSE  RW1C bit0 VBlank, 1 LYC, 2 DMA, 3 link, 4 timer, 5 reserved (was SPI, cancelled)
 //   $8087-$808F               reserved, read 0, writes ignored
 //
 // Every interrupt source is a one-clk pulse (high in sub 0 of the cycle after the event).
@@ -26,7 +26,7 @@ module oq_sys (
     input  logic [7:0]  mmio_wdata,
     output logic [7:0]  mmio_rdata,
     input  logic        mmio_we,
-    input  logic [5:0]  irq_src        // {spi, timer, link, dma, lyc, vblank}
+    input  logic [5:0]  irq_src        // {reserved (was SPI), timer, link, dma, lyc, vblank}
 );
     import oq85_pkg::*;
 

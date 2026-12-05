@@ -249,7 +249,7 @@ module oq_top (
         .irq_link   (irq_link)
     );
 
-    // Timer (bit 4) and SPI (bit 5) join the cause latch when those blocks exist
+    // Timer (bit 4) joins the cause latch when that block exists; bit 5 is reserved (the SPI port was cancelled)
     oq_sys u_sys (
         .clk        (clk),
         .reset_n    (reset_n),

@@ -375,6 +375,58 @@ check("owsc zp: an @function reference in asm is treated as a call", fr["inner"]
 check("owsc zp: the same local name in two functions is fine",
       compile_error("fn a() { let t: u8 = 1; mem_write($10, t); }\nfn b() { let t: u8 = 2; mem_write($11, t); }\na();\nb();") is None)
 
+
+# parameters are shared like locals: one area per call chain, not per program
+pe = orun("""
+fn leaf(x: u8) -> u8 { return x + 1; }
+fn mid(a: u8, b: u8) -> u8 {
+    let r: u8 = leaf(a);          // a call while mid's own parameters are live
+    return r + b + a;              // a and b must still be intact
+}
+fn top(p: u8, q: u8, r: u8) -> u8 { return mid(p, q) + r; }
+mem_write($10, top(1, 2, 4));      // mid = (1+1) + 2 + 1 = 5, top = 5 + 4 = 9
+mem_write($11, mid(10, 20));       // (10+1) + 20 + 10 = 41
+mem_write($12, leaf(leaf(leaf(5))));   // nested calls in arguments: 8
+mem_write($13, mid(leaf(1), leaf(2)));  // mid(2, 3) = (2+1) + 3 + 2 = 8
+""")
+check("owsc params: callers keep their parameters across a call, nested calls in arguments work",
+      (pe.mem[0x10], pe.mem[0x11], pe.mem[0x12], pe.mem[0x13]) == (9, 41, 8, 8))
+
+src_share = """
+fn a1(x: u8, y: u8, z: u8) { mem_write($10, x + y + z); }
+fn a2(x: u8, y: u8, z: u8) { mem_write($11, x + y + z); }
+fn a3(x: u8, y: u8, z: u8) { mem_write($12, x + y + z); }
+a1(1, 2, 3);
+a2(4, 5, 6);
+a3(7, 8, 9);
+"""
+comp_sh = owsc.compile_program_ex(src_share)[1]
+sm = owsc.symbol_map(comp_sh)["param_space"]
+check("owsc params: siblings share the same parameter bytes (3 functions x 3 bytes use 3)", sm["top"] == 0x80 + 3)
+pe = orun(src_share)
+check("owsc params: ... and each still gets its own arguments", (pe.mem[0x10], pe.mem[0x11], pe.mem[0x12]) == (6, 15, 24))
+
+chain = "fn f0(a: u8, b: u8, c: u8, d: u8) { mem_write($10, a + b + c + d); }\n"
+for i in range(1, 6):
+    chain += f"fn f{i}(a: u8, b: u8, c: u8, d: u8) {{ f{i-1}(a, b, c, d); }}\n"
+chain += "f5(1, 2, 3, 4);\n"
+comp_ch = owsc.compile_program_ex(chain)[1]
+smc = owsc.symbol_map(comp_ch)["param_space"]
+check("owsc params: a chain of calls stacks its parameters (6 functions x 4 bytes = 24)", smc["top"] == 0x80 + 24)
+check("owsc params: the chain still computes the right answer", orun(chain).mem[0x10] == 10)
+
+many = "".join(f"fn g{i}(a: u8, b: u8, c: u8, d: u8) {{ mem_write($10, a + b + c + d); }}\n" for i in range(40))
+many += "".join(f"g{i}(1, 1, 1, 1);\n" for i in range(40))
+check("owsc params: 40 sibling functions with 4 parameters each (160 bytes) now compile", compile_error(many) is None)
+
+deep = "fn d0(a: u8, b: u8, c: u8, d: u8) { mem_write($10, a); }\n"
+for i in range(1, 18):
+    deep += f"fn d{i}(a: u8, b: u8, c: u8, d: u8) {{ d{i-1}(a, b, c, d); }}\n"
+deep += "d17(1, 2, 3, 4);\n"
+err = compile_error(deep)
+check("owsc params: a call chain that really needs more than 64 bytes is still an error, naming the function",
+      err is not None and "parameter space" in err and "'d" in err)
+
 # Ten 85 random numbers (games/ten85/engine/prng.owsc) against the frozen vectors
 prng_src = (ROOT / "games" / "ten85" / "engine" / "prng.owsc").read_text()
 vectors = json.loads((ROOT / "games" / "ten85" / "vectors" / "prng.json").read_text())

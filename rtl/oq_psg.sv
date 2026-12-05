@@ -1,6 +1,6 @@
 // ============================================================================
 // OQ-PSG: 4-Channel Hybrid Audio Synthesizer ($8020-$803F)
-// Spec: OQ85-REV2 | 2x Pulse (Env+Sweep), 1x Internal 16B Wave RAM, 1x Noise
+// Spec: OQ85-REV3 | 2x Pulse (Env+Sweep), 1x Internal 16B Wave RAM, 1x Noise
 // ============================================================================
 `timescale 1ns/1ps
 `default_nettype none

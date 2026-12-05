@@ -5,7 +5,7 @@ Language summary (details: docs/OWSC_REFERENCE.md)
   let x: u8 = expr;            variables live in zero page ($30-$7F); u8, i8, u16 (u16 is stored but 8-bit in expressions)
   let a: u8[N];  let a: u8[N] @ $0300;   RAM array, N <= 256, index is u8; auto placed from $0200 up, or at a fixed address
   data t = [1, 2, $FF];  data s = "text";  data b = incbin("file.bin");     read-only tables in ROM, read with t[i]
-  const C = expr;  fn f(a: u8, b: u8) -> u8 { ... }  (no recursion: parameters have fixed slots)
+  const C = expr;  fn f(a: u8, b: u8) -> u8 { ... }  (no recursion: parameters have fixed slots, shared by call chain)
   if / else if / else, while, break, continue, return, asm { ... } with @name for variables, arrays, constants, functions
   conditions: == != < <= > >=, && || !, parentheses; && and || short-circuit
   expressions are 8-bit, left to right, no operator precedence: + - & | ^ << >>   (use parentheses)
@@ -202,7 +202,7 @@ ARRAY_LIMIT = 0x8000           # arrays must end below the MMIO page
 
 class Compiler:
     def __init__(self, source: str, tokens: list[Token], base_addr: int = 0xC000,
-                 frame_plan: tuple[int, dict[str, int]] | None = None) -> None:
+                 frame_plan: tuple | None = None) -> None:
         self.source = source
         self.tokens = tokens
         self.pos = 0
@@ -211,7 +211,6 @@ class Compiler:
         self.vars: dict[str, VarInfo] = {}
         self.arrays: dict[str, ArrInfo] = {}
         self.next_zp = 0x30       # $0030-$007F for non-param OWSC variables
-        self.next_param_zp = 0x80 # $0080-$00BF for function parameter slots
         self.next_array = ARRAY_POOL_START
         self.funcs: dict[str, FnInfo] = {}
         self.lines: list[str] = []
@@ -223,7 +222,13 @@ class Compiler:
         # the frames of everything that can call it, so functions that are never active together share bytes.
         # Pass 1 (frame_plan is None) only measures; pass 2 gets (start of the locals area, frame base per function).
         self.planned = frame_plan is not None
-        self.locals_start, self.frame_base = frame_plan if frame_plan else (0x30, {})
+        self.locals_start, self.frame_base = (frame_plan[0], frame_plan[1]) if frame_plan else (0x30, {})
+        # Parameters work the same way in their own area $0080-$00BF: a function's parameters sit above the
+        # parameters of everything that can call it, and functions never active together share bytes.
+        self.param_base: dict[str, int] = frame_plan[2] if frame_plan and len(frame_plan) > 2 else {}
+        self.fn_psize: dict[str, int] = {}                # bytes of parameters per function
+        self.param_fn = ""                                # function whose header is being read
+        self.param_off = 0
         self.fn_size: dict[str, int] = {}                 # bytes of locals per function
         self.fn_calls: dict[str, set[str]] = {}           # direct calls per function (asm @name counts as a call)
         self.local_off = 0
@@ -283,10 +288,12 @@ class Compiler:
     def alloc_var(self, name: str, vtype: str, line: int, is_param: bool = False) -> VarInfo:
         size = 2 if vtype == "u16" else 1
         if is_param:
-            if self.next_param_zp + size > 0xC0:
-                raise OWSCError(f"Line {line}: out of Zero-Page parameter space ($0080-$00BF)")
-            info = VarInfo(name, vtype, self.next_param_zp, is_param=True)
-            self.next_param_zp += size
+            addr = 0x80 + self.param_base.get(self.param_fn, 0) + self.param_off
+            if self.planned and addr + size > 0xC0:
+                raise OWSCError(f"Line {line}: out of Zero-Page parameter space ($0080-$00BF): function "
+                                f"'{self.param_fn}' sits above the parameters of its callers and needs more than is left")
+            self.param_off += size
+            info = VarInfo(name, vtype, addr, is_param=True)
             self.vars[name] = info
             return info
 
@@ -932,15 +939,17 @@ class Compiler:
             self.consts[f"{name}_len"] = length
         self.arrays[name] = ArrInfo(name, length, None, label)
 
-    def plan_frames(self) -> dict[str, int]:
-        """After pass 1: where each function's locals start, relative to the locals area.  A function's frame sits
-        above the frames of all its callers (direct and indirect), so a callee never overwrites a caller's locals."""
+    def plan_frames(self, sizes: dict[str, int] | None = None) -> dict[str, int]:
+        """After pass 1: where each function's locals (or, given `fn_psize`, its parameters) start, relative to their
+        area.  A function's frame sits above the frames of all its callers (direct and indirect), so a callee never
+        overwrites a caller's locals or parameters."""
+        sizes = self.fn_size if sizes is None else sizes
         base = {f: 0 for f in self.funcs}
         edges = [(c, f) for c, callees in self.fn_calls.items() for f in callees if f != c and f in base]
         for _ in range(len(base) + 1):
             changed = False
             for c, f in edges:
-                need = base.get(c, 0) + self.fn_size.get(c, 0)
+                need = base.get(c, 0) + sizes.get(c, 0)
                 if need > base[f]:
                     base[f] = need
                     changed = True
@@ -976,6 +985,8 @@ class Compiler:
 
                 saved_vars = dict(self.vars)
                 params: list[tuple[str, str, VarInfo]] = []
+                self.param_fn = fname
+                self.param_off = 0
                 if not self.match("PUNCT", ")"):
                     while True:
                         pname_tok = self.consume("IDENT")
@@ -987,6 +998,7 @@ class Compiler:
                             break
                         self.consume("PUNCT", ",")
 
+                self.fn_psize[fname] = self.param_off
                 ret_type: str | None = None
                 if self.match("ARROW"):
                     ret_type = self.consume("IDENT").value
@@ -1098,9 +1110,9 @@ def compile_program_ex(source: str, base_addr: int = 0xC000, path: Path | None =
         tokens = tokenize(text)
         first = Compiler(text, tokens, base_addr=base_addr)       # pass 1: measure the frames
         first.compile_program()
-        if not any(first.fn_size.values()):
+        if not any(first.fn_size.values()) and not any(first.fn_psize.values()):
             return first.lines_text, first
-        plan = (first.next_zp, first.plan_frames())
+        plan = (first.next_zp, first.plan_frames(), first.plan_frames(first.fn_psize))
         comp = Compiler(text, tokens, base_addr=base_addr, frame_plan=plan)
         comp.compile_program()
         return comp.lines_text, comp
@@ -1119,6 +1131,9 @@ def symbol_map(comp: "Compiler") -> dict:
         "arrays": {n: {"addr": a.base, "len": a.length} for n, a in comp.arrays.items() if not a.is_data},
         "data": {n: {"label": a.label, "len": a.length} for n, a in comp.arrays.items() if a.is_data},
         "funcs": sorted(comp.funcs),
+        "param_space": {"frames": {f: {"base": 0x80 + comp.param_base.get(f, 0), "size": comp.fn_psize.get(f, 0)}
+                                   for f in sorted(comp.funcs)},
+                        "top": max([0x80] + [0x80 + comp.param_base.get(f, 0) + comp.fn_psize.get(f, 0) for f in comp.funcs])},
         "zero_page": {"globals_end": comp.locals_start, "frames": {f: {"base": comp.locals_start + comp.frame_base.get(f, 0),
                                                                     "size": comp.fn_size.get(f, 0)} for f in sorted(comp.funcs)},
                       "top": max([comp.locals_start] + [comp.locals_start + comp.frame_base.get(f, 0) + comp.fn_size.get(f, 0)

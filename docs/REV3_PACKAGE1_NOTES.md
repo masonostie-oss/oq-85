@@ -11,7 +11,7 @@ Results: strict lint clean; CPU 184 checks (x2); peripherals 51 checks (x2, now 
 - Tests: `BIN` removed everywhere; new 4bpp test card with an independent golden render; parity ROMs run once each; mutation list updated (Pocket mutation replaced by 3 Station-path ones).
 
 ## R3-1 SYS block ($8080-$808F)
-- `rtl/oq_sys.sv`: ID $85, REV $03, CAPS $00 (bits set as features land), CAPS2 $00, RES_W 50, RES_H 25, IRQ_CAUSE (RW1C, sticky, bits: 0 VBlank, 1 LYC, 2 DMA, 3 link, 4 timer, 5 SPI).
+- `rtl/oq_sys.sv`: ID $85, REV $03, CAPS $00 (bits set as features land), CAPS2 $00, RES_W 50, RES_H 25, IRQ_CAUSE (RW1C, sticky, bits: 0 VBlank, 1 LYC, 2 DMA, 3 link, 4 timer, 5 reserved: the SPI port was cancelled).
 - The sources are one-clk pulses, so the latch samples every clk; the bit is set before the CPU's read in the next cycle. A clear in the same clk as a pulse loses to the pulse.
 - $8087-$80FF read 0 and ignore writes.
 - Parity ROM `14_sys` covers readback, writes ignored, polled latch timing, partial clear, clear-while-IRQ-pending and a handler that alternates "clear seen bits" and "clear all".
@@ -20,4 +20,4 @@ Results: strict lint clean; CPU 184 checks (x2); peripherals 51 checks (x2, now 
 
 ## Known
 - The SoC map page still shows REV2; it is updated in package 3.
-- Pin count is now about 52 (bin_mode gone); SPI pins come in package 2.
+- Pin count is now about 52 (bin_mode gone); the SPI port is cancelled, the second pad data line (`PAD_STATE3`) takes one pin: 53 of 56 after REV3.

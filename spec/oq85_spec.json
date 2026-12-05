@@ -602,16 +602,14 @@
       "attr_map": 0,
       "sprite_palette": 1,
       "timer": 2,
-      "multiplier": 3,
-      "spi": 4
+      "multiplier": 3
     },
     "irq_cause_bits": {
       "vblank": 0,
       "lyc": 1,
       "dma": 2,
       "link": 3,
-      "timer": 4,
-      "spi": 5
+      "timer": 4
     }
   }
 }

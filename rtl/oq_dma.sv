@@ -1,6 +1,6 @@
 // ============================================================================
-// OQ-DMA: 1 Byte/Cycle Block Copy & Fill Accelerator ($8070-$8076)
-// Spec: OQ85-REV2 | Full MMIO Readback + Synchronous CE Gating
+// OQ-DMA: Block Copy (1 byte per 2 cycles) & Fill (1 byte per cycle) Accelerator ($8070-$8076)
+// Spec: OQ85-REV3 | Full MMIO Readback + Synchronous CE Gating
 // ============================================================================
 `timescale 1ns/1ps
 `default_nettype none
@@ -27,7 +27,7 @@ module oq_dma (
     logic [15:0] len;
     logic        mode_fill;  // 1 = Fill (src_ptr[7:0]), 0 = Copy (src -> dst)
     logic        irq_en;     // DMA_CTRL[2]
-    logic        ctrl_en;    // DMA_CTRL[0]
+    logic        ctrl_en;    // DMA_CTRL[0]: stored and read back, used by nothing. Reserved, no function; software writes 0
     logic        rd_phase;   // Copy mode: 0 = read src, 1 = write dst
     logic [7:0]  rd_buf;     // Latched byte between Copy read and write phases
 

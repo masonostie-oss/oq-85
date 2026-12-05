@@ -1,6 +1,6 @@
 // ============================================================================
 // OQ-CORE8: 8-Bit Load/Store RISC CPU Core (Fixed 16-Bit Little-Endian Words)
-// Spec: OQ85-REV2 | Multi-Cycle FSM (3/4/5/6 Clocks) | 32 Instructions
+// Spec: OQ85-REV3 | Multi-Cycle FSM (3/4/5/6 Clocks) | 32 Instructions
 // ============================================================================
 `timescale 1ns/1ps
 `default_nettype none

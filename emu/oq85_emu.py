@@ -1118,14 +1118,22 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
                 e.pad_in = (base_pad | pad.pad()) & 0xFF
                 e.run_frame()
                 pad.frame_done()
+            t1 = time.time()
             w, h, f = e.render_frame()
             img.put(_fb_to_photo_rows(w, h, f))
             scaled = img.zoom(scale, scale)
             canvas.itemconfigure(1, image=scaled)
-            dt = max(time.time() - t0, 1e-6)
-            keep["fps"] = 0.7 * keep["fps"] + 0.3 * (n / dt) if keep["fps"] else n / dt
-            status.set(f"{'FAST x8' if keep['fast'] else 'normal'} | {keep['fps']:4.1f} frames/s "
-                       f"(hardware is 60) | frame {e.frames} | last key {keep['key']} | PAD=${e.pad_state:02X}")
+            t2 = time.time()
+            emu_ms = (t1 - t0) * 1000.0 / n          # per emulated frame
+            draw_ms = (t2 - t1) * 1000.0             # per picture
+            tot = max(t2 - t0, 1e-6)
+            sm = lambda old, new: new if not old else 0.7 * old + 0.3 * new
+            keep["fps"] = sm(keep["fps"], n / tot)
+            keep["emu_ms"] = sm(keep.get("emu_ms", 0.0), emu_ms)
+            keep["draw_ms"] = sm(keep.get("draw_ms", 0.0), draw_ms)
+            status.set(f"{'FAST x8' if keep['fast'] else 'normal'} | {keep['fps']:4.1f} frames/s (hardware 60) | "
+                       f"emulate {keep['emu_ms']:3.0f} ms/frame + draw {keep['draw_ms']:3.0f} ms/picture | "
+                       f"frame {e.frames} | key {keep['key']} | PAD=${e.pad_state:02X}")
             root.after(1, tick)
 
         root.after(1, tick)
