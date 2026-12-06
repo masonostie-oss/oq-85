@@ -11,6 +11,7 @@ run() { # name top params files...
 }
 
 echo "--- generate"; python3 tools/gen_spec.py; python3 tools/gen_cycles_svh.py; python3 tools/mk_smoke_rom.py
+echo "--- SoC map page matches the spec"; python3 tools/gen_soc_map.py --check
 echo "--- strict lint (-Wall, whole chip)"
 verilator --lint-only -Wall --top-module oq_top -Irtl $RTL && echo "lint clean"
 echo "--- strict lint, board chips (mapper, clock chip)"

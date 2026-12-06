@@ -1,6 +1,6 @@
 # OQ 85 REV3 change list
 
-**Status (updated 2026-12-06): packages 1, 2 and 3 built and verified on the RTL and the emulator.** Package 1: R3-0 one screen, R3-1 SYS block. Package 2: R3-7 second pad, R3-2 timer, R3-3 multiplier with MAC accumulate and ACC_SAT, R3-8 sprite edge wrap. Package 3: R3-5 palette banks, R3-6 attribute map, and decision 34 (opt-in hblank LYC, overflow-line register). What was built, the rules as built and the tests: `docs/REV3_PACKAGE23_NOTES.md`. R3-4 (SPI) is CANCELLED (decision 1, 2026-12-04). Still open from this list: the SoC map page.
+**Status: FROZEN 2026-12-06 (decision 39).** Packages 1, 2 and 3 and the two freeze-audit fixes are built and verified on the RTL and the emulator; any further chip change reopens the freeze. Package 1: R3-0 one screen, R3-1 SYS block. Package 2: R3-7 second pad, R3-2 timer, R3-3 multiplier with MAC accumulate and ACC_SAT, R3-8 sprite edge wrap. Package 3: R3-5 palette banks, R3-6 attribute map, and decision 34 (opt-in hblank LYC, overflow-line register). What was built, the rules as built and the tests: `docs/REV3_PACKAGE23_NOTES.md`. R3-4 (SPI) is CANCELLED (decision 1, 2026-12-04). Still open from this list: the SoC map page.
 
 Decided: one screen for the whole family (400x200, 4bpp, 8 MHz), plus sections 1 to 3 of the Phase 2.5 talk.
 Parked: standard bank interface, pin plan and shuttle (but see "Pins" below, it came back sooner than planned).
@@ -100,7 +100,7 @@ Bank interface, pin plan, on-chip RAM, more sprites (8 per line, 32 total stand)
 ## Order of delivery
 1. R3-0 and R3-1 (the clean-up and the SYS block): **done**.
 2. R3-7 (`PAD_STATE2/3`), R3-2 (timer), R3-3 (multiplier with accumulate), R3-8 (sprite edge wrap): **done 2026-12-06**.
-3. R3-5 and R3-6 (video) and decision 34: **done 2026-12-06**, with docs and the mutation run with new mutations; the SoC map page is still to do (timer prescale, reload, signed multiply, accumulate, IRQ cause not cleared, attribute flips, tile bit 8, palette bank select, pad byte order).
+3. R3-5 and R3-6 (video) and decision 34: **done 2026-12-06**, with docs and the mutation run with new mutations; the SoC map page was rewritten at the freeze (mutations: timer prescale, reload, signed multiply, accumulate, IRQ cause not cleared, attribute flips, tile bit 8, palette bank select, pad byte order).
 
 ## Decisions (original list; outcomes)
 1. Palette banks: 4 banks x 16 shared by BG and sprites: **decided, shared**.
