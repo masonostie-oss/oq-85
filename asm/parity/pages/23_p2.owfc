@@ -1,0 +1,45 @@
+; Board ROM page 2 for 23_mapper.owfc (assembled at $8000: $8000-$80FF is the page tag, slot A shows $8100-$9FFF).
+; Runs in slot A, called from system ROM with p0 = the log pointer.  Streams PAGE_B 6 and 7 through slot B by writing
+; PAGE_B directly (D3; the caller left slot B on board ROM base bank 3, so ROM pages 12 and 13), then switches slot A under its own feet: the instruction after the PAGE_A write is fetched
+; from page 3 (the F1 hazard, on purpose), and page 3 switches back.
+.org $8000
+tag:
+    .byte $54, $41, $47, $32, $02, $00, $11, $22   ; "TAG2" ...
+.org $8100
+entry:
+    ldi r2, #$FF
+    ldi r3, #$E0            ; p1 = mapper
+    ldi r6, #6
+    st r6, [p1 + 5]         ; PAGE_B = 6, written by the program (D3)
+    ldi r4, #$A0
+    ldi r5, #$10            ; p2 = $A010
+    ldi r6, #0
+    push r0
+    push r1
+    ldi r1, #16
+sum6:
+    ldi_p r0, [p2]+
+    add r6, r0
+    subi r1, #1
+    bne sum6
+    pop r1
+    pop r0
+    sti_p r6, [p0]+
+    ldi r6, #7
+    st r6, [p1 + 5]         ; PAGE_B = 7
+    ld r6, [p2 + 0]         ; $A020 of page 7
+    sti_p r6, [p0]+
+    ld r6, [p2 + 63]
+    sti_p r6, [p0]+
+    ldi r6, #3
+    jra at_switch
+.org $8160
+at_switch:
+    st r6, [p1 + 2]         ; PAGE_A = 3: the next fetch ($8162) comes from page 3
+    ldi r6, #$EE            ; never runs (page 3 has other code here)
+    sti_p r6, [p0]+
+.org $8170
+back:
+    ldi r6, #$B2            ; page 3 switched back to page 2 and lands here
+    sti_p r6, [p0]+
+    ret

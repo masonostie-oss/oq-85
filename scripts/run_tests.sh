@@ -13,6 +13,8 @@ run() { # name top params files...
 echo "--- generate"; python3 tools/gen_spec.py; python3 tools/gen_cycles_svh.py; python3 tools/mk_smoke_rom.py
 echo "--- strict lint (-Wall, whole chip)"
 verilator --lint-only -Wall --top-module oq_top -Irtl $RTL && echo "lint clean"
+echo "--- strict lint, board chips (mapper, clock chip)"
+verilator --lint-only -Wall --top-module oq_mapper rtl/board/oq_mapper.sv && verilator --lint-only -Wall --top-module oq_rtc rtl/board/oq_rtc.sv && echo "board lint clean"
 
 echo "--- CPU, ce every clock";    run core1 tb_core8  ""            rtl/oq85_pkg.sv rtl/oq_core8.sv sim/tb_core8.sv
 echo "--- CPU, ce every 4th clock"; run core4 tb_core8  "-GCE_DIV=4"  rtl/oq85_pkg.sv rtl/oq_core8.sv sim/tb_core8.sv
@@ -42,3 +44,7 @@ echo "--- Ten 85 on the RTL: the table picture, 20 turns of watch mode and play 
 python3 tools/test_ten85_rtl.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Hardware demo: 48 frames with a scripted pad on the RTL and the emulator vs an independent model (picture, raster timing, DMA, sound); starter kit; sprite edges"
 python3 tools/test_hwdemo.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- Board (Platform Contract): formats, the emulator's mapper vs a reference, the clock chip vs the calendar, ROMs 23-25 on RTL and emulator"
+python3 tools/test_board.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- Link with two chips: slave mode on RTL and emulator, the contract's link protocol (Station host, Pocket controller)"
+python3 tools/test_link.py | grep -E "FAIL|ALL PASS|FAILED|info:"

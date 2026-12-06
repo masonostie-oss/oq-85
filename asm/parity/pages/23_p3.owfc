@@ -1,0 +1,13 @@
+; Board ROM page 3 for 23_mapper.owfc: the code that page 2's PAGE_A write at $8160 falls into, at the same address.
+.org $8000
+    .byte $54, $41, $47, $33   ; "TAG3"
+.org $8100
+    .byte $FF, $FF
+.org $8162
+    ldi r6, #$B3            ; proof that this page ran
+    sti_p r6, [p0]+
+    ldi r6, #2
+    nop
+    nop
+    nop
+    st r6, [p1 + 2]         ; PAGE_A = 2 at $816E: the next fetch ($8170) is page 2's "back"

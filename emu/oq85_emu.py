@@ -395,6 +395,8 @@ class OQ85Emulator:
         self.pad_bit_cnt = 0
         self.pad_poll_div = 0
         self.link_rx_in = 1         # level on the link_rx pin
+        self.link_clk_in = 0        # level an outside master drives on link_clk (slave mode); the board pulls it down
+        self.lclk_prev = 0          # link_clk level seen at the previous edge (the RTL's synchroniser output)
         self.link_tx_reg = 0
         self.link_rx_reg = 0
         self.link_cfg = 0
@@ -416,6 +418,9 @@ class OQ85Emulator:
         self.mul_ctrl = 0           # bit 2 (ACC_CLR) is never stored
         self.mul_res = 0
         self.mul_acc = 0
+
+        # ---- board (mapper, cards, clock chip): None = the plain test board, cart window read-only ----
+        self.board = None
 
         # ---- tracing ----
         self.trace = None           # open text file or None
@@ -648,6 +653,8 @@ class OQ85Emulator:
             self._mmio_write(addr, val & 0xFF)
         elif addr < 0x8000:
             self.mem[addr] = val & 0xFF
+        elif self.board is not None:
+            self.board.bus_write(addr, val & 0xFF)
 
     # ------------------------------------------------------------------
     # CPU state machine (one call = one system-cycle edge with no stall)
@@ -909,8 +916,12 @@ class OQ85Emulator:
         return pulse
 
     # ------------------------------------------------------------------
-    # Pad scan and link (system-cycle part; the slave side needs an external clock and
-    # is not modelled: a slave transfer simply never advances)
+    # Pad scan and link.  Slave mode follows link_clk_in, the level an outside master drives
+    # (W6): a level change presented for this cycle acts at this cycle's edge.  In the RTL
+    # the 2-flop synchroniser adds that delay: an outside clock that changes in sub 1 of
+    # cycle N acts at the ce edge of cycle N; another OQ 85's master clock, which changes
+    # at its edge N-1, acts in sub 2 of cycle N, which the CPU cannot tell apart (its reads
+    # latch at the end of sub 1) - see tools/link2.py.
     # ------------------------------------------------------------------
     def _io_edge(self) -> bool:
         pulse = False
@@ -935,6 +946,19 @@ class OQ85Emulator:
                 self.pad2_shift_hi = ((self.pad2_shift_hi << 1) | bit2) & 0x7FFF
                 self.pad_bit_cnt -= 1
 
+        lv = self.link_clk_in
+        if self.link_busy and not (self.link_cfg & 0x40):
+            if lv and not self.lclk_prev:                       # rising: shift in
+                self.link_rx_reg = ((self.link_rx_reg << 1) | self.link_rx_in) & 0xFF
+            elif self.lclk_prev and not lv:                     # falling: shift out, count
+                self.link_tx_reg = (self.link_tx_reg << 1) & 0xFF
+                if self.link_bit_cnt == 1:
+                    self.link_busy = 0
+                    self.link_bit_cnt = 0
+                    pulse = bool(self.link_cfg & 0x20)
+                else:
+                    self.link_bit_cnt -= 1
+        self.lclk_prev = lv
         if self.link_busy and (self.link_cfg & 0x40):
             d = self.link_div
             self.link_div = (d + 1) & 3
@@ -952,6 +976,12 @@ class OQ85Emulator:
                     else:
                         self.link_bit_cnt -= 1
         return pulse
+
+    def link_pins(self) -> tuple[int, int | None]:
+        """(link_tx level, link_clk level this chip drives or None when it lets the line float), after the last edge."""
+        tx = (self.link_tx_reg >> 7) & 1 if self.link_busy else 1
+        clk = self.link_clk_int if (self.link_busy and (self.link_cfg & 0x40)) else None
+        return tx, clk
 
     # ------------------------------------------------------------------
     # Timer (system-cycle part): returns True when it pulses its IRQ
@@ -1226,6 +1256,8 @@ class OQ85Emulator:
                 self._mmio_write(addr, wdata)
             elif addr < 0x8000:
                 self.mem[addr] = wdata
+            elif self.board is not None:                     # cart window, mapper registers (emu/oq85_board.py)
+                self.board.bus_write(addr, wdata)
 
         # state seen by the edge: writes of this cycle have landed (a DMA start already stalls the CPU)
         dma_now = self.dma_active
@@ -1325,6 +1357,8 @@ class OQ85Emulator:
                    " ".join("%02X" % x for x in self.psg_wave))
         if self.audio:
             out.append("E AUD ticks=%d ones=%d fnv=%08X" % (self.psg.ticks, self.psg.ones, self.psg.fnv))
+        if self.board is not None:
+            out.extend(self.board.dump())
         return out
 
     # ------------------------------------------------------------------
@@ -1576,6 +1610,8 @@ def main() -> None:
     ap.add_argument("--wav-loud", action="store_true", help="with --wav: scale the loudest sample to 90 percent of full scale")
     ap.add_argument("--wav", type=Path, default=None, help="render the PSG output to a 16-bit mono .wav (50 kHz)")
     ap.add_argument("--window", action="store_true", help="interactive Tk window")
+    ap.add_argument("--board", choices=("station", "pocket"), default=None,
+                    help="run on the Platform Contract board (mapper, cards, device RAM, clock chip; tools/oq85_boards.py)")
     ap.add_argument("--trace", type=Path, default=None, help="write an RTL-comparable trace here")
     ap.add_argument("--trace-level", type=int, default=1, help="1 = F/Q/W/P/E lines, 2 = add per-cycle C lines")
     args = ap.parse_args()
@@ -1585,6 +1621,9 @@ def main() -> None:
     emu.pad_in = args.pad & 0xFF
     emu.pad_in2, emu.pad_in3, emu.pad_in4 = args.pad2 & 0xFF, args.pad3 & 0xFF, args.pad4 & 0xFF
     emu.load_rom(rom_bytes, base_addr=args.base)
+    if args.board:
+        import oq85_boards
+        oq85_boards.build(args.board, rom_bytes, args.base).make().attach(emu)
 
     tf = None
     if args.trace:

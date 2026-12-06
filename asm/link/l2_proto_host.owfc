@@ -1,0 +1,141 @@
+; Link pair 2, chip A: a Station as the link host (master) running the Platform Contract protocol against a Pocket
+; used as a controller (l2_proto_dev.owfc): reset, assign addresses until nobody answers, identify, polls, a frame to
+; an absent device, a frame with a bad check byte, reset again.  A script table drives it: (0, byte) clocks a byte out,
+; (1, n) clocks n filler bytes ($FF) to read a reply, (2, n) waits n x about 125 cycles (the turnaround the device
+; needs to build a reply), (3, 0) ends.  Every byte received is logged from $0400; GAP ($40) is the pause after each
+; byte, which the device needs to take the byte in its interrupt and re-arm (tools/test_link.py measures the least
+; that works).
+.include "../oq85_mmio.inc"
+.equ GAP $40
+.equ SPH $42
+.equ SPL $43
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r6, #24
+    stz r6, GAP
+    ldi r0, #$04
+    ldi r1, #$00            ; p0 = log
+    ldi r2, #$80
+    ldi r3, #$60            ; p1 = LINK_DATA, LINK_CTRL
+    ldi r6, #(script >> 8)
+    stz r6, SPH
+    ldi r6, #(script & $FF)
+    stz r6, SPL
+    ldi r4, #250            ; let the device boot and arm
+warm:
+    subi r4, #1
+    bne warm
+step:
+    ldz r4, SPH
+    ldz r5, SPL
+    ldi_p r6, [p2]+         ; kind
+    push r6
+    ldi_p r6, [p2]+         ; value
+    stz r4, SPH
+    stz r5, SPL
+    pop r4
+    cmpi r4, #0
+    bne not_byte
+    push r2
+    push r3
+    ldi r2, #(xfer >> 8)
+    ldi r3, #(xfer & $FF)
+    call p1
+    pop r3
+    pop r2
+    bra step
+not_byte:
+    cmpi r4, #1
+    bne not_fill
+    mov r5, r6
+fill:
+    ldi r6, #$FF
+    push r5
+    push r2
+    push r3
+    ldi r2, #(xfer >> 8)
+    ldi r3, #(xfer & $FF)
+    call p1
+    pop r3
+    pop r2
+    pop r5
+    subi r5, #1
+    bne fill
+    bra step
+not_fill:
+    cmpi r4, #2
+    bne the_end
+turn:
+    ldi r5, #20
+turn_in:
+    subi r5, #1
+    bne turn_in
+    subi r6, #1
+    bne turn
+    jra step
+the_end:
+    hlt
+
+; clock one byte out and in: r6 out, r6 in (logged through p0); then wait GAP loops (6 cycles each).  Points p1 at the
+; link registers itself; the caller saves p1 around the call.
+xfer:
+    push r4
+    ldi r2, #$80
+    ldi r3, #$60
+    st r6, [p1 + 0]
+    ldi r4, #$C0            ; start, master
+    st r4, [p1 + 1]
+xbusy:
+    ld r4, [p1 + 1]
+    andi r4, #$80
+    bne xbusy
+    ld r6, [p1 + 0]
+    sti_p r6, [p0]+
+    ldz r4, GAP
+xgap:
+    subi r4, #1
+    bne xgap
+    pop r4
+    ret
+
+script:
+    ; RESET to everyone
+    .byte 0, $A5, 0, $0F, 0, $00, 0, $08, 0, $00, 0, $17
+    .byte 2, 12             ; turnaround: let the device build its reply
+    ; ASSIGN address 1
+    .byte 0, $A5, 0, $0F, 0, $00, 0, $03, 0, $01, 0, $01, 0, $14
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 12              ; clock out 12 filler bytes to read the reply
+    ; ASSIGN address 2: nobody left to take it
+    .byte 0, $A5, 0, $0F, 0, $00, 0, $03, 0, $01, 0, $02, 0, $15
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 12              ; clock out 12 filler bytes to read the reply
+    ; IDENTIFY device 1
+    .byte 0, $A5, 0, $01, 0, $00, 0, $01, 0, $00, 0, $02
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 32              ; clock out 32 filler bytes to read the reply
+    ; POLL device 1
+    .byte 0, $A5, 0, $01, 0, $00, 0, $00, 0, $00, 0, $01
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 10              ; clock out 10 filler bytes to read the reply
+    ; POLL device 2 (absent)
+    .byte 0, $A5, 0, $02, 0, $00, 0, $00, 0, $00, 0, $02
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 6              ; clock out 6 filler bytes to read the reply
+    ; POLL device 1 with a bad check byte: ignored
+    .byte 0, $A5, 0, $01, 0, $00, 0, $00, 0, $00, 0, $07
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 6              ; clock out 6 filler bytes to read the reply
+    ; POLL device 1
+    .byte 0, $A5, 0, $01, 0, $00, 0, $00, 0, $00, 0, $01
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 10              ; clock out 10 filler bytes to read the reply
+    ; RESET, then POLL device 1: it has no address now, so silence
+    .byte 0, $A5, 0, $0F, 0, $00, 0, $08, 0, $00, 0, $17
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 0, $A5, 0, $01, 0, $00, 0, $00, 0, $00, 0, $01
+    .byte 2, 12             ; turnaround: let the device build its reply
+    .byte 1, 6              ; clock out 6 filler bytes to read the reply
+    .byte 3, 0

@@ -23,11 +23,24 @@
 //                       that byte.  The byte changes in sub 1 of cycle N, away from the ce edge, so the chip sees it
 //                       first at edge N exactly like the emulator's pad_in (tools/parity.py --padseq).
 //     +framedir=<dir>   also write every completed frame to <dir>/fNNNN.ppm (NNNN = frame number, like the P line)
+//     +board            the Platform Contract board (W6): rtl/board/oq_mapper.sv answers $FFE0-$FFEF and maps the cart
+//                       window onto board ROM, the side card, the top card or device RAM; rtl/board/oq_rtc.sv is the
+//                       clock chip.  Without +board the window is the flat +cart image above.  With it:
+//       +brom=<hex> +brom_size=N        board ROM image and size in bytes (at most 256 KB)
+//       +side=<hex> +side_size=N +side_ram=N   side card image, size, first RAM byte (N = size: all ROM)
+//       +top=<hex>  +top_size=N  +top_ram=N    top card, the same;  +has_top=0 for a Pocket (no top slot)
+//       +dram_size=N                    device RAM size (at most 64 KB, starts zeroed)
+//       +rtc=<hex>                      the clock chip's 64 registers
+//       +pins=<hex>                     card lines at reset: [0] side present [1] side WP [2] top present [3] top WP
+//                                       [4] battery low
+//       +boardseq=<file>                lines "cycle P hh" (card lines from that cycle on) and "cycle T" (one clock tick
+//                                       before that cycle); both change in sub 3 of the cycle before, so the CPU and
+//                                       the PPU see them first in that cycle, like emu/oq85_board.py
 //
 // Trace lines (pre-edge state, see emu/oq85_emu.py for the matching code):
 //   F cyc pc regs flags      instruction fetch          Q cyc pc flags sp    interrupt entry
 //   W cyc addr data          bus write (RAM or MMIO)    P n count hash       video frame pixel-stream hash
-//   C ...                    per-cycle state (level 2)  E ...                final state
+//   C ...                    per-cycle state (level 2)  E ...                final state (+board adds E MAP, E BRD)
 module tb_trace;
     localparam real HALF_NS = 15.625;
 
@@ -61,12 +74,59 @@ module tb_trace;
     logic [7:0] ram  [0:32767];
     logic [7:0] rom  [0:16383];
     logic [7:0] cart [0:16383];
+    // ---------------- Platform Contract board (+board) ----------------
+    logic        board = 0, has_top = 1;
+    logic [7:0]  pins = 8'h00;
+    logic        rtc_tick = 0;
+    int          brom_size = 0, side_size = 0, side_ram = 0, top_size = 0, top_ram = 0, dram_size = 0;
+    logic [7:0]  brom  [0:262143];
+    logic [7:0]  sidec [0:262143];
+    logic [7:0]  topc  [0:262143];
+    logic [7:0]  dram  [0:65535];
+    wire         reg_hit, win_hit, win_we, rtc_we;
+    wire [7:0]   reg_rdata, rtc_rdata;
+    wire [1:0]   win_src;
+    wire [21:0]  win_addr;
+    wire [5:0]   rtc_addr;
+
+    oq_mapper u_map (.clk(clk), .reset_n(reset_n), .has_top(has_top),
+                     .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_we(mem_we), .mem_en(mem_en),
+                     .side_present(pins[0]), .side_wp(pins[1]), .top_present(pins[2]), .top_wp(pins[3]),
+                     .batt_low(pins[4]),
+                     .reg_hit(reg_hit), .reg_rdata(reg_rdata),
+                     .win_hit(win_hit), .win_src(win_src), .win_addr(win_addr), .win_we(win_we),
+                     .rtc_addr(rtc_addr), .rtc_we(rtc_we), .rtc_rdata(rtc_rdata));
+    oq_rtc u_rtc (.clk(clk), .tick(rtc_tick), .addr(rtc_addr), .we(rtc_we), .wdata(mem_wdata), .rdata(rtc_rdata));
+
+    function automatic logic [7:0] win_read(input logic [1:0] src, input logic [21:0] a);
+        int ai;
+        ai = int'(a);
+        case (src)
+            2'd0:    win_read = (ai < brom_size) ? brom[ai] : 8'hFF;
+            2'd1:    win_read = (pins[0] && ai < side_size) ? sidec[ai] : 8'hFF;
+            2'd2:    win_read = (has_top && pins[2] && ai < top_size) ? topc[ai] : 8'hFF;
+            default: win_read = (ai < dram_size) ? dram[ai] : 8'hFF;
+        endcase
+    endfunction
+
     always_comb begin
-        if (mem_addr < 16'h8000)       mem_rdata = ram[mem_addr[14:0]];
-        else if (mem_addr >= 16'hC000) mem_rdata = rom[mem_addr[13:0]];
-        else                           mem_rdata = cart[mem_addr[13:0]];
+        if (mem_addr < 16'h8000)        mem_rdata = ram[mem_addr[14:0]];
+        else if (board && reg_hit)      mem_rdata = reg_rdata;
+        else if (mem_addr >= 16'hC000)  mem_rdata = rom[mem_addr[13:0]];
+        else if (board && win_hit)      mem_rdata = win_read(win_src, win_addr);
+        else                            mem_rdata = cart[mem_addr[13:0]];
     end
     always @(posedge clk) if (mem_we && mem_addr < 16'h8000) ram[mem_addr[14:0]] <= mem_wdata;
+    always @(posedge clk) if (board && win_we) begin
+        int ai;
+        ai = int'(win_addr);
+        case (win_src)
+            2'd1:    if (ai < side_size && ai >= side_ram) sidec[ai] <= mem_wdata;
+            2'd2:    if (ai < top_size && ai >= top_ram)   topc[ai]  <= mem_wdata;
+            2'd3:    if (ai < dram_size)                   dram[ai]  <= mem_wdata;
+            default: ;
+        endcase
+    end
 
     // ---------------- trace ----------------
     integer f;
@@ -114,6 +174,21 @@ module tb_trace;
         while (pseq_i < pseq_n && pseq_cyc[pseq_i] <= cyc) begin
             pad_byte = pseq_val[pseq_i];
             pseq_i   = pseq_i + 1;
+        end
+    end
+
+    // board events for cycle N: card lines and clock ticks change in sub 3 of cycle N-1 (cyc = N-1 there)
+    int          bseq_cyc [0:4095];
+    logic [8:0]  bseq_val [0:4095];      // bit 8 = clock tick, else the card lines
+    int          bseq_n = 0, bseq_i = 0;
+    always @(negedge clk) begin
+        rtc_tick <= 1'b0;
+        if (reset_n && running && sub_w == 2'd3) begin
+            while (bseq_i < bseq_n && bseq_cyc[bseq_i] <= cyc + 1) begin
+                if (bseq_val[bseq_i][8]) rtc_tick <= 1'b1;
+                else                     pins = bseq_val[bseq_i][7:0];
+                bseq_i = bseq_i + 1;
+            end
         end
     end
 
@@ -205,6 +280,36 @@ module tb_trace;
             for (int i = 0; i < 16; i++) $fwrite(f, " %02X", dut.u_psg.wave_ram[i]);
             $fwrite(f, "\n");
             $fdisplay(f, "E AUD ticks=%0d ones=%0d fnv=%08X", aud_ticks, aud_ones, aud_hash);
+            if (board) begin
+                logic [31:0] hs, ht, hd, hr;
+                $fwrite(f, "E MAP");
+                for (int k = 0; k < 16; k++) begin
+                    logic [7:0] v;
+                    case (k)
+                        0: v = {6'd0, u_map.src_a};   1: v = u_map.base_a;   2: v = u_map.page_a;
+                        3: v = {6'd0, u_map.src_b};   4: v = u_map.base_b;   5: v = u_map.page_b;
+                        6: v = {5'd0, u_map.shadow, u_map.we_b, u_map.we_a};
+                        7: v = u_map.armed ? 8'h5A : 8'h00;
+                        8: v = {1'b0, pins[4], has_top & u_map.chg_top, u_map.chg_side, has_top & pins[3],
+                                has_top & pins[2], pins[1], pins[0]};
+                        9: v = 8'h01;
+                        12: v = {2'd0, u_map.rtc_addr};
+                        13: v = (u_map.rtc_addr == 6'h0A) ? {1'b0, u_rtc.regs[10][6:0]} : (u_map.rtc_addr == 6'h0C) ? 8'h00 :
+                                (u_map.rtc_addr == 6'h0D) ? 8'h80 : u_rtc.regs[u_map.rtc_addr];
+                        default: v = 8'h00;
+                    endcase
+                    $fwrite(f, " %02X", v);
+                end
+                $fwrite(f, "\n");
+                hs = 32'h811C9DC5; ht = 32'h811C9DC5; hd = 32'h811C9DC5; hr = 32'h811C9DC5;
+                for (int i = 0; i < side_size; i++) hs = fnv_step(hs, sidec[i]);
+                for (int i = 0; i < top_size; i++)  ht = fnv_step(ht, topc[i]);
+                for (int i = 0; i < dram_size; i++) hd = fnv_step(hd, dram[i]);
+                for (int i = 0; i < 64; i++)        hr = fnv_step(hr, u_rtc.regs[i]);
+                if (side_size == 0) hs = 0;
+                if (top_size == 0 || !has_top) ht = 0;
+                $fdisplay(f, "E BRD side=%08X top=%08X dram=%08X rtc=%08X", hs, ht, hd, hr);
+            end
             $fclose(f);
             $display("info: frames=%0d ppu_slot_addr cart=%0d rom=%0d ram=%0d",
                      frame_no, ppu_cart_reads, ppu_rom_reads, ppu_ram_reads);
@@ -240,6 +345,42 @@ module tb_trace;
                 pseq_n = pseq_n + 1;
             end
             $fclose(pf);
+        end
+        if ($test$plusargs("board")) begin
+            string bf;
+            int    hv;
+            board = 1;
+            if ($value$plusargs("has_top=%d", hv)) has_top = (hv != 0);
+            if ($value$plusargs("pins=%h", hv)) pins = hv[7:0];
+            for (int i = 0; i < 262144; i++) begin brom[i] = 8'hFF; sidec[i] = 8'hFF; topc[i] = 8'hFF; end
+            for (int i = 0; i < 65536; i++) dram[i] = 8'h00;
+            for (int i = 0; i < 64; i++) u_rtc.regs[i] = 8'h00;
+            void'($value$plusargs("brom_size=%d", brom_size));
+            void'($value$plusargs("side_size=%d", side_size));
+            void'($value$plusargs("top_size=%d", top_size));
+            void'($value$plusargs("dram_size=%d", dram_size));
+            side_ram = side_size; top_ram = top_size;
+            void'($value$plusargs("side_ram=%d", side_ram));
+            void'($value$plusargs("top_ram=%d", top_ram));
+            if ($value$plusargs("brom=%s", bf)) $readmemh(bf, brom);
+            if ($value$plusargs("side=%s", bf)) $readmemh(bf, sidec);
+            if ($value$plusargs("top=%s", bf))  $readmemh(bf, topc);
+            if ($value$plusargs("rtc=%s", bf))  $readmemh(bf, u_rtc.regs);
+            if ($value$plusargs("boardseq=%s", bf)) begin
+                integer bfd, nread, c;
+                string  kind;
+                int     v;
+                bfd = $fopen(bf, "r");
+                if (bfd == 0) begin $display("tb_trace: cannot open %s", bf); $finish; end
+                while (bseq_n < 4096) begin
+                    nread = $fscanf(bfd, "%d %s %h\n", c, kind, v);
+                    if (nread < 2) break;
+                    bseq_cyc[bseq_n] = c;
+                    bseq_val[bseq_n] = (kind == "T") ? 9'h100 : {1'b0, v[7:0]};
+                    bseq_n = bseq_n + 1;
+                end
+                $fclose(bfd);
+            end
         end
         for (int i = 0; i < 80000; i++) fbuf[i] = 6'd0;
         for (int i = 0; i < 32768; i++) ram[i] = 8'h00;

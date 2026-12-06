@@ -2,7 +2,7 @@
 """Run one ROM on the RTL (Verilator) and on emu/oq85_emu.py, then diff the traces.
 
   python3 tools/parity.py <rom.owfc|rom.owsc|rom.bin|prog.img> [--cycles N] [--pad 0xFF] [--level 1|2] [--base 0xC000]
-                          [--frame out.ppm] [--padseq pad.txt] [--framedir DIR]
+                          [--frame out.ppm] [--padseq pad.txt] [--framedir DIR] [--board station|pocket]
 
 An image may start below $C000: whatever lands in $8100-$BFFF is loaded into the cart window on both sides
 (e.g. a Ten 85 build/*.img with --base 0xA000: the tile table in the cart window, the program in system ROM).
@@ -24,7 +24,7 @@ import oq85_emu    # noqa: E402
 
 RTL = ["rtl/oq85_pkg.sv", "rtl/oq_core8.sv", "rtl/oq_ppu.sv", "rtl/oq_psg.sv", "rtl/oq_dma.sv",
        "rtl/oq_io_link.sv", "rtl/oq_sys.sv", "rtl/oq_timer.sv", "rtl/oq_mul.sv", "rtl/oq_top.sv",
-       "sim/tb_trace.sv"]
+       "rtl/board/oq_mapper.sv", "rtl/board/oq_rtc.sv", "sim/tb_trace.sv"]
 VFLAGS = ["--binary", "--timing", "-Wno-fatal", "-Wno-WIDTH", "-Wno-CASEINCOMPLETE", "-Wno-UNUSED", "-Wno-UNOPTFLAT",
           "-Wno-MULTIDRIVEN", "-Wno-BLKSEQ", "-Wno-INITIALDLY", "-Wno-PINMISSING", "-Wno-LATCH", "-Irtl", "-Isim"]
 
@@ -82,12 +82,15 @@ def read_padseq(path: Path) -> list[tuple[int, int]]:
 
 def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: int = 0xC000, quiet=False,
             frame: Path | None = None, emu_out: list | None = None, pad_seq: list | None = None,
-            frame_dir: Path | None = None, emu_frames: dict | None = None, pads: tuple = (0, 0, 0)):
+            frame_dir: Path | None = None, emu_frames: dict | None = None, pads: tuple = (0, 0, 0),
+            board=None):
     """Runs the image on both sides and diffs the traces; returns (differences, trace lines).
     frame: also write the last completed RTL frame there.  emu_out: a list that receives the emulator afterwards.
     pad_seq: [(cycle, byte)], the scripted pad (on both sides).  frame_dir: the RTL writes every frame there (fNNNN.ppm).
     emu_frames: a dict that receives {frame number: the emulator's 80,000 RGB222 pixels} for every completed frame.
     pads: the bytes for PAD_STATE2, PAD_STATE3 and PAD_STATE4 (REV3 16-bit scan, second pad line), on both sides.
+    board: a tools/oq85_boards.BoardSpec: the Platform Contract board (mapper, cards, device RAM, clock chip) on both
+    sides instead of the flat read-only cart; its card-line changes and clock ticks run at their cycles.
     The RTL run's own report (frames, where the PPU read from) is kept in <workdir>/<stem>.rtl.log."""
     workdir.mkdir(parents=True, exist_ok=True)
     data, base = to_image(rom, base)
@@ -97,7 +100,9 @@ def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: i
     args = [f"+rom={hexf}", f"+cycles={cycles}", f"+trace={t_rtl}", f"+level={level}", f"+pad={pad:02X}",
             f"+pad2={pads[0]:02X}", f"+pad3={pads[1]:02X}", f"+pad4={pads[2]:02X}"]
     cartf = workdir / (stem + ".cart.hex")
-    if write_hex(data, base, cartf, lo=0x8000, fill=0xFF):
+    if board is not None:
+        args += board.plusargs(workdir, stem)
+    elif write_hex(data, base, cartf, lo=0x8000, fill=0xFF):
         args.append(f"+cart={cartf}")
     if frame is not None:
         frame = Path(frame).resolve()
@@ -123,13 +128,24 @@ def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: i
     emu.pad_in = pad
     emu.pad_in2, emu.pad_in3, emu.pad_in4 = pads
     emu.load_rom(data, base_addr=base)
+    events = [(c, 0, v) for c, v in (pad_seq or [])]
+    if board is not None:
+        bd = board.make()
+        bd.attach(emu)
+        events += [(c, 1 if k == "P" else 2, v) for c, k, v in board.seq]
+    events.sort(key=lambda e: e[0])
     with open(t_emu, "w") as tf:
         emu.trace = tf; emu.trace_level = level; emu.trace_hash_frames = True
         tf.write("# OQ85 trace v2\n")
-        events = sorted(pad_seq or [])
         while emu.cyc < cycles:
             while events and events[0][0] <= emu.cyc:       # from cycle N on: set before cycle N runs
-                emu.pad_in = events.pop(0)[1]
+                _, kind, v = events.pop(0)
+                if kind == 0:
+                    emu.pad_in = v
+                elif kind == 1:
+                    emu.board.set_pins(v)
+                else:
+                    emu.board.rtc_tick()
             stop = min(cycles, events[0][0]) if events else cycles
             if emu_frames is None:
                 emu.run(max_cycles=stop - emu.cyc, stop_on_halt=False)
@@ -163,9 +179,15 @@ def main():
     ap.add_argument("--frame", type=Path)
     ap.add_argument("--framedir", type=Path)
     ap.add_argument("--padseq", type=Path)
+    ap.add_argument("--board", choices=("station", "pocket"), help="run on the Platform Contract board (W6)")
     a = ap.parse_args()
+    board = None
+    if a.board:
+        import oq85_boards
+        data, base = to_image(a.rom, a.base)
+        board = oq85_boards.build(a.board, data, base)
     d, _ = run_one(a.rom, a.cycles, a.pad, a.level, a.work, a.base, frame=a.frame, frame_dir=a.framedir,
-                   pad_seq=read_padseq(a.padseq) if a.padseq else None)
+                   pad_seq=read_padseq(a.padseq) if a.padseq else None, board=board)
     sys.exit(1 if d else 0)
 
 

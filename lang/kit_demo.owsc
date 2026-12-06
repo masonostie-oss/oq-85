@@ -1,6 +1,6 @@
 // OQ 85 starter kit demo (REV3, 4 bits per pixel): everything in RAM, no cart needed.
 //   python3 lang/owsc.py lang/kit_demo.owsc --bin -o kit.bin
-//   python3 emu/oq85_emu.py kit.bin                 (a window; arrows move the gold square, Z beeps)
+//   python3 emu/oq85_emu.py kit.bin --window        (arrows move the gold square, Z beeps)
 // Tile table at $6000 (tile 0 blank, the font as tiles 1-36), map at $7000, sprites at $7800.
 include "oq85_kit.owsc";
 

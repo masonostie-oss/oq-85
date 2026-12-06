@@ -1,0 +1,293 @@
+; Link pair 2, chip B: a Pocket used as a controller (device class $04) speaking the Platform Contract link protocol
+; as a slave.  Every byte is taken in the link interrupt: the reply byte for the next exchange goes out first (from a
+; queue, $FF when it is empty), then the byte is parsed:
+;   frame = $A5, to, from, type, length (0-32), payload, check (8-bit sum of to .. the last payload byte)
+;   reset ($08) forgets the address; assign ($03, payload: the new address) is taken by a device without an address,
+;   which answers with ack ($07: type acked, 0); identify ($01) is answered with the 22-byte descriptor ($02);
+;   poll ($00) with a report ($04): PAD_STATE, PAD_STATE2.  Frames to another address are ignored (no pass-through).
+; Every received byte is logged from $0400.  Pair: l2_proto_host.owfc (tools/test_link.py checks the frames).
+.include "../oq85_mmio.inc"
+.equ ST      $20
+.equ F_TO    $21
+.equ F_TYPE  $23
+.equ F_LEN   $24
+.equ F_CNT   $25
+.equ F_SUM   $26
+.equ MY      $27
+.equ QHEAD   $28
+.equ QTAIL   $29
+.equ RSUM    $2A
+.equ LOGH    $30
+.equ LOGL    $31
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r6, #$04
+    stz r6, LOGH
+    ldi r6, #$00
+    stz r6, LOGL            ; zero page starts zeroed: state 0, no address, empty queue
+    ldi r2, #$80
+    ldi r3, #$60
+    ldi r6, #$FF
+    st r6, [p1 + 0]
+    ldi r6, #$A0            ; slave, IRQ
+    st r6, [p1 + 1]
+    sei
+idle:
+    wai
+    jra idle
+
+; ---- the link interrupt ----
+isr:
+    push r0
+    push r1
+    push r2
+    push r3
+    push r4
+    push r5
+    push r6
+    ldi r2, #$80
+    ldi r3, #$60
+    ld r0, [p1 + 0]         ; the byte that just arrived (kept in r0)
+    ldz r4, QHEAD
+    ldz r5, QTAIL
+    cmp r4, r5
+    beq q_empty
+    addi r4, #1
+    stz r4, QHEAD
+    subi r4, #1
+    mov r5, r4
+    ldi r4, #$03
+    addi r5, #$40           ; p2 = $0340 + head
+    ld r6, [p2 + 0]
+    bra send
+q_empty:
+    ldi r6, #0
+    stz r6, QHEAD
+    stz r6, QTAIL
+    ldi r6, #$FF
+send:
+    st r6, [p1 + 0]
+    ldi r6, #$A0
+    st r6, [p1 + 1]         ; re-armed for the next byte
+    ldi r3, #$86
+    ldi r6, #$08
+    st r6, [p1 + 0]         ; clear the link cause bit
+    ; log it
+    ldz r4, LOGH
+    ldz r5, LOGL
+    sti_p r0, [p2]+
+    stz r4, LOGH
+    stz r5, LOGL
+    ; parse
+    ldz r6, ST
+    cmpi r6, #0
+    bne st1
+    cmpi r0, #$A5
+    bne done_j
+    ldi r6, #0
+    stz r6, F_SUM
+    ldi r6, #1
+    stz r6, ST
+done_j:
+    jra done
+st1:
+    ldz r1, F_SUM
+    cmpi r6, #5
+    beq st5
+    cmpi r6, #6
+    beq st6
+    add r1, r0              ; states 1-4: header bytes, all in the sum
+    stz r1, F_SUM
+    ldi r4, #0
+    mov r5, r6
+    addi r5, #$20           ; state 1 -> $21 (to), 2 -> $22 (from), 3 -> $23 (type), 4 -> $24 (len)
+    st r0, [p2 + 0]
+    addi r6, #1
+    stz r6, ST
+    cmpi r5, #F_LEN
+    bne done_j
+    ldi r6, #0
+    stz r6, F_CNT
+    cmpi r0, #0
+    beq to_check
+    cmpi r0, #33
+    bcc done_j              ; 1-32: payload follows (state 5)
+    ldi r6, #0
+    stz r6, ST              ; too long: drop the frame
+    jra done
+to_check:
+    ldi r6, #6
+    stz r6, ST
+    jra done
+st5:
+    add r1, r0
+    stz r1, F_SUM
+    ldz r5, F_CNT
+    ldi r4, #$03            ; payload at $0300
+    st r0, [p2 + 0]
+    addi r5, #1
+    stz r5, F_CNT
+    ldz r6, F_LEN
+    cmp r5, r6
+    bne done_j
+    ldi r6, #6
+    stz r6, ST
+    jra done
+st6:
+    ldi r6, #0
+    stz r6, ST
+    cmp r0, r1
+    bne done_j              ; bad check: drop
+    ; ---- a whole frame: is it for us? ----
+    ldz r6, F_TYPE
+    cmpi r6, #$08
+    bne not_reset
+    ldi r6, #0
+    stz r6, MY
+    jra done
+not_reset:
+    cmpi r6, #$03
+    bne not_assign
+    ldz r6, MY
+    cmpi r6, #0
+    bne done_j2             ; already addressed (no pass-through port: the chain ends here)
+    ldi r4, #$03
+    ldi r5, #$00
+    ld r6, [p2 + 0]
+    stz r6, MY
+    ldi r6, #$07            ; ack
+    ldi r1, #2
+    ldi r2, #(reply_hdr >> 8)
+    ldi r3, #(reply_hdr & $FF)
+    call p1
+    ldi r6, #$03
+    ldi r2, #(qput >> 8)
+    ldi r3, #(qput & $FF)
+    call p1
+    ldi r6, #$00
+    call p1
+    ldi r2, #(reply_end >> 8)
+    ldi r3, #(reply_end & $FF)
+    call p1
+done_j2:
+    jra done
+not_assign:
+    ldz r1, F_TO
+    ldz r4, MY
+    cmpi r4, #0
+    beq done_j2
+    cmp r1, r4
+    bne done_j2             ; not ours
+    cmpi r6, #$01
+    bne not_ident
+    ldi r6, #$02            ; descriptor, 22 bytes from the table
+    ldi r1, #22
+    ldi r2, #(reply_hdr >> 8)
+    ldi r3, #(reply_hdr & $FF)
+    call p1
+    ldi r0, #(descriptor >> 8)
+    ldi r1, #(descriptor & $FF)
+    ldi r4, #22
+desc_loop:
+    push r4
+    ldi_p r6, [p0]+
+    ldi r2, #(qput >> 8)
+    ldi r3, #(qput & $FF)
+    call p1
+    pop r4
+    subi r4, #1
+    bne desc_loop
+    ldi r2, #(reply_end >> 8)
+    ldi r3, #(reply_end & $FF)
+    call p1
+    jra done
+not_ident:
+    cmpi r6, #$00
+    bne done
+    ldi r6, #$04            ; report: the pad
+    ldi r1, #2
+    ldi r2, #(reply_hdr >> 8)
+    ldi r3, #(reply_hdr & $FF)
+    call p1
+    ldi r2, #$80
+    ldi r3, #$40
+    ld r6, [p1 + 0]         ; PAD_STATE
+    push r6
+    ld r6, [p1 + 1]         ; PAD_STATE2
+    mov r0, r6
+    pop r6
+    ldi r2, #(qput >> 8)
+    ldi r3, #(qput & $FF)
+    call p1
+    mov r6, r0
+    call p1
+    ldi r2, #(reply_end >> 8)
+    ldi r3, #(reply_end & $FF)
+    call p1
+done:
+    pop r6
+    pop r5
+    pop r4
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    reti
+
+; queue a reply header: $A5, to 0 (host), from MY, type r6, length r1; starts the reply sum
+reply_hdr:
+    push r6
+    ldi r6, #$A5
+    ldi r2, #(qput_raw >> 8)
+    ldi r3, #(qput_raw & $FF)
+    call p1
+    ldi r6, #0
+    stz r6, RSUM
+    ldi r2, #(qput >> 8)
+    ldi r3, #(qput & $FF)
+    call p1                 ; to
+    ldz r6, MY
+    call p1                 ; from
+    pop r6
+    call p1                 ; type
+    mov r6, r1
+    call p1                 ; length
+    ret
+
+; queue the reply sum
+reply_end:
+    ldz r6, RSUM
+    ldi r2, #(qput_raw >> 8)
+    ldi r3, #(qput_raw & $FF)
+    call p1
+    ret
+
+; queue r6 and add it to the reply sum (keeps r0, r1, r6; p1 still points here afterwards)
+qput:
+    ldz r4, RSUM
+    add r4, r6
+    stz r4, RSUM
+qput_raw:
+    ldz r5, QTAIL
+    addi r5, #1
+    stz r5, QTAIL
+    subi r5, #1
+    ldi r4, #$03
+    addi r5, #$40           ; $0340 + tail (at most 128 queued)
+    st r6, [p2 + 0]
+    ret
+
+descriptor:
+    .byte $04, $00          ; class: a console acting as a controller, subclass 0
+    .byte $01, $00          ; maker ID 1 (Ostie Works)
+    .byte $85, $00          ; model
+    .byte $00               ; protocol version 0
+    .byte $02               ; report length
+    .byte $04               ; flags: own battery (no pass-through, takes no commands)
+    .byte $00               ; parts
+    .byte $50, $4F, $43, $4B, $45, $54, $20, $38, $35, $20, $20, $20   ; name, 12 characters: "POCKET 85   "
+
+.org $FFFE
+.word isr

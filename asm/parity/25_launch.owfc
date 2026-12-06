@@ -1,0 +1,118 @@
+; Platform Contract launch sequence (W6) in system ROM: read a card's headers through the SHADOW tag view, check the
+; magic, the target chip and the program header's Fletcher-16, then map the program (both slots on its source, slot A
+; page 0, slot B the page its header names) and call its entry address.  First the side card (a memory card: no
+; program, refused), then the top cart (an .owp: launched; its code leaves marks at $70-$72).
+; Results: $60 side verdict, $61 top verdict (1 = good), $62/$63 computed sum1/sum2, $64/$65 stored, $66 entry high.
+; PARITY cycles=30000 board=station
+.include "../oq85_mmio.inc"
+.equ S1  $50
+.equ S2  $51
+.equ CNT $52
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r2, #$FF
+    ldi r3, #$E0            ; p1 = mapper
+    ldi r6, #1
+    ldi r4, #(check_card >> 8)
+    ldi r5, #(check_card & $FF)
+    call p2                 ; side card
+    stz r6, $60
+    ldi r6, #2
+    ldi r4, #(check_card >> 8)
+    ldi r5, #(check_card & $FF)
+    call p2                 ; top cart
+    stz r6, $61
+    cmpi r6, #1
+    bne no_launch
+    ; launch: SHADOW off, slot B = the same source, base 0, the page named at $97 (read while the tag was showing)
+    ldi r6, #0
+    st r6, [p1 + 6]
+    ldi r6, #2
+    st r6, [p1 + 3]
+    ldi r6, #0
+    st r6, [p1 + 4]
+    ldz r6, $67
+    st r6, [p1 + 5]
+    ldz r4, $66
+    ldz r5, $68
+    call p2                 ; the entry address from the header
+no_launch:
+    hlt
+
+; r6 = source.  Maps the card's page 0 into slot A with SHADOW on, checks it; returns r6 = 1 (good) or 0.
+check_card:
+    st r6, [p1 + 0]
+    ldi r6, #0
+    st r6, [p1 + 1]
+    st r6, [p1 + 2]
+    ldi r6, #$04
+    st r6, [p1 + 6]         ; SHADOW: $8100-$81FF = the tag
+    ldi r4, #$81
+    ldi r5, #$80            ; p2 = program header
+    ld r6, [p2 + 0]
+    cmpi r6, #$4F           ; 'O'
+    bne bad
+    ld r6, [p2 + 1]
+    cmpi r6, #$57           ; 'W'
+    bne bad
+    ld r6, [p2 + 2]
+    cmpi r6, #$50           ; 'P'
+    bne bad
+    ld r6, [p2 + 5]
+    cmpi r6, #$85           ; target chip
+    bne bad
+    ld r6, [p2 + 23]        ; $97: slot B page at start
+    stz r6, $67
+    ld r6, [p2 + 15]        ; $8F: entry high
+    stz r6, $66
+    ld r6, [p2 + 14]        ; $8E: entry low
+    stz r6, $68
+    ; Fletcher-16 over $80-$FD (126 bytes)
+    ldi r6, #0
+    stz r6, S1
+    stz r6, S2
+    ldi r6, #126
+    stz r6, CNT
+fl:
+    ldi_p r6, [p2]+
+    ldz r0, S1
+    add r0, r6
+    bcc fl1
+    addi r0, #1             ; 256 = 1 mod 255
+fl1:
+    cmpi r0, #$FF
+    bne fl2
+    ldi r0, #0
+fl2:
+    stz r0, S1
+    ldz r1, S2
+    add r1, r0
+    bcc fl3
+    addi r1, #1
+fl3:
+    cmpi r1, #$FF
+    bne fl4
+    ldi r1, #0
+fl4:
+    stz r1, S2
+    ldz r6, CNT
+    subi r6, #1
+    stz r6, CNT
+    bne fl
+    stz r0, $62
+    stz r1, $63
+    ld r6, [p2 + 0]         ; $FE: stored sum1
+    stz r6, $64
+    cmp r6, r0
+    bne bad
+    ld r6, [p2 + 1]         ; $FF: stored sum2
+    stz r6, $65
+    cmp r6, r1
+    bne bad
+    ldi r6, #1
+    ret
+bad:
+    ldi r6, #0
+    ret

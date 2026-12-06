@@ -1,0 +1,58 @@
+; Platform Contract board, Pocket (W6): no top slot, so source 2 reads $FF, takes no writes, and STATUS bits 2, 3 and
+; 5 read 0 even though the top lines wiggle; the side card's changed bit and the battery-low bit still work.
+; PARITY cycles=60000 board=pocket pins=0D ev=20000:0C,30000:1D
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r0, #$04
+    ldi r1, #$00            ; p0 = $0400: the log
+    ldi r2, #$FF
+    ldi r3, #$E0            ; p1 = mapper
+    ld r6, [p1 + 8]         ; STATUS: side present only (the top lines are tied high on purpose)
+    sti_p r6, [p0]+
+    ldi r6, #2
+    st r6, [p1 + 3]         ; slot B = top slot
+    ldi r4, #$A0
+    ldi r5, #$00
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #$5A
+    st r6, [p1 + 7]
+    ldi r6, #$03
+    st r6, [p1 + 6]         ; both write enables
+    ldi r6, #$42
+    st r6, [p2 + 0]         ; nothing there
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #1
+    st r6, [p1 + 0]         ; slot A = side card, page 0 with SHADOW: the card header
+    ldi r6, #0
+    st r6, [p1 + 2]
+    ldi r6, #$07
+    st r6, [p1 + 6]
+    ldi r4, #$81
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ld r6, [p2 + 5]
+    sti_p r6, [p0]+
+wait_pull:
+    ld r6, [p1 + 8]
+    andi r6, #$10
+    beq wait_pull
+    ld r6, [p1 + 8]
+    sti_p r6, [p0]+
+    ld r6, [p2 + 0]         ; pulled: $FF through the tag view too
+    sti_p r6, [p0]+
+    ldi r6, #$30
+    st r6, [p1 + 8]
+wait_back:
+    ld r6, [p1 + 8]
+    andi r6, #$10
+    beq wait_back
+    ld r6, [p1 + 8]         ; present, battery low, changed
+    sti_p r6, [p0]+
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    hlt

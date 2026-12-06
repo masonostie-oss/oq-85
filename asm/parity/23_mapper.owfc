@@ -1,0 +1,501 @@
+; Platform Contract board (W6): the mapper's registers, both slots on all four sources, SHADOW, the unlock rule, writes
+; to card RAM and device RAM, write-protect, code running in slot A that switches slot B itself (D3) and slot A under
+; its own feet (pages 2 and 3), DMA through both slots and into a mapper register, the picture chip fetching tiles from
+; slot B while PAGE_B changes mid-frame, a card pulled and put back, and the clock chip rolling over a year.
+; PARITY cycles=640000 board=station pages=2:pages/23_p2.owfc,3:pages/23_p3.owfc
+; PARITY ev=520000:04,540000:07,560000:0F ticks=20000:300:80
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r0, #$04
+    ldi r1, #$00            ; p0 = $0400: the log
+    ldi r2, #$FF
+    ldi r3, #$E0            ; p1 = mapper registers
+
+    ; ---- 1. clock: set 1999-12-31, Friday, 23:58:50 (ticks start at cycle 20000) ----
+    ldi r6, #$0B
+    st r6, [p1 + 12]
+    ldi r6, #$86            ; SET + binary + 24 h
+    st r6, [p1 + 13]
+    ldi r4, #0
+    ldi r5, #50
+    st r4, [p1 + 12]
+    st r5, [p1 + 13]        ; seconds 50
+    ldi r6, #2
+    st r6, [p1 + 12]
+    ldi r6, #58
+    st r6, [p1 + 13]
+    ldi r6, #4
+    st r6, [p1 + 12]
+    ldi r6, #23
+    st r6, [p1 + 13]
+    ldi r6, #6
+    st r6, [p1 + 12]
+    ldi r6, #6              ; Friday
+    st r6, [p1 + 13]
+    ldi r6, #7
+    st r6, [p1 + 12]
+    ldi r6, #31
+    st r6, [p1 + 13]
+    ldi r6, #8
+    st r6, [p1 + 12]
+    ldi r6, #12
+    st r6, [p1 + 13]
+    ldi r6, #9
+    st r6, [p1 + 12]
+    ldi r6, #99
+    st r6, [p1 + 13]
+    ldi r6, #20             ; battery RAM byte
+    st r6, [p1 + 12]
+    ldi r6, #$C5
+    st r6, [p1 + 13]
+    ldi r6, #$0B
+    st r6, [p1 + 12]
+    ldi r6, #$06            ; run
+    st r6, [p1 + 13]
+
+    ; ---- 2. every register at reset ----
+    ldi r4, #$FF
+    ldi r5, #$E0            ; p2 = $FFE0
+    ldi r6, #16
+    push r6
+regs0:
+    ldi_p r6, [p2]+
+    sti_p r6, [p0]+
+    pop r6
+    subi r6, #1
+    push r6
+    bne regs0
+    pop r6
+
+    ; ---- 3. the window at reset: board ROM pages 0 and 1 (the image left them empty) ----
+    ldi r4, #$81
+    ldi r5, #$00
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r4, #$A0
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+
+    ; ---- 4. SHADOW: page 2 in slot A, tag on and off ----
+    ldi r6, #2
+    st r6, [p1 + 2]
+    ldi r4, #$81
+    ldi r5, #$00
+    ld r6, [p2 + 0]         ; page 2 byte $0100 (code)
+    sti_p r6, [p0]+
+    ldi r6, #$04
+    st r6, [p1 + 6]         ; SHADOW on
+    ld r6, [p2 + 0]         ; tag byte 0: 'T'
+    sti_p r6, [p0]+
+    ld r6, [p2 + 3]         ; '2'
+    sti_p r6, [p0]+
+    ldi r4, #$82
+    ld r6, [p2 + 0]         ; $8200 is page byte $0200 either way
+    sti_p r6, [p0]+
+    ld r6, [p1 + 6]
+    sti_p r6, [p0]+
+    ldi r6, #0
+    st r6, [p1 + 6]         ; SHADOW off
+    ldi r4, #$81
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+
+    ; ---- 5. slot B on every source, a few bases and pages ----
+    ldi r4, #$A0
+    ldi r5, #$00
+    ldi r6, #1
+    st r6, [p1 + 3]         ; side card
+    ldi r6, #0
+    st r6, [p1 + 5]         ; page 0: the card header
+    ld r6, [p2 + 0]         ; 'O'
+    sti_p r6, [p0]+
+    ld r6, [p2 + 5]         ; kind 2
+    sti_p r6, [p0]+
+    ld r6, [p2 + 16]        ; name
+    sti_p r6, [p0]+
+    ldi r6, #1
+    st r6, [p1 + 4]         ; base 1, page 1: card byte $6000
+    st r6, [p1 + 5]
+    ld r6, [p2 + 1]
+    sti_p r6, [p0]+
+    ldi r6, #2
+    st r6, [p1 + 3]         ; top cart
+    ldi r6, #0
+    st r6, [p1 + 4]
+    st r6, [p1 + 5]
+    ld r6, [p2 + 0]         ; 'O' of OWCD
+    sti_p r6, [p0]+
+    ldi r5, #$80
+    ld r6, [p2 + 0]         ; 'O' of OWP
+    sti_p r6, [p0]+
+    ld r6, [p2 + 14]        ; entry address low
+    sti_p r6, [p0]+
+    ldi r6, #3
+    st r6, [p1 + 3]         ; device RAM: starts zeroed
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #2
+    st r6, [p1 + 4]         ; base 2 = byte $8000: past the 32 KB device RAM, reads $FF
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #0
+    st r6, [p1 + 3]         ; board ROM, base 3 page 1 = page 7
+    ldi r6, #3
+    st r6, [p1 + 4]
+    ldi r6, #1
+    st r6, [p1 + 5]
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #$40
+    st r6, [p1 + 4]         ; base $40 = 1 MB: past the 128 KB board ROM
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #$FF
+    st r6, [p1 + 4]         ; base $FF + page $FF wraps at 4 MB
+    st r6, [p1 + 5]
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ld r6, [p1 + 4]
+    sti_p r6, [p0]+
+
+    ; ---- 6. writes: device RAM, the unlock rule, aliasing between the slots ----
+    ldi r6, #3
+    st r6, [p1 + 3]         ; slot B = device RAM base 0 page 0
+    st r6, [p1 + 0]         ; slot A = device RAM too
+    ldi r6, #0
+    st r6, [p1 + 4]
+    st r6, [p1 + 5]
+    st r6, [p1 + 1]
+    st r6, [p1 + 2]
+    ldi r4, #$A1
+    ldi r5, #$80
+    ldi r6, #$77
+    st r6, [p2 + 0]         ; locked: ignored
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #$02
+    st r6, [p1 + 6]         ; CTRL WE_B without the unlock: ignored
+    ld r6, [p1 + 6]
+    sti_p r6, [p0]+
+    ldi r6, #$5A
+    st r6, [p1 + 7]         ; UNLOCK
+    ld r6, [p1 + 7]         ; reads $5A while armed
+    sti_p r6, [p0]+
+    ldi r6, #$02
+    st r6, [p1 + 6]         ; now it takes
+    ld r6, [p1 + 6]
+    sti_p r6, [p0]+
+    ld r6, [p1 + 7]         ; disarmed by the CTRL write
+    sti_p r6, [p0]+
+    ldi r6, #$77
+    st r6, [p2 + 0]         ; $A180 -> device RAM $0180
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r4, #$81
+    ld r6, [p2 + 0]         ; the same byte through slot A ($8180)
+    sti_p r6, [p0]+
+    ldi r6, #$06
+    st r6, [p1 + 6]         ; SHADOW on, WE_B kept (clearing or keeping needs no unlock)
+    ldi r4, #$A0
+    ldi r5, #$10
+    ldi r6, #$3C
+    st r6, [p2 + 0]         ; device RAM $0010 through slot B ...
+    ldi r4, #$81
+    ld r6, [p2 + 0]         ; ... seen in the tag view at $8110
+    sti_p r6, [p0]+
+    ld r6, [p1 + 6]
+    sti_p r6, [p0]+
+    ldi r6, #$5A
+    st r6, [p1 + 7]         ; unlock, then another register write disarms it
+    ldi r6, #0
+    st r6, [p1 + 5]
+    ldi r6, #$03
+    st r6, [p1 + 6]         ; WE_A not granted, WE_B kept, SHADOW off
+    ld r6, [p1 + 6]
+    sti_p r6, [p0]+
+    ldi r4, #$81
+    ldi r5, #$80
+    ldi r6, #$99
+    st r6, [p2 + 0]         ; slot A not writable: ignored
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+
+    ; ---- 7. writes to the cards: side RAM, top cart ROM (ignored) and its save RAM bank, board ROM (ignored) ----
+    ldi r4, #$A0
+    ldi r5, #$40
+    ldi r6, #1
+    st r6, [p1 + 3]         ; slot B = side card, base 1
+    st r6, [p1 + 4]
+    ldi r6, #$D1
+    st r6, [p2 + 0]
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+    ldi r6, #2
+    st r6, [p1 + 3]         ; top cart bank 1: ROM
+    ldi r6, #$D2
+    st r6, [p2 + 1]
+    ld r6, [p2 + 1]
+    sti_p r6, [p0]+
+    ldi r6, #3
+    st r6, [p1 + 4]         ; top cart bank 3: save RAM
+    ldi r6, #$D3
+    st r6, [p2 + 2]
+    ld r6, [p2 + 2]
+    sti_p r6, [p0]+
+    ldi r6, #0
+    st r6, [p1 + 3]         ; board ROM: ignored
+    ldi r6, #$D4
+    st r6, [p2 + 3]
+    ld r6, [p2 + 3]
+    sti_p r6, [p0]+
+
+    ; ---- 8. code in slot A: board ROM page 2 (streams pages 6 and 7 through slot B, hops to page 3 and back) ----
+    ldi r6, #0
+    st r6, [p1 + 0]         ; slot A = board ROM base 0
+    st r6, [p1 + 1]
+    ld r6, [p1 + 2]         ; save PAGE_A (call_bank style, from system ROM)
+    push r6
+    ldi r6, #2
+    st r6, [p1 + 2]
+    ldi r4, #$81
+    ldi r5, #$00
+    call p2                 ; page 2 entry at $8100
+    ldi r2, #$FF
+    ldi r3, #$E0
+    pop r6
+    st r6, [p1 + 2]         ; restore slot A
+    ld r6, [p1 + 2]
+    sti_p r6, [p0]+
+    ld r6, [p1 + 5]         ; slot B as the program left it
+    sti_p r6, [p0]+
+
+    ; ---- 9. DMA: slot A page 4 -> RAM $3000 (256 B), RAM -> device RAM through slot B, a fill into PAGE_B ----
+    ldi r6, #4
+    st r6, [p1 + 2]
+    ldi r2, #$80
+    ldi r3, #$70            ; p1 = DMA
+    ldi r6, #$00
+    st r6, [p1 + 0]
+    ldi r6, #$90
+    st r6, [p1 + 1]         ; src $9000
+    ldi r6, #$00
+    st r6, [p1 + 2]
+    ldi r6, #$30
+    st r6, [p1 + 3]         ; dst $3000
+    ldi r6, #$00
+    st r6, [p1 + 4]
+    ldi r6, #$01
+    st r6, [p1 + 5]         ; 256 bytes
+    ldi r6, #$80
+    st r6, [p1 + 6]
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r6, #3
+    st r6, [p1 + 3]         ; slot B = device RAM base 0 page 1 (WE_B still set)
+    ldi r6, #0
+    st r6, [p1 + 4]
+    ldi r6, #1
+    st r6, [p1 + 5]
+    ldi r2, #$80
+    ldi r3, #$70
+    ldi r6, #$00
+    st r6, [p1 + 0]
+    ldi r6, #$30
+    st r6, [p1 + 1]         ; src $3000
+    ldi r6, #$00
+    st r6, [p1 + 2]
+    ldi r6, #$A8
+    st r6, [p1 + 3]         ; dst $A800
+    ldi r6, #$80
+    st r6, [p1 + 4]
+    ldi r6, #$00
+    st r6, [p1 + 5]         ; 128 bytes
+    ldi r6, #$80
+    st r6, [p1 + 6]
+    ldi r6, #$05            ; fill value 5 ...
+    st r6, [p1 + 0]
+    ldi r6, #$E5
+    st r6, [p1 + 2]
+    ldi r6, #$FF
+    st r6, [p1 + 3]         ; ... into $FFE5 = PAGE_B
+    ldi r6, #1
+    st r6, [p1 + 4]
+    ldi r6, #0
+    st r6, [p1 + 5]
+    ldi r6, #$82
+    st r6, [p1 + 6]
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ld r6, [p1 + 5]
+    sti_p r6, [p0]+
+    ldi r6, #1
+    st r6, [p1 + 5]
+    ldi r4, #$A8
+    ldi r5, #$7F
+    ld r6, [p2 + 0]         ; last byte copied
+    sti_p r6, [p0]+
+
+    ; ---- 10. picture: tiles from slot B (board ROM page 5, then page 6 from line 100), map from slot A page 4 ----
+    ldi r6, #0
+    st r6, [p1 + 3]
+    st r6, [p1 + 4]
+    ldi r6, #5
+    st r6, [p1 + 5]         ; slot B = board ROM page 5
+    ldi r2, #$80
+    ldi r3, #$70
+    ldi r6, #$00
+    st r6, [p1 + 0]
+    ldi r6, #$81
+    st r6, [p1 + 1]         ; src $8100 (slot A page 4)
+    ldi r6, #$00
+    st r6, [p1 + 2]
+    ldi r6, #$70
+    st r6, [p1 + 3]         ; map $7000
+    ldi r6, #$00
+    st r6, [p1 + 4]
+    ldi r6, #$08
+    st r6, [p1 + 5]
+    ldi r6, #$80
+    st r6, [p1 + 6]
+    ldi r6, #$F0            ; OAM: every sprite at y 240 (hidden)
+    st r6, [p1 + 0]
+    ldi r6, #$00
+    st r6, [p1 + 2]
+    ldi r6, #$78
+    st r6, [p1 + 3]
+    ldi r6, #128
+    st r6, [p1 + 4]
+    ldi r6, #0
+    st r6, [p1 + 5]
+    ldi r6, #$82
+    st r6, [p1 + 6]
+    ldi r3, #$00            ; p1 = PPU
+    ldi r6, #$A0
+    st r6, [p1 + 6]         ; tile base $A000 (slot B)
+    ldi r6, #$70
+    st r6, [p1 + 7]
+    ldi r6, #$78
+    st r6, [p1 + 8]
+    ldi r6, #$84            ; display + BG
+    st r6, [p1 + 0]
+    ldi r6, #3
+    push r6
+frames:
+wait_top:
+    ld r6, [p1 + 4]
+    cmpi r6, #0
+    bne wait_top
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r6, #5
+    st r6, [p1 + 5]         ; PAGE_B = 5 at the top of the frame
+    ldi r2, #$80
+    ldi r3, #$00
+wait_mid:
+    ld r6, [p1 + 4]
+    cmpi r6, #100
+    bne wait_mid
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r6, #6
+    st r6, [p1 + 5]         ; PAGE_B = 6 from line 100: the picture chip reads through the mapper
+    ldi r2, #$80
+    ldi r3, #$00
+wait_end:
+    ld r6, [p1 + 4]
+    cmpi r6, #201
+    bne wait_end
+    pop r6
+    subi r6, #1
+    push r6
+    bne frames
+    pop r6
+    ldi r6, #$00
+    st r6, [p1 + 0]         ; display off
+    ldi r2, #$FF
+    ldi r3, #$E0
+
+    ; ---- 11. the side card is pulled (cycle 520000), put back write-protected (540000), top WP on (560000) ----
+    ldi r6, #1
+    st r6, [p1 + 3]         ; slot B = side card base 1 page 0
+    ldi r6, #1
+    st r6, [p1 + 4]
+    ldi r6, #0
+    st r6, [p1 + 5]
+    ldi r4, #$A0
+    ldi r5, #$40
+wait_pull:
+    ld r6, [p1 + 8]
+    andi r6, #$01
+    bne wait_pull
+    ld r6, [p1 + 8]         ; present 0, changed 1
+    sti_p r6, [p0]+
+    ld r6, [p2 + 0]         ; no card: $FF
+    sti_p r6, [p0]+
+    ldi r6, #$10
+    st r6, [p1 + 8]         ; clear the changed bit
+    ld r6, [p1 + 8]
+    sti_p r6, [p0]+
+wait_back:
+    ld r6, [p1 + 8]
+    andi r6, #$10
+    beq wait_back
+    ld r6, [p1 + 8]         ; present, WP, changed
+    sti_p r6, [p0]+
+    ld r6, [p2 + 0]         ; the byte written in part 7 survived
+    sti_p r6, [p0]+
+    ldi r6, #$EB
+    st r6, [p2 + 0]         ; write-protected: ignored
+    ld r6, [p2 + 0]
+    sti_p r6, [p0]+
+wait_twp:
+    ld r6, [p1 + 8]
+    andi r6, #$08
+    beq wait_twp
+    ldi r6, #$30
+    st r6, [p1 + 8]
+    ld r6, [p1 + 8]
+    sti_p r6, [p0]+
+    ldi r6, #2
+    st r6, [p1 + 3]         ; top cart save RAM, now write-protected
+    ldi r6, #3
+    st r6, [p1 + 4]
+    ldi r6, #$EC
+    st r6, [p2 + 2]
+    ld r6, [p2 + 2]
+    sti_p r6, [p0]+
+
+    ; ---- 12. the clock after 80 ticks: 2000-01-01, Saturday, 00:00:10 ----
+    ldi r4, #0
+    ldi r5, #14
+rtc_rd:
+    st r4, [p1 + 12]
+    ld r6, [p1 + 13]
+    sti_p r6, [p0]+
+    addi r4, #1
+    cmp r4, r5
+    bne rtc_rd
+    ldi r6, #20
+    st r6, [p1 + 12]
+    ld r6, [p1 + 13]
+    sti_p r6, [p0]+
+    ld r6, [p1 + 12]
+    sti_p r6, [p0]+
+
+    ; ---- 13. every register at the end ----
+    ldi r4, #$FF
+    ldi r5, #$E0
+    ldi r6, #16
+    push r6
+regs1:
+    ldi_p r6, [p2]+
+    sti_p r6, [p0]+
+    pop r6
+    subi r6, #1
+    push r6
+    bne regs1
+    pop r6
+    hlt

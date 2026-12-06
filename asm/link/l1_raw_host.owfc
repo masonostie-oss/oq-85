@@ -1,0 +1,74 @@
+; Link pair 1, chip A (master): 160 bytes to chip B, polled and interrupt-driven, with gaps that vary.
+; Each byte received back is logged at $0400.  Pair: l1_raw_dev.owfc; pair 3 (l3_race_dev.owfc) uses the same host (tools/test_link.py).
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r0, #$04
+    ldi r1, #$00            ; p0 = log
+    ldi r2, #$80
+    ldi r3, #$60            ; p1 = LINK_DATA, LINK_CTRL
+    ldi r5, #3              ; byte to send
+    ldi r6, #0
+    stz r6, $20             ; counter
+    ; give chip B time to arm before the first byte
+    ldi r4, #200
+warm:
+    subi r4, #1
+    bne warm
+polled:
+    st r5, [p1 + 0]
+    ldi r4, #$C0            ; start, master, no IRQ
+    st r4, [p1 + 1]
+busy1:
+    ld r4, [p1 + 1]
+    andi r4, #$80
+    bne busy1
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    addi r5, #7
+    ldz r6, $20
+    andi r6, #7
+    shl r6
+    shl r6
+    shl r6
+    addi r6, #30            ; gap: 30..86 loops of 3 instructions
+gap1:
+    subi r6, #1
+    bne gap1
+    ldz r6, $20
+    addi r6, #1
+    stz r6, $20
+    cmpi r6, #80
+    bne polled
+    ; second half: the end-of-transfer interrupt wakes the CPU from WAI
+irqd:
+    st r5, [p1 + 0]
+    ldi r4, #$E0            ; start, master, IRQ
+    st r4, [p1 + 1]
+    wai
+    ldi r4, #$08
+    ldi r2, #$80
+    ldi r3, #$86
+    st r4, [p1 + 0]         ; clear the link cause bit
+    ldi r3, #$60
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    addi r5, #13
+    ldz r6, $20
+    andi r6, #3
+    shl r6
+    shl r6
+    shl r6
+    shl r6
+    addi r6, #40
+gap2:
+    subi r6, #1
+    bne gap2
+    ldz r6, $20
+    addi r6, #1
+    stz r6, $20
+    cmpi r6, #160
+    bne irqd
+    hlt

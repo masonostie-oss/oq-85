@@ -1,0 +1,15 @@
+; The program in the test top cart (tools/oq85_boards.py top_cart): page 0 of an .owp, entry $8100 in slot A.
+; Leaves a mark in RAM, copies a byte of its slot B page and returns to the launcher.
+.org $8000
+    .byte 0                 ; the tag (headers) is written by tools/owp.py
+.org $8100
+entry:
+    ldi r6, #$C8
+    stz r6, $70             ; "the cart's code ran"
+    ldi r4, #$A0
+    ldi r5, #$00
+    ld r6, [p2 + 0]         ; slot B: the page the header named
+    stz r6, $71
+    ldi r6, #$5E
+    stz r6, $72
+    ret
