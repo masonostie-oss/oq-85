@@ -13,6 +13,7 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 - **R3-3 gains ACC_SAT (2026-12-06, decision 31):** `MUL_CTRL` bits 7:3 = shift S, `ACC_SAT` $80A8 RO = accumulator >> S saturated to a signed byte. Results may take up to 2 cycles (decision 32).
 - **New: `PAD_STATE2` ($8041)** (16-bit pad scan: bit 0 OWL button, bits 1 to 4 L, R, X, Y) and **`PAD_STATE3` ($8042)** (second controller, read in the same scan, on one of the freed SPI pins as a second pad data line).
 - Sprite palettes stay shared (decision 3); no second tile layer and no extra sprites in REV3 (decisions 9 and 10).
+- **New: R3-8 sprite edge wrap (2026-12-06, decision 33):** sprite X 504-511 and Y 248-255 count as just off the left or top edge, so sprites slide in instead of popping in. Found by the hardware demo.
 - Pin count after REV3: 52 + 1 = 53 of 56 (the RTL's `oq_top` has exactly 52 today).
 
 ## What changes
@@ -26,6 +27,7 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 | R3-5 | Palette banks and sprite palette select | ppu | ppu | 18_palbank |
 | R3-6 | Tile attribute map (flips, palette bank, priority, 9th tile bit) | ppu | ppu | 19_attrmap |
 | R3-7 (new) | `PAD_STATE2`, `PAD_STATE3`, second pad data pin | io pad block, top | pad | 09_pad extended |
+| R3-8 (new) | Sprite edge wrap: X compared modulo 512, Y modulo 256 | ppu | ppu | 07_sprites extended, `demos/hwdemo/edges.owsc` |
 
 ## R3-0 One screen
 - Spec: delete `video.pocket`, make `video` a single block (400x200, 4bpp, 32 B/tile, 4 B/row, map 64x32, h_total 592, v_total 225, 8 MHz). `spec_version` becomes REV3.
@@ -80,6 +82,11 @@ Dropped on 2026-12-04: the unified memory-mapped card replaced the storage port,
 - Fetch: the PPU makes one memory request per dot and a tile spans 8 dots, so there are 8 slots per tile. Today it uses 5 (map, then 4 tile bytes). With attributes the order must be map, attribute, then the 4 tile bytes, because the flip and tile bit 8 change the tile address. That is 6 of 8 slots but it moves the tile fetch one slot later, so the pixel buffers fill one dot later; the RTL test has to prove they are still ready in time. With ATTR_EN = 0 the old order and timing are kept exactly.
 - 512 tiles need 16 KB of tile data space.
 
+## R3-8 Sprite edge wrap
+- OAM evaluation keeps a sprite for line L when `(L - y) mod 256 < height` (8 or 16), instead of rejecting a negative difference.
+- The compositor draws pixel `dx = (h - x) mod 512` when `dx < 8`, instead of requiring `h >= x`.
+- Y 200-240 stays off screen (the hide value is 240). `tools/test_hwdemo.py`'s edge check flips from "shows nothing" to "shows the last 4 columns / rows" when this lands.
+
 ## Pins
 Before REV3: 53 signals. REV3 removes `bin_mode` (-1): the RTL's `oq_top` has **52** ports today. SPI would have added 4 (to 56); it is cancelled. The second pad data line adds 1: **53 of 56** on wafer.space's default chip-on-board ring (decision 2). A shared data bus (-8) remains a later option; the `halted` debug output could also go (-1). The pin plan still has to be reopened and frozen (roadmap B3). RTL work does not depend on it.
 
@@ -88,7 +95,7 @@ Bank interface, pin plan, on-chip RAM, more sprites (8 per line, 32 total stand)
 
 ## Order of delivery
 1. R3-0 and R3-1 (the clean-up and the SYS block): **done**.
-2. R3-7 (`PAD_STATE2/3`), R3-2 (timer), R3-3 (multiplier with accumulate).
+2. R3-7 (`PAD_STATE2/3`), R3-2 (timer), R3-3 (multiplier with accumulate), R3-8 (sprite edge wrap).
 3. R3-5 and R3-6 (video), then docs, the SoC map page and the mutation run with new mutations (timer prescale, reload, signed multiply, accumulate, IRQ cause not cleared, attribute flips, tile bit 8, palette bank select, pad byte order).
 
 ## Decisions (original list; outcomes)

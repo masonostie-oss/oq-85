@@ -1,276 +1,312 @@
-// === OQ-85 OWSC Starter Kit (Layer 3: Fast ROM Font Table + 0-9 & A-Z Preview) ===
-const PPU_CTRL_OFF   = $00;
-const PPU_SCX_OFF    = $02;
-const PPU_SCY_OFF    = $03;
-const PPU_TILE_OFF   = $06;
-const PPU_MAP_OFF    = $07;
-const PPU_OAM_OFF    = $08;
+// OQ 85 OWSC starter kit, REV3 (one 400 x 200 screen, 4 bits per pixel, 64 x 32 tile map).
+// A library: include it, then call what you need.  Nothing here runs by itself except a jump over the font table.
+//     include "../../lang/oq85_kit.owsc";      (path relative to your file)
+// lang/kit_demo.owsc shows it in use; demos/hwdemo/ uses it for the hardware demo.
+//
+// Register offsets are from $8000 (mmio_write / mmio_read take the offset).  Numbers are from spec/oq85_spec.json.
+// The kit keeps its own state in four globals (kit_map, kit_oam, kit_fhi, kit_flo): the page of the tile map, the page
+// of the sprite table (OAM) and the 16-bit address of tile 0 of the font, so the calls need few parameters.
 
-const PSG_P1_LO_OFF  = $20;
-const PSG_P1_HI_OFF  = $21;
-const PSG_MASTER_OFF = $30;
-const PAD_STATE_OFF  = $40;
+// ---- PPU ($8000-$801F) ------------------------------------------------------------------------
+const R_CTRL   = $00;     // bit 7 display on, 6 vblank IRQ, 5 LYC IRQ, 4 8x16 sprites, 3 sprites on, 2 background on
+const R_STAT   = $01;     // bit 7 in vblank, 6 in hblank, 2 LYC flag, 1 vblank flag (write 1 to clear), 0 sprite overflow
+const R_SCX    = $02;
+const R_SCY    = $03;
+const R_LY     = $04;
+const R_LYC    = $05;
+const R_TILE   = $06;     // page of tile 0 (a tile is 32 bytes, 256 tiles = 8 KB)
+const R_MAP    = $07;     // page of the 64 x 32 tile map (2 KB)
+const R_OAM    = $08;     // page of the sprite table (32 sprites x 4 bytes: y, x, tile, attr)
+const R_SCX_HI = $09;     // bit 0 = bit 8 of the horizontal scroll (0-511)
+const R_PAL    = $10;     // 16 palette entries, RGB222 (R << 4 | G << 2 | B)
+const CTRL_ON  = $80;
+const CTRL_SPR16 = $10;
+const CTRL_SPR = $08;
+const CTRL_BG  = $04;
+const ST_HBLANK = $40;
+const ST_LYC   = $04;
+const ST_VBLANK = $02;
+const ST_OVF   = $01;
+const A_BEHIND = $80;     // sprite attr: behind background pixels that are not colour 0
+const A_YFLIP  = $40;
+const A_XFLIP  = $20;
+const A_XHI    = $10;     // bit 8 of the sprite's X (X 256-399 is on screen)
 
-const PPU_EN_BG_SPR  = $8C;
-const PAD_UP         = $01;
-const PAD_DOWN       = $02;
-const PAD_LEFT       = $04;
-const PAD_RIGHT      = $08;
+// ---- PSG ($8020-$803F) ------------------------------------------------------------------------
+const R_P1_LO  = $20;     // pulse 1 period low; period P gives 500000 / (P + 1) Hz
+const R_P1_HI  = $21;     // bits 2-0 period high, 6-5 duty, 7 = start the note
+const R_P1_ENV = $22;     // bits 7-4 start volume, 3 up, 2-0 speed (0 = hold)
+const R_P1_SWP = $23;     // bits 6-4 sweep speed, 3 down, 2-0 shift
+const R_P2_LO  = $24;
+const R_P2_HI  = $25;
+const R_P2_ENV = $26;
+const R_WAV_LO = $28;     // wave period; P gives 125000 / (P + 1) Hz (32 samples a cycle)
+const R_WAV_HI = $29;     // bits 2-0 period high, 7 = restart at sample 0
+const R_WAV_VOL = $2A;    // 0 mute, 1 full, 2 half, 3 quarter
+const R_NOI_RATE = $2B;   // bit 7 short (metallic), 6-0 rate
+const R_NOI_ENV = $2C;
+const R_NOI_TRIG = $2D;   // bit 7 = start
+const R_MASTER = $2F;     // bit 7 on, 6-4 volume, 3-0 channel mask (noise, wave, pulse 2, pulse 1)
+const R_WAVE   = $30;     // 16 bytes of wave RAM, 32 samples of 4 bits, high nibble first
 
-fn ppu_init(ctrl_flags: u8, tile_hi: u8, map_hi: u8, oam_hi: u8) {
-    mmio_write(PPU_TILE_OFF, tile_hi);
-    mmio_write(PPU_MAP_OFF, map_hi);
-    mmio_write(PPU_OAM_OFF, oam_hi);
-    mmio_write(PPU_CTRL_OFF, ctrl_flags);
+// ---- pad and DMA ------------------------------------------------------------------------------
+const R_PAD    = $40;
+const PAD_UP    = $01;
+const PAD_DOWN  = $02;
+const PAD_LEFT  = $04;
+const PAD_RIGHT = $08;
+const PAD_A     = $10;
+const PAD_B     = $20;
+const R_DMA_SRC_L = $70;  // copy: source address; fill: the byte to fill with
+const R_DMA_SRC_H = $71;
+const R_DMA_DST_L = $72;
+const R_DMA_DST_H = $73;
+const R_DMA_LEN_L = $74;
+const R_DMA_LEN_H = $75;
+const R_DMA_CTRL  = $76;  // $81 copy, $82 fill; the CPU waits until it is done (copy 2 cycles a byte, fill 1)
+
+let kit_map: u8 = $70;
+let kit_oam: u8 = $78;
+let kit_fhi: u8 = $60;
+let kit_flo: u8 = 0;
+
+// ---- setup ------------------------------------------------------------------------------------
+// tile table, map and sprite table pages, then the control byte (CTRL_ON | CTRL_BG | CTRL_SPR ...)
+fn ppu_init(ctrl: u8, tile_hi: u8, map_hi: u8, oam_hi: u8) {
+    mmio_write(R_CTRL, 0);
+    mmio_write(R_TILE, tile_hi);
+    mmio_write(R_MAP, map_hi);
+    mmio_write(R_OAM, oam_hi);
+    kit_map = map_hi;
+    kit_oam = oam_hi;
+    mmio_write(R_CTRL, ctrl);
 }
 
-fn set_scroll(scx: u8, scy: u8) {
-    mmio_write(PPU_SCX_OFF, scx);
-    mmio_write(PPU_SCY_OFF, scy);
+// horizontal scroll 0-511 (hi = 0 or 1), vertical 0-255
+fn set_scroll(x_lo: u8, x_hi: u8, y: u8) {
+    mmio_write(R_SCX, x_lo);
+    mmio_write(R_SCX_HI, x_hi);
+    mmio_write(R_SCY, y);
 }
 
-fn beep_p1(freq_lo: u8, trig_hi: u8) {
-    mmio_write(PSG_P1_LO_OFF, freq_lo);
-    mmio_write(PSG_P1_HI_OFF, trig_hi);
-    mmio_write(PSG_MASTER_OFF, $81);
-}
-
-// Params: tile_hi=$88, tile_id=$89, row_y=$8A, bits2bpp=$8B
-fn write_tile_row(tile_hi: u8, tile_id: u8, row_y: u8, bits2bpp: u8) {
-    asm {
-        ldz r0, $88
-        ldz r1, $89
-        shl r1
-        shl r1
-        shl r1
-        ldz r2, $8A
-        andi r2, $07
-        or r1, r2
-        ldz r2, $8B
-        st r2, [p0 + 0]
-    };
-}
-
-// Params: map_hi=$8C, row_idx=$8D, tile_id=$8E; local col=$35
-fn fill_map_row(map_hi: u8, row_idx: u8, tile_id: u8) {
-    let col: u8 = 0;
-    while col < 32 {
-        asm {
-            ldz r0, $8C
-            ldz r1, $8D
-            shl r1
-            shl r1
-            shl r1
-            shl r1
-            shl r1
-            ldz r4, $35
-            add r1, r4
-            ldz r2, $8E
-            st r2, [p0 + 0]
-        };
-        col += 1;
+// wait for the start of the next vertical blank (line 200); about 1.85 ms of free time follows
+fn wait_vblank() {
+    mmio_write(R_STAT, ST_VBLANK);
+    let wv: u8 = 0;
+    while wv == 0 {
+        wv = mmio_read(R_STAT) & ST_VBLANK;
     }
 }
 
-// Params: map_hi=$8F, col=$90, row=$91, tile_id=$92
-fn put_tile(map_hi: u8, col: u8, row: u8, tile_id: u8) {
+// raster split: return in the horizontal blank at the end of `line` (0-199).  Writes made now (scroll, palette) show
+// from line + 1 on.  The blank is 176 cycles long (h 400-575; the PPU fetches the next line's first tiles from h 576),
+// and this returns within about 10 cycles of its start, so keep what follows short.  Uses the LYC flag, no interrupt.
+fn wait_hblank(line: u8) {
+    mmio_write(R_LYC, line);
+    mmio_write(R_STAT, ST_LYC);
     asm {
-        ldz r0, $8F
-        ldz r1, $91
-        andi r1, $1F
+        ldi r0, #$80
+        ldi r1, #$01
+    __kit_wl:
+        ld r4, [p0 + 0]
+        andi r4, #$04
+        beq __kit_wl
+    __kit_wh:
+        ld r4, [p0 + 0]
+        andi r4, #$40
+        beq __kit_wh
+    };
+}
+
+// ---- DMA --------------------------------------------------------------------------------------
+// copy len bytes from src to dst (any addresses: RAM, cart, ROM, MMIO such as the palette at $8010)
+fn dma_copy(src_hi: u8, src_lo: u8, dst_hi: u8, dst_lo: u8, len_hi: u8, len_lo: u8) {
+    mmio_write(R_DMA_SRC_L, src_lo);
+    mmio_write(R_DMA_SRC_H, src_hi);
+    mmio_write(R_DMA_DST_L, dst_lo);
+    mmio_write(R_DMA_DST_H, dst_hi);
+    mmio_write(R_DMA_LEN_L, len_lo);
+    mmio_write(R_DMA_LEN_H, len_hi);
+    mmio_write(R_DMA_CTRL, $81);
+}
+
+// fill len bytes at dst with v
+fn dma_fill(v: u8, dst_hi: u8, dst_lo: u8, len_hi: u8, len_lo: u8) {
+    mmio_write(R_DMA_SRC_L, v);
+    mmio_write(R_DMA_DST_L, dst_lo);
+    mmio_write(R_DMA_DST_H, dst_hi);
+    mmio_write(R_DMA_LEN_L, len_lo);
+    mmio_write(R_DMA_LEN_H, len_hi);
+    mmio_write(R_DMA_CTRL, $82);
+}
+
+// ---- tile map ---------------------------------------------------------------------------------
+// map address = kit_map * 256 + row * 64 + col   (col 0-63, row 0-31)
+fn put_tile(col: u8, row: u8, tile: u8) {
+    asm {
+        ldz r1, @row
+        andi r1, #31
+        mov r0, r1
+        shr r0
+        shr r0
+        ldz r2, @kit_map
+        add r0, r2
+        andi r1, #3
         shl r1
         shl r1
         shl r1
         shl r1
         shl r1
-        ldz r4, $90
-        andi r4, $1F
-        add r1, r4
-        ldz r2, $92
+        shl r1
+        ldz r2, @col
+        andi r2, #63
+        add r1, r2
+        ldz r2, @tile
         st r2, [p0 + 0]
     };
 }
 
-// Params: oam_hi=$93, idx=$94, x=$95, y=$96, tile=$97, attr=$98
-fn set_sprite(oam_hi: u8, idx: u8, x: u8, y: u8, tile: u8, attr: u8) {
+// ---- the font: 36 glyphs, 0-9 then A-Z, 8 x 8, 1 bit per pixel (the table at the end of this file) ----
+// font_unpack(tile_hi, first, fg, bg): draws the 36 glyphs as 4-bit tiles first .. first+35 of the tile table at page
+// tile_hi (in RAM), glyph pixels in colour fg, the rest in bg.  About 30,000 cycles (4 ms).
+fn font_unpack(tile_hi: u8, first: u8, fg: u8, bg: u8) {
+    let fh: u8 = fg << 4;
+    let bh: u8 = bg << 4;
+    let fl: u8 = fg & 15;
+    let bl: u8 = bg & 15;
+    let nb: u8 = 0;
+    let np: u8 = 0;
+    kit_fhi = tile_hi + (first >> 3);
+    kit_flo = (first & 7) << 5;
     asm {
-        ldz r0, $93
-        ldz r1, $94
-        andi r1, $1F
+        ldz r0, @kit_fhi
+        ldz r1, @kit_flo
+        ldi r2, #(__kit_font >> 8)
+        ldi r3, #(__kit_font & $FF)
+        ldi r4, #144
+        stz r4, @nb             ; 288 rows: two passes of 144
+        ldi r4, #2
+        stz r4, @np
+    __kit_fu_row:
+        ld r4, [p1 + 0]
+        addi r3, #1
+        bcc __kit_fu_s
+        addi r2, #1
+    __kit_fu_s:
+        push r2
+        ldi r2, #4              ; four output bytes per row, two pixels each
+    __kit_fu_pair:
+        shl r4
+        bcc __kit_fu_l0
+        ldz r5, @fh
+        bra __kit_fu_l1
+    __kit_fu_l0:
+        ldz r5, @bh
+    __kit_fu_l1:
+        shl r4
+        bcc __kit_fu_r0
+        ldz r6, @fl
+        bra __kit_fu_r1
+    __kit_fu_r0:
+        ldz r6, @bl
+    __kit_fu_r1:
+        or r5, r6
+        st r5, [p0 + 0]
+        addi r1, #1
+        bcc __kit_fu_d
+        addi r0, #1
+    __kit_fu_d:
+        subi r2, #1
+        bne __kit_fu_pair
+        pop r2
+        ldz r6, @nb
+        subi r6, #1
+        stz r6, @nb
+        bne __kit_fu_row
+        ldi r6, #144
+        stz r6, @nb
+        ldz r6, @np
+        subi r6, #1
+        stz r6, @np
+        bne __kit_fu_row
+    };
+    kit_fhi = tile_hi;
+    kit_flo = first;
+}
+
+// the tile id of a character for a font unpacked at `first`: digits 0-9, then A-Z; anything else is the blank tile `blank`
+fn glyph(first: u8, ch: u8, blank: u8) -> u8 {
+    if ch >= 48 && ch <= 57 {
+        return first + ch - 48;
+    }
+    if ch >= 65 && ch <= 90 {
+        return first + 10 + ch - 65;
+    }
+    return blank;
+}
+
+// two hex digits of v at (col, row), font unpacked at `first`
+fn put_hex(col: u8, row: u8, v: u8, first: u8) {
+    let hd: u8 = v >> 4;
+    if hd >= 10 {
+        hd += 7;
+    }
+    put_tile(col, row, first + hd);
+    hd = v & 15;
+    if hd >= 10 {
+        hd += 7;
+    }
+    put_tile(col + 1, row, first + hd);
+}
+
+// ---- sprites ----------------------------------------------------------------------------------
+// sprite idx (0-31): x_lo and attr (A_XHI for X 256-399, flips, A_BEHIND), y 0-199 (240 hides it), tile id
+fn set_sprite(idx: u8, x_lo: u8, y: u8, tile: u8, attr: u8) {
+    asm {
+        ldz r0, @kit_oam
+        ldz r1, @idx
+        andi r1, #31
         shl r1
         shl r1
-        ldz r2, $96
+        ldz r2, @y
         st r2, [p0 + 0]
-        ldz r2, $95
+        ldz r2, @x_lo
         st r2, [p0 + 1]
-        ldz r2, $97
+        ldz r2, @tile
         st r2, [p0 + 2]
-        ldz r2, $98
+        ldz r2, @attr
         st r2, [p0 + 3]
     };
 }
 
-let px: u8 = 48;
-let py: u8 = 64;
-let pad: u8 = 0;
-let s1x: u8 = 128;
-let s1y: u8 = 64;
+// hide all 32 sprites (y = 240, below the screen)
+fn hide_sprites() {
+    let hs: u8 = 0;
+    while hs < 32 {
+        set_sprite(hs, 0, 240, 0, 0);
+        hs += 1;
+    }
+}
 
-// Tile 0: clean blank backdrop (all shade 0)
-write_tile_row($60, 0, 0, %00000000);
-write_tile_row($60, 0, 1, %00000000);
-write_tile_row($60, 0, 2, %00000000);
-write_tile_row($60, 0, 3, %00000000);
-write_tile_row($60, 0, 4, %00000000);
-write_tile_row($60, 0, 5, %00000000);
-write_tile_row($60, 0, 6, %00000000);
-write_tile_row($60, 0, 7, %00000000);
+// ---- sound ------------------------------------------------------------------------------------
+// sound on: volume 0-7, all four channels
+fn snd_on(vol: u8) {
+    mmio_write(R_MASTER, $8F | ((vol & 7) << 4));
+}
 
-// Tile 1: border/box sprite
-write_tile_row($60, 1, 0, %11111111);
-write_tile_row($60, 1, 1, %10000001);
-write_tile_row($60, 1, 2, %10111101);
-write_tile_row($60, 1, 3, %10100101);
-write_tile_row($60, 1, 4, %10100101);
-write_tile_row($60, 1, 5, %10111101);
-write_tile_row($60, 1, 6, %10000001);
-write_tile_row($60, 1, 7, %11111111);
+// a note on pulse 1: period (hi 0-7, lo), duty 0-3, envelope byte (volume << 4 | up << 3 | speed)
+fn beep(per_hi: u8, per_lo: u8, duty: u8, env: u8) {
+    mmio_write(R_P1_ENV, env);
+    mmio_write(R_P1_SWP, 0);
+    mmio_write(R_P1_LO, per_lo);
+    mmio_write(R_P1_HI, $80 | ((duty & 3) << 5) | (per_hi & 7));
+}
 
-// Tile 2: marker sprite
-write_tile_row($60, 2, 0, %00001100);
-write_tile_row($60, 2, 1, %00111111);
-write_tile_row($60, 2, 2, %11110011);
-write_tile_row($60, 2, 3, %11110011);
-write_tile_row($60, 2, 4, %00111111);
-write_tile_row($60, 2, 5, %00001100);
-write_tile_row($60, 2, 6, %00000000);
-write_tile_row($60, 2, 7, %00000000);
-
-// Unpack all 36 glyphs (0..9 -> Tiles 10..19, A..Z -> Tiles 20..45) in one fast ASM loop!
+// ---- font table (also read by games/ten85/art/gen_art.py: keep 36 lines of 8 rows) ---------------
 asm {
-    ldi r0, #(__font_rom_data >> 8)
-    ldi r1, #(__font_rom_data & $FF)
-    ldi r2, #$60
-    ldi r3, #$50        ; Tile 10 * 8 = $0050 -> $6050
-    ldi r6, #36         ; 36 glyphs * 8 rows = 288 bytes (do 36 outer * 8 inner)
-__font_char_loop:
-    cmpi r6, #$00
-    beq __font_unpack_done
-    ldi r7, #$08
-__font_row_loop:
-    cmpi r7, #$00
-    beq __font_next_char
-    ld  r4, [p0 + 0]    ; read 1bpp mask byte from ROM
-    addi r1, #$01
-    bcc __font_src_no_carry
-    addi r0, #$01
-__font_src_no_carry:
-    ldi r5, #$00        ; packed 2bpp output row (shade 3 = %11)
-    ; bit-pair 0 (bits 7..6 -> bits 7..6 of r5)
-    shl r4
-    bcc __bp0_hi_skip
-    ori r5, #$C0
-__bp0_hi_skip:
-    shl r4
-    bcc __bp0_lo_skip
-    ori r5, #$30
-__bp0_lo_skip:
-    ; bit-pair 1 (bits 5..4 -> bits 5..4 of r5)
-    shl r4
-    bcc __bp1_hi_skip
-    ori r5, #$0C
-__bp1_hi_skip:
-    shl r4
-    bcc __bp1_lo_skip
-    ori r5, #$03
-__bp1_lo_skip:
-    st  r5, [p1 + 0]    ; write expanded 2bpp row to VRAM ($6050+)
-    addi r3, #$01
-    bcc __font_dst_no_carry
-    addi r2, #$01
-__font_dst_no_carry:
-    subi r7, #$01
-    bra __font_row_loop
-__font_next_char:
-    subi r6, #$01
-    bra __font_char_loop
-__font_unpack_done:
-    ldi r7, #$FF        ; restore stack pointer R7 = $FF
-};
-
-// Row 2: 0..9 across cols 2..11
-fill_map_row($70, 2, 0);
-put_tile($70, 2, 2, 10);
-put_tile($70, 3, 2, 11);
-put_tile($70, 4, 2, 12);
-put_tile($70, 5, 2, 13);
-put_tile($70, 6, 2, 14);
-put_tile($70, 7, 2, 15);
-put_tile($70, 8, 2, 16);
-put_tile($70, 9, 2, 17);
-put_tile($70, 10, 2, 18);
-put_tile($70, 11, 2, 19);
-
-// Row 3: A..Y across cols 0..24 (fits 25 cols on 200px Pocket; Z is at Tile 45)
-fill_map_row($70, 3, 0);
-put_tile($70, 0, 3, 20);
-put_tile($70, 1, 3, 21);
-put_tile($70, 2, 3, 22);
-put_tile($70, 3, 3, 23);
-put_tile($70, 4, 3, 24);
-put_tile($70, 5, 3, 25);
-put_tile($70, 6, 3, 26);
-put_tile($70, 7, 3, 27);
-put_tile($70, 8, 3, 28);
-put_tile($70, 9, 3, 29);
-put_tile($70, 10, 3, 30);
-put_tile($70, 11, 3, 31);
-put_tile($70, 12, 3, 32);
-put_tile($70, 13, 3, 33);
-put_tile($70, 14, 3, 34);
-put_tile($70, 15, 3, 35);
-put_tile($70, 16, 3, 36);
-put_tile($70, 17, 3, 37);
-put_tile($70, 18, 3, 38);
-put_tile($70, 19, 3, 39);
-put_tile($70, 20, 3, 40);
-put_tile($70, 21, 3, 41);
-put_tile($70, 22, 3, 42);
-put_tile($70, 23, 3, 43);
-put_tile($70, 24, 3, 44);
-put_tile($70, 2, 4, 45); // 'Z' on row 4 so all 26 capitals are visible on 200px screen!
-
-ppu_init(PPU_EN_BG_SPR, $60, $70, $78);
-set_scroll(0, 0);
-
-pad = mmio_read(PAD_STATE_OFF);
-if (pad & PAD_RIGHT) != 0 {
-    if px < 192 { px += 4; }
-    if s1x < 192 { s1x += 2; }
-}
-if (pad & PAD_LEFT) != 0 {
-    if px >= 4 { px -= 4; }
-    if s1x >= 2 { s1x -= 2; }
-}
-if (pad & PAD_DOWN) != 0 {
-    if py < 92 { py += 4; }
-}
-if (pad & PAD_UP) != 0 {
-    if py >= 4 { py -= 4; }
-}
-
-set_sprite($78, 0, px, py, 1, 0);
-set_sprite($78, 1, s1x, s1y, 2, 0);
-beep_p1($80, $80);
-mem_write($10, px);
-mem_write($11, py);
-mem_write($12, s1x);
-
-// Jump over inline ROM font table before program end
-asm {
-    jra __after_font_rom_data
-__font_rom_data:
-    ; '0'..'9' (Tiles 10..19)
+    jra __kit_font_end
+__kit_font:
+    ; '0'..'9'
     .byte %01111100, %11000110, %11000110, %11000110, %11000110, %11000110, %01111100, %00000000
     .byte %00011000, %00111000, %01111000, %00011000, %00011000, %00011000, %01111110, %00000000
     .byte %01111100, %11000110, %00000110, %00111100, %01100000, %11000000, %11111110, %00000000
@@ -281,7 +317,7 @@ __font_rom_data:
     .byte %11111110, %11000110, %00001100, %00011000, %00110000, %00110000, %00110000, %00000000
     .byte %01111100, %11000110, %11000110, %01111100, %11000110, %11000110, %01111100, %00000000
     .byte %01111100, %11000110, %11000110, %01111110, %00000110, %00000110, %01111100, %00000000
-    ; 'A'..'Z' (Tiles 20..45)
+    ; 'A'..'Z'
     .byte %00111100, %01100110, %11000110, %11111110, %11000110, %11000110, %11000110, %00000000
     .byte %11111100, %11000110, %11000110, %11111100, %11000110, %11000110, %11111100, %00000000
     .byte %01111110, %11000000, %11000000, %11000000, %11000000, %11000000, %01111110, %00000000
@@ -308,5 +344,5 @@ __font_rom_data:
     .byte %11000110, %01101100, %00111000, %00111000, %00111000, %01101100, %11000110, %00000000
     .byte %11000110, %11000110, %01101100, %00111000, %00011000, %00011000, %00011000, %00000000
     .byte %11111110, %00000110, %00001100, %00111000, %01100000, %11000000, %11111110, %00000000
-__after_font_rom_data:
+__kit_font_end:
 };

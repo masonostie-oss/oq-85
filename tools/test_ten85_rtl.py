@@ -7,6 +7,8 @@ by the 16 KB program for $C000, and loaded into the Verilator model of the whole
   table   the static table screen, 4 video frames
   watch   watch mode, seed 279: the OWSC rules engine and four bots play 20 turns, then the program halts
           (about 2.4 million cycles, 18 frames)
+  play    play mode, you against three bots, with a scripted pad (sim/tb_trace.sv +padseq): A and RIGHT presses over
+          40 frames; checks 1 and 4, that every frame equals the emulator's, and that your presses turned cards over
 For each, it checks:
 
   1. the RTL and emulator traces are identical, cycle by cycle (every instruction, every bus write, a hash of every
@@ -135,8 +137,39 @@ def case_watch(seed=279, turns=20):
     rtl_case(f"watch {turns} turns", img, cycles, frames, want)
 
 
+def case_play(seed=279, frames=40):
+    """Play mode on the RTL: the pad presses go to both sides on the same cycles (the scripted pad, W2)."""
+    import build_ten85, json
+    img, mp = build_ten85.build("play", ROOT / "build", name=f"play_rtl_{seed}", seed=seed, levels=("easy", "medium", "hard"),
+                                timed=False, pace=0, players=4)
+    A, RIGHT = 16, 8
+    script = [(0, 0)]
+    for k, key in enumerate([A, A, RIGHT, A, A, A, RIGHT, A, A]):
+        script += [(3 + 4 * k, key), (5 + 4 * k, 0)]
+    seq = [(f * FRAME + 100 * 592, b) for f, b in script]
+    work = ROOT / "sim" / "parity_out"
+    fdir = work / "play_rtl_frames"
+    emus, ef = [], {}
+    diffs, lines = parity.run_one(img, frames * FRAME + 1_000, 0x00, 1, work, base=0xA000, quiet=True, pad_seq=seq,
+                                  frame_dir=fdir, emu_frames=ef, emu_out=emus)
+    check(f"play: RTL trace equals the emulator trace with {len(script) - 1} pad changes ({lines} lines)", diffs == 0,
+          f"{diffs} lines differ")
+    rtl = {int(f.stem[1:]): read_ppm3(f) for f in fdir.glob("f*.ppm")}
+    whole = [int(ln.split()[1]) for ln in (work / f"{img.stem}.rtl.txt").read_text().splitlines()
+             if ln.startswith("P ") and ln.split()[2] == "80000"]
+    bad = [n for n in whole if rtl.get(n) != ef.get(n)]
+    check(f"play: all {len(whole)} whole frames (display on) equal the emulator's, pixel for pixel",
+          len(whole) >= frames - 5 and not bad, f"{bad[:5]}")
+    sym = json.loads(mp.read_text())
+    fs = sym["arrays"]["fs"]["addr"]
+    up = sum(1 for i in range(10) if emus[0].mem[fs + i] == 1)
+    check("play: your presses turned cards over on your mat (the pad reached the program)", up > 0, f"{up} face up")
+    save_png(ROOT / "build" / "play_rtl.png", 400, 200, [rgb222_to_rgb888(p) for p in rtl[frames - 1]], scale=2)
+
+
 case_table()
 case_watch()
+case_play()
 
 print("\nALL PASS" if not fails else f"\n{fails} FAILED")
 sys.exit(1 if fails else 0)

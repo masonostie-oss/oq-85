@@ -16,6 +16,11 @@
 //     +trace=<file>     output trace file
 //     +level=<1|2>     2 adds one C line per system cycle
 //     +pad=<hex>        byte the pad hardware shifts in (bit 7 first), default FF
+//     +padseq=<file>    scripted pad: one "cycle byte" pair per line (decimal cycle, hex byte), cycles rising; from
+//                       system cycle N on (the N-th ce edge, counted from 0 like the trace) the pad hardware presents
+//                       that byte.  The byte changes in sub 1 of cycle N, away from the ce edge, so the chip sees it
+//                       first at edge N exactly like the emulator's pad_in (tools/parity.py --padseq).
+//     +framedir=<dir>   also write every completed frame to <dir>/fNNNN.ppm (NNNN = frame number, like the P line)
 //
 // Trace lines (pre-edge state, see emu/oq85_emu.py for the matching code):
 //   F cyc pc regs flags      instruction fetch          Q cyc pc flags sp    interrupt entry
@@ -66,8 +71,12 @@ module tb_trace;
     // audio: the 1-bit PDM output sampled before every 4 MHz PSG enable (emu/oq85_emu.py Psg keeps the same hash)
     int          aud_ticks = 0, aud_ones = 0;
     logic [31:0] aud_hash = 32'h811C9DC5;
-    string  romf, tracef, cartf, framef;
-    logic   have_frame_out = 0;
+    string  romf, tracef, cartf, framef, padseqf, framedir;
+    logic   have_frame_out = 0, have_frame_dir = 0;
+    // scripted pad: change cycle and byte, at most 4096 changes
+    int          pseq_cyc [0:4095];
+    logic [7:0]  pseq_val [0:4095];
+    int          pseq_n = 0, pseq_i = 0;
     logic [5:0] fbuf [0:79999];          // pixels of the frame being drawn, in pix_out order (row by row)
     // statistics printed at the end (stdout, not the trace, so the trace format stays the emulator's)
     int     ppu_cart_reads = 0, ppu_rom_reads = 0, ppu_ram_reads = 0;
@@ -86,14 +95,22 @@ module tb_trace;
         else if (mem_addr < 16'h8000)                        ppu_ram_reads  = ppu_ram_reads + 1;
     end
 
-    task automatic write_frame();
+    task automatic write_frame(input string fname);
         integer ff;
-        ff = $fopen(framef, "wb");
+        ff = $fopen(fname, "wb");
         $fwrite(ff, "P6\n400 200\n3\n");
         for (int i = 0; i < 80000; i++)
             $fwrite(ff, "%c%c%c", {6'd0, fbuf[i][5:4]}, {6'd0, fbuf[i][3:2]}, {6'd0, fbuf[i][1:0]});
         $fclose(ff);
     endtask
+
+    // scripted pad: the byte for cycle N goes up in sub 1 of cycle N (cyc already counts N edges), well before edge N
+    always @(posedge clk) if (reset_n && running && sub_w == 2'd0) begin
+        while (pseq_i < pseq_n && pseq_cyc[pseq_i] <= cyc) begin
+            pad_byte = pseq_val[pseq_i];
+            pseq_i   = pseq_i + 1;
+        end
+    end
 
     always @(posedge clk) if (reset_n && running) begin
         // bus writes land at the clk edge that ends sub 1
@@ -130,7 +147,8 @@ module tb_trace;
             end
             if (dut.u_ppu.ly == 8'd224 && dut.u_ppu.h_cnt == dut.u_ppu.h_total - 10'd1) begin
                 $fdisplay(f, "P %0d %0d %08X", frame_no, vis_count, vis_hash);
-                if (have_frame_out) write_frame();
+                if (have_frame_out) write_frame(framef);
+                if (have_frame_dir) write_frame($sformatf("%s/f%04d.ppm", framedir, frame_no));
                 frame_no  = frame_no + 1;
                 vis_count = 0;
                 vis_hash  = 32'h811C9DC5;
@@ -187,6 +205,21 @@ module tb_trace;
         for (int i = 0; i < 16384; i++) cart[i] = 8'hFF;
         if ($value$plusargs("cart=%s", cartf)) $readmemh(cartf, cart);
         have_frame_out = $value$plusargs("frame=%s", framef);
+        have_frame_dir = $value$plusargs("framedir=%s", framedir);
+        if ($value$plusargs("padseq=%s", padseqf)) begin
+            integer pf, nread, c;
+            logic [7:0] v;
+            pf = $fopen(padseqf, "r");
+            if (pf == 0) begin $display("tb_trace: cannot open %s", padseqf); $finish; end
+            while (pseq_n < 4096) begin
+                nread = $fscanf(pf, "%d %h\n", c, v);
+                if (nread != 2) break;
+                pseq_cyc[pseq_n] = c;
+                pseq_val[pseq_n] = v;
+                pseq_n = pseq_n + 1;
+            end
+            $fclose(pf);
+        end
         for (int i = 0; i < 80000; i++) fbuf[i] = 6'd0;
         for (int i = 0; i < 32768; i++) ram[i] = 8'h00;
         f = $fopen(tracef, "w");

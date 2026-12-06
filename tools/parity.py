@@ -2,11 +2,14 @@
 """Run one ROM on the RTL (Verilator) and on emu/oq85_emu.py, then diff the traces.
 
   python3 tools/parity.py <rom.owfc|rom.owsc|rom.bin|prog.img> [--cycles N] [--pad 0xFF] [--level 1|2] [--base 0xC000]
-                          [--frame out.ppm]
+                          [--frame out.ppm] [--padseq pad.txt] [--framedir DIR]
 
 An image may start below $C000: whatever lands in $8100-$BFFF is loaded into the cart window on both sides
 (e.g. a Ten 85 build/*.img with --base 0xA000: the tile table in the cart window, the program in system ROM).
---frame also writes the last completed RTL frame (PPM, maxval 3 = raw RGB222).
+--frame also writes the last completed RTL frame (PPM, maxval 3 = raw RGB222); --framedir writes every RTL frame there
+(DIR/fNNNN.ppm).  --padseq is a scripted pad: lines "cycle byte" (decimal cycle, hex byte); from that system cycle on the
+pad hardware presents the byte, on both sides (sim/tb_trace.sv +padseq, the emulator's pad_in), so play-mode programs can
+be run on the RTL.
 
 Run from the repo root.  The RTL model is built once and rebuilt when an RTL file changes.
 Exit code 0 = zero differences."""
@@ -65,10 +68,24 @@ def write_hex(data: bytes, base: int, out: Path, lo: int = 0xC000, fill: int = 0
     return n
 
 
+def read_padseq(path: Path) -> list[tuple[int, int]]:
+    """'cycle byte' lines (decimal, hex; # comments) -> [(cycle, byte)], cycles rising."""
+    out = []
+    for ln in Path(path).read_text().splitlines():
+        ln = ln.split("#")[0].split()
+        if ln:
+            out.append((int(ln[0]), int(ln[1], 16) & 0xFF))
+    assert all(a[0] <= b[0] for a, b in zip(out, out[1:])), "pad sequence cycles must rise"
+    return out
+
+
 def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: int = 0xC000, quiet=False,
-            frame: Path | None = None, emu_out: list | None = None):
+            frame: Path | None = None, emu_out: list | None = None, pad_seq: list | None = None,
+            frame_dir: Path | None = None, emu_frames: dict | None = None):
     """Runs the image on both sides and diffs the traces; returns (differences, trace lines).
     frame: also write the last completed RTL frame there.  emu_out: a list that receives the emulator afterwards.
+    pad_seq: [(cycle, byte)], the scripted pad (on both sides).  frame_dir: the RTL writes every frame there (fNNNN.ppm).
+    emu_frames: a dict that receives {frame number: the emulator's 80,000 RGB222 pixels} for every completed frame.
     The RTL run's own report (frames, where the PPU read from) is kept in <workdir>/<stem>.rtl.log."""
     workdir.mkdir(parents=True, exist_ok=True)
     data, base = to_image(rom, base)
@@ -83,6 +100,16 @@ def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: i
         frame = Path(frame).resolve()
         frame.unlink(missing_ok=True)
         args.append(f"+frame={frame}")
+    if pad_seq:
+        pf = workdir / (stem + ".padseq.txt")
+        pf.write_text("".join(f"{c} {v:02X}\n" for c, v in pad_seq))
+        args.append(f"+padseq={pf.resolve()}")
+    if frame_dir is not None:
+        frame_dir = Path(frame_dir).resolve()
+        frame_dir.mkdir(parents=True, exist_ok=True)
+        for old in frame_dir.glob("f*.ppm"):
+            old.unlink()
+        args.append(f"+framedir={frame_dir}")
     exe = build()
     t_rtl.unlink(missing_ok=True)
     r = subprocess.run([str(exe), *args], cwd=ROOT, capture_output=True, text=True)
@@ -95,7 +122,19 @@ def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: i
     with open(t_emu, "w") as tf:
         emu.trace = tf; emu.trace_level = level; emu.trace_hash_frames = True
         tf.write("# OQ85 trace v2\n")
-        emu.run(max_cycles=cycles, stop_on_halt=False)
+        events = sorted(pad_seq or [])
+        while emu.cyc < cycles:
+            while events and events[0][0] <= emu.cyc:       # from cycle N on: set before cycle N runs
+                emu.pad_in = events.pop(0)[1]
+            stop = min(cycles, events[0][0]) if events else cycles
+            if emu_frames is None:
+                emu.run(max_cycles=stop - emu.cyc, stop_on_halt=False)
+            else:                                           # frame by frame, keeping each finished frame
+                while emu.cyc < stop:
+                    n = emu.frames
+                    emu.run(max_cycles=stop - emu.cyc, frames=1, stop_on_halt=False)
+                    if emu.frames > n:
+                        emu_frames[n] = list(emu.frame_fb)
         for ln in emu.final_dump():
             emu._t(ln)
     if emu_out is not None:
@@ -118,8 +157,11 @@ def main():
     ap.add_argument("--base", type=lambda s: int(s, 0), default=0xC000)
     ap.add_argument("--work", type=Path, default=ROOT / "sim" / "parity_out")
     ap.add_argument("--frame", type=Path)
+    ap.add_argument("--framedir", type=Path)
+    ap.add_argument("--padseq", type=Path)
     a = ap.parse_args()
-    d, _ = run_one(a.rom, a.cycles, a.pad, a.level, a.work, a.base, frame=a.frame)
+    d, _ = run_one(a.rom, a.cycles, a.pad, a.level, a.work, a.base, frame=a.frame, frame_dir=a.framedir,
+                   pad_seq=read_padseq(a.padseq) if a.padseq else None)
     sys.exit(1 if d else 0)
 
 

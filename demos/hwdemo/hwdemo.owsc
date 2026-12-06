@@ -1,0 +1,353 @@
+// OQ 85 hardware demo (W2): one program that leans on the parts of the chip that Ten 85 does not.
+//
+//   tiles from the cart window   the PPU reads the 8 KB tile table at $A000 (cart slot B) directly
+//   DMA                          the start map is copied from the cart ($9800) to RAM; every frame the sprite table
+//                                is copied from a shadow copy in RAM ($7A00) to OAM ($7800), and the palette from
+//                                RAM to the PPU ($8010); in the blank of line 151 seven palette entries are replaced
+//   raster split                 lines 0-23 (the status bar) are drawn unscrolled, lines 24-199 with the scroll; the
+//                                registers are written in the horizontal blank at the end of line 23 (LYC flag, polled)
+//   scrolling                    9-bit horizontal scroll, one pixel a frame round the whole 512-pixel map; vertical
+//                                scroll swings 0-32
+//   palette                      four entries rotate every 4 frames (the rainbow stripe); from line 152 down entries
+//                                0-6 are swapped for blue ones ("under water")
+//   sprites                      all 32: nine balls on one line (the ninth is one too many; the overflow flag is shown
+//                                as OVF), sixteen bouncing balls over the full 400-pixel width (x_hi), four copies of
+//                                one tile with each flip, two sprites behind the background, the ship you steer
+//   sound                        all four channels: a lead on pulse 2, bass on the wave channel (wave RAM loaded with
+//                                our own shape), drums on noise, sweeps on pulse 1 (start jingle, A button)
+//   pad                          arrows move the ship, A beeps, B flips the ship; the status bar shows the pad bits
+//
+// Build: python3 tools/build_hwdemo.py   ->  build/hwdemo.img (map + tiles + program, load at $9800)
+// Run:   python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800
+// Check: python3 tools/test_hwdemo.py   (emulator vs RTL vs an independent model, picture and sound)
+
+include "../../lang/oq85_kit.owsc";
+include "_hwdemo_art.owsc";
+
+let oams: u8[128] @ $7A00;    // shadow sprite table: written during the frame, copied to OAM in the vertical blank
+let pal: u8[16] @ $7A80;      // the palette as the top of the screen sees it
+let wat: u8[7] @ $7A90;       // entries 0-6 from line 152 down
+let bxl: u8[16];              // bouncing balls: x (9 bits: bxl + 256 * bxh), y, direction bits (1 left, 2 up)
+let bxh: u8[16];
+let by: u8[16];
+let bd: u8[16];
+
+let fr_lo: u8 = 0;            // frames counted by the main loop (16 bits)
+let fr_hi: u8 = 0;
+let scx_lo: u8 = 0;           // playfield scroll for the coming frame
+let scx_hi: u8 = 0;
+let scy: u8 = 0;
+let pad: u8 = 0;
+let prev: u8 = 0;
+let ovf: u8 = 0;
+let sx_lo: u8 = SHIP_X0;      // the ship
+let sx_hi: u8 = 0;
+let sy: u8 = SHIP_Y0;
+let sflip: u8 = 0;
+let g0_lo: u8 = 0;            // the two ghosts' x (9 bits), 0-399
+let g0_hi: u8 = 0;
+let g1_lo: u8 = 200;
+let g1_hi: u8 = 0;
+let mstep: u8 = 0;            // music step 0-31
+
+// ---------------------------------------------------------------- sound
+fn sfx_sweep(per_hi: u8, per_lo: u8) {
+    mmio_write(R_P1_ENV, $F3);
+    mmio_write(R_P1_SWP, $1B);            // sweep speed 1, period down (pitch up), shift 3
+    mmio_write(R_P1_LO, per_lo);
+    mmio_write(R_P1_HI, $80 | $40 | per_hi);
+}
+
+fn music() {
+    if (fr_lo & 7) != 0 {
+        return;
+    }
+    let lo: u8 = m_lead_lo[mstep];
+    let hi: u8 = m_lead_hi[mstep];
+    if (lo | hi) != 0 {
+        mmio_write(R_P2_ENV, LEAD_ENV);
+        mmio_write(R_P2_LO, lo);
+        mmio_write(R_P2_HI, $80 | $40 | hi);
+    }
+    lo = m_bass_lo[mstep];
+    hi = m_bass_hi[mstep];
+    if (lo | hi) != 0 {
+        mmio_write(R_WAV_LO, lo);
+        mmio_write(R_WAV_HI, $80 | hi);
+        mmio_write(R_WAV_VOL, BASS_VOL);
+    } else {
+        mmio_write(R_WAV_VOL, 0);
+    }
+    let dr: u8 = m_drum[mstep];
+    if dr != 0 {
+        mmio_write(R_NOI_RATE, d_rate[dr]);
+        mmio_write(R_NOI_ENV, d_env[dr]);
+        mmio_write(R_NOI_TRIG, $80);
+    }
+    mstep = (mstep + 1) & 31;
+}
+
+// ---------------------------------------------------------------- status bar (written in the vertical blank)
+fn status() {
+    put_hex(TX_FRAME, TY_FRAME, fr_hi, 16);           // the font is ASCII from tile 0, so '0' is tile 16
+    put_hex(TX_FRAME + 2, TY_FRAME, fr_lo, 16);
+    let sb: u8 = 0;
+    let sv: u8 = pad;
+    while sb < 8 {
+        put_tile(TX_PAD + sb, TY_PAD, 16 + (sv >> 7));
+        sv = sv << 1;
+        sb += 1;
+    }
+    put_tile(TX_OVF, TY_OVF, 16 + ovf);
+    put_tile(TX_SCX, TY_SCX, 16 + scx_hi);
+    put_hex(TX_SCX + 1, TY_SCX, scx_lo, 16);
+    put_hex(TX_SCY, TY_SCY, scy, 16);
+}
+
+// ---------------------------------------------------------------- moving things (written to the shadow table)
+fn ship() {
+    let pressed: u8 = pad & (prev ^ 255);
+    if (pad & PAD_RIGHT) != 0 {
+        if sx_hi == 0 || sx_lo < X_MAX_LO {
+            sx_lo += 2;
+            if sx_lo < 2 {
+                sx_hi = 1;
+            }
+        }
+    }
+    if (pad & PAD_LEFT) != 0 {
+        if sx_hi != 0 || sx_lo >= 2 {
+            if sx_lo < 2 {
+                sx_hi = 0;
+            }
+            sx_lo -= 2;
+        }
+    }
+    if (pad & PAD_UP) != 0 && sy >= Y_MIN + 2 {
+        sy -= 2;
+    }
+    if (pad & PAD_DOWN) != 0 && sy <= Y_MAX - 2 {
+        sy += 2;
+    }
+    if (pressed & PAD_B) != 0 {
+        sflip = sflip ^ A_XFLIP;
+    }
+    if (pressed & PAD_A) != 0 {
+        sfx_sweep(2, $00);
+    }
+    set_sprite(0, sx_lo, sy, S_SHIP, sflip | (sx_hi << 4));
+}
+
+fn bounce() {
+    let bi: u8 = 0;
+    while bi < N_BOUNCE {
+        let dx: u8 = b_dx[bi];
+        let dy: u8 = b_dy[bi];
+        let xl: u8 = bxl[bi];
+        let xh: u8 = bxh[bi];
+        let yy: u8 = by[bi];
+        let dd: u8 = bd[bi];
+        if (dd & 1) == 0 {
+            xl += dx;
+            if xl < dx {
+                xh = 1;
+            }
+            if xh != 0 && xl >= X_MAX_LO {
+                xl = X_MAX_LO;
+                dd = dd | 1;
+            }
+        } else {
+            if xh == 0 && xl < dx {
+                xl = 0;
+                dd = dd & 254;
+            } else {
+                if xl < dx {
+                    xh = 0;
+                }
+                xl -= dx;
+            }
+        }
+        if (dd & 2) == 0 {
+            yy += dy;
+            if yy >= Y_MAX {
+                yy = Y_MAX;
+                dd = dd | 2;
+            }
+        } else {
+            if yy < dy + Y_MIN {
+                yy = Y_MIN;
+                dd = dd & 253;
+            } else {
+                yy -= dy;
+            }
+        }
+        bxl[bi] = xl;
+        bxh[bi] = xh;
+        by[bi] = yy;
+        bd[bi] = dd;
+        set_sprite(16 + bi, xl, yy, b_t[bi], xh << 4);
+        bi += 1;
+    }
+}
+
+// a 9-bit x that runs 0..399 and round again
+fn ghosts() {
+    g0_lo += 1;
+    if g0_lo == 0 {
+        g0_hi = 1;
+    }
+    if g0_hi != 0 && g0_lo == 144 {
+        g0_lo = 0;
+        g0_hi = 0;
+    }
+    g1_lo += 1;
+    if g1_lo == 0 {
+        g1_hi = 1;
+    }
+    if g1_hi != 0 && g1_lo == 144 {
+        g1_lo = 0;
+        g1_hi = 0;
+    }
+    set_sprite(5, g0_lo, GHOST_Y0, S_GHOST, A_BEHIND | (g0_hi << 4));
+    set_sprite(6, g1_lo, GHOST_Y1, S_GHOST, A_BEHIND | (g1_hi << 4));
+}
+
+// the four rainbow entries move round by one every 4 frames
+fn cycle_pal() {
+    if (fr_lo & 3) == 0 {
+        let c8: u8 = pal[8];
+        pal[8] = pal[9];
+        pal[9] = pal[10];
+        pal[10] = pal[11];
+        pal[11] = c8;
+    }
+}
+
+fn scroll_step() {
+    scx_lo += 1;
+    if scx_lo == 0 {
+        scx_hi = scx_hi ^ 1;
+    }
+    let t: u8 = fr_lo & 63;
+    if t >= 32 {
+        t = 64 - t;
+    }
+    scy = t;
+}
+
+// ---------------------------------------------------------------- start
+let ii: u8 = 0;
+mmio_write(R_CTRL, 0);
+dma_copy($98, 0, $70, 0, $08, 0);         // the start map: cart $9800 -> RAM $7000, 2 KB
+ii = 0;
+while ii < 16 {
+    pal[ii] = base_pal[ii];
+    ii += 1;
+}
+ii = 0;
+while ii < 7 {
+    wat[ii] = water_pal[ii];
+    ii += 1;
+}
+ii = 0;
+while ii < N_BOUNCE {
+    bxl[ii] = b_xlo[ii];
+    bxh[ii] = b_xhi[ii];
+    by[ii] = b_y[ii];
+    bd[ii] = b_d[ii];
+    ii += 1;
+}
+asm {
+    ; our own wave shape into wave RAM ($8030-$803F)
+    ldi r0, #$80
+    ldi r1, #$30
+    ldi r2, #(@wave_tab >> 8)
+    ldi r3, #(@wave_tab & $FF)
+    ldi r5, #16
+__hw_wave:
+    ld r4, [p1 + 0]
+    st r4, [p0 + 0]
+    addi r1, #1
+    addi r3, #1
+    bcc __hw_wave_nc
+    addi r2, #1
+__hw_wave_nc:
+    subi r5, #1
+    bne __hw_wave
+};
+kit_oam = $7A;                            // the kit's set_sprite writes the shadow table
+hide_sprites();
+ii = 0;
+while ii < 4 {
+    set_sprite(1 + ii, flip_x[ii], FLIP_Y, S_FLIP, A_XHI | (ii << 5));
+    ii += 1;
+}
+ii = 0;
+while ii < ROW_N {
+    set_sprite(7 + ii, ROW_X0 + (ii << 4) + (ii << 3), ROW_Y, S_BALL_M + (ii & 1), 0);
+    ii += 1;
+}
+ship();
+ghosts();
+bounce();
+dma_copy($7A, 0, $78, 0, 0, 128);
+dma_copy($7A, $80, $80, $10, 0, 16);
+ppu_init(CTRL_ON | CTRL_BG | CTRL_SPR, $A0, $70, $78);
+kit_oam = $7A;
+snd_on(5);
+sfx_sweep(3, $80);                        // start jingle: a rising sweep
+
+while 1 {
+    wait_vblank();
+    ovf = mmio_read(R_STAT) & ST_OVF;     // the overflow flag of the frame just drawn
+    dma_copy($7A, 0, $78, 0, 0, 128);     // shadow sprite table -> OAM
+    dma_copy($7A, $80, $80, $10, 0, 16);  // palette -> PPU (undoes the water swap)
+    set_scroll(0, 0, 0);                  // the status bar is not scrolled
+    status();
+    music();
+
+    wait_hblank(23);
+    asm {
+        ldi r0, #$80
+        ldi r1, #$02
+        ldz r4, @scx_lo
+        st r4, [p0 + 0]
+        ldz r4, @scy
+        st r4, [p0 + 1]
+        ldz r4, @scx_hi
+        st r4, [p0 + 7]
+    };
+
+    fr_lo += 1;
+    if fr_lo == 0 {
+        fr_hi += 1;
+    }
+    prev = pad;
+    pad = mmio_read(R_PAD);
+    ship();
+    bounce();
+    ghosts();
+    cycle_pal();
+    scroll_step();
+
+    wait_hblank(151);
+    asm {
+        ; DMA copy: wat ($7A90, 7 bytes) -> palette entries 0-6 ($8010)
+        ldi r0, #$80
+        ldi r1, #$70
+        ldi r4, #$90
+        st r4, [p0 + 0]
+        ldi r4, #$7A
+        st r4, [p0 + 1]
+        ldi r4, #$10
+        st r4, [p0 + 2]
+        ldi r4, #$80
+        st r4, [p0 + 3]
+        ldi r4, #7
+        st r4, [p0 + 4]
+        ldi r4, #0
+        st r4, [p0 + 5]
+        ldi r4, #$81
+        st r4, [p0 + 6]
+    };
+}

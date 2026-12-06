@@ -1,0 +1,48 @@
+// OQ 85 starter kit demo (REV3, 4 bits per pixel): everything in RAM, no cart needed.
+//   python3 lang/owsc.py lang/kit_demo.owsc --bin -o kit.bin
+//   python3 emu/oq85_emu.py kit.bin                 (a window; arrows move the gold square, Z beeps)
+// Tile table at $6000 (tile 0 blank, the font as tiles 1-36), map at $7000, sprites at $7800.
+include "oq85_kit.owsc";
+
+const FONT = 1;
+data msg = "OQ 85 STARTER KIT";
+
+let px: u8 = 192;
+let py: u8 = 96;
+let pad: u8 = 0;
+let prev: u8 = 0;
+let tick: u8 = 0;
+let ki: u8 = 0;
+
+mmio_write(R_CTRL, 0);
+dma_fill(0, $60, 0, $20, 0);             // 8 KB of blank tiles
+dma_fill(0, $70, 0, $08, 0);             // the map: all tile 0
+font_unpack($60, FONT, 7, 0);            // the glyphs in yellow on colour 0
+dma_fill($AA, $64, $A0, 0, 32);          // tile 37: a solid square in colour 10 (gold)
+hide_sprites();
+ppu_init(CTRL_ON | CTRL_BG | CTRL_SPR, $60, $70, $78);
+set_scroll(0, 0, 0);
+snd_on(4);
+mmio_write(R_PAL, $01);                 // colour 0: dark navy (the default palette starts with a pale green)
+
+ki = 0;
+while ki < msg_len {
+    put_tile(16 + ki, 2, glyph(FONT, msg[ki], 0));
+    ki += 1;
+}
+
+while 1 {
+    wait_vblank();
+    tick += 1;
+    put_hex(24, 4, tick, FONT);
+    pad = mmio_read(R_PAD);
+    if (pad & PAD_RIGHT) != 0 && px < 248 { px += 2; }
+    if (pad & PAD_LEFT) != 0 && px >= 2 { px -= 2; }
+    if (pad & PAD_DOWN) != 0 && py < 190 { py += 2; }
+    if (pad & PAD_UP) != 0 && py >= 2 { py -= 2; }
+    if (pad & (prev ^ 255) & PAD_A) != 0 {
+        beep(1, $DD, 2, $C2);
+    }
+    prev = pad;
+    set_sprite(0, px, py, 37, 0);
+}

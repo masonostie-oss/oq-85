@@ -40,3 +40,9 @@ games/ten85/ui/_play_cfg.owsc
 # (old build output, no longer made)
 games/ten85/ui/_table_joined.owsc
 games/ten85/art/tiles.bin
+
+# ---- Hardware demo art: made by demos/hwdemo/gen_art.py and tools/build_hwdemo.py ----
+demos/hwdemo/tiles.bin
+demos/hwdemo/map.bin
+demos/hwdemo/_hwdemo_art.owsc
+demos/hwdemo/tilesheet.png
