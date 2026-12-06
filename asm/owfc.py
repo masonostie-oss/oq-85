@@ -2,6 +2,7 @@
 """OWFC (Ostie Works Floor Code) two-pass assembler for OQ-CORE8 (OQ85-REV2).
 
 Directives: .org  .byte  .word  .equ NAME value  .include "file"  .incbin "file"
+            .asciz "TEXT"  (the text's bytes then a 0; \" and \\ inside the quotes)
 Pseudo-instruction: jra target  (short branch if in range, else a 6-byte long jump through r2:r3)
 All opcode, branch, SYS and MMIO numbers come from spec/oq85_spec.json (via tools/oq85_spec_gen.py).
 """
@@ -234,8 +235,20 @@ def split_operands(op_str: str) -> list[str]:
     parts: list[str] = []
     cur: list[str] = []
     depth = 0
+    quote = False
+    prev = ""
     for ch in op_str:
-        if ch == "(":
+        if quote:
+            cur.append(ch)
+            if ch == '"' and prev != "\\":
+                quote = False
+            prev = "" if (ch == "\\" and prev == "\\") else ch
+            continue
+        prev = ch
+        if ch == '"':
+            quote = True
+            cur.append(ch)
+        elif ch == "(":
             depth += 1
             cur.append(ch)
         elif ch == ")":
@@ -407,9 +420,29 @@ def _size_of_line(mnem: str, ops: list[str], line_no: int, long_jra: set[int], b
         return 2 * len(ops)
     if mnem == ".incbin":
         return len(_read_incbin(ops, line_no, base_dir))
+    if mnem == ".asciz":
+        return len(_asciz(ops, line_no))
     if mnem == "jra":
         return 6 if line_no in long_jra else 2
     return 2
+
+
+def _asciz(ops: list[str], line_no: int) -> bytes:
+    if len(ops) != 1 or not (ops[0].startswith('"') and ops[0].endswith('"') and len(ops[0]) >= 2):
+        raise AssemblyError(f'Line {line_no}: .asciz expects one quoted text, e.g. .asciz "HELLO"')
+    out = bytearray()
+    t = ops[0][1:-1]
+    i = 0
+    while i < len(t):
+        ch = t[i]
+        if ch == "\\" and i + 1 < len(t):
+            i += 1
+            ch = t[i]
+        if not (32 <= ord(ch) < 127):
+            raise AssemblyError(f"Line {line_no}: .asciz text must be printable ASCII")
+        out.append(ord(ch))
+        i += 1
+    return bytes(out) + b"\x00"
 
 
 def _read_incbin(ops: list[str], line_no: int, base_dir: Path) -> bytes:
@@ -421,7 +454,8 @@ def _read_incbin(ops: list[str], line_no: int, base_dir: Path) -> bytes:
     return path.read_bytes()
 
 
-def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None) -> bytes:
+def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None,
+             labels_out: dict | None = None) -> bytes:
     """Two passes.  `jra target` is a jump that is a 2-byte `bra` when the target is within range
     and otherwise 6 bytes (`ldi r2 / ldi r3 / jmp p1`, which uses r2:r3 as scratch).  Which one is
     used is settled by repeating pass 1 until no `jra` changes size (sizes only grow, so it ends)."""
@@ -459,7 +493,7 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None)
                 if name.lower() in labels:
                     raise AssemblyError(f"Line {line_no}: '{name}' defined twice")
                 labels[name.lower()] = parse_number(expr, labels, line_no)
-            elif mnem.startswith(".") and mnem not in (".byte", ".word", ".incbin"):
+            elif mnem.startswith(".") and mnem not in (".byte", ".word", ".incbin", ".asciz"):
                 raise AssemblyError(f"Line {line_no}: unknown directive '{mnem}'")
             else:
                 pc += _size_of_line(mnem, ops, line_no, long_jra, base_dir)
@@ -512,6 +546,10 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None)
                 put(pc, w & 0xFF, line_no)
                 put(pc + 1, w >> 8, line_no)
                 pc += 2
+        elif mnem == ".asciz":
+            for b in _asciz(ops, line_no):
+                put(pc, b, line_no)
+                pc += 1
         elif mnem == ".incbin":
             for b in _read_incbin(ops, line_no, base_dir):
                 put(pc, b, line_no)
@@ -530,6 +568,8 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None)
             put_word(pc, encode_instruction(mnem, ops, pc, labels, line_no), line_no)
             pc += 2
 
+    if labels_out is not None:
+        labels_out.update(labels)
     if not mem_bytes:
         return b""
     start, end = min(mem_bytes), max(mem_bytes)

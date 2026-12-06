@@ -12,6 +12,7 @@ run() { # name top params files...
 
 echo "--- generate"; python3 tools/gen_spec.py; python3 tools/gen_cycles_svh.py; python3 tools/mk_smoke_rom.py
 echo "--- SoC map page matches the spec"; python3 tools/gen_soc_map.py --check
+echo "--- system ROM font matches its generator"; python3 tools/gen_sysfont.py --check
 echo "--- strict lint (-Wall, whole chip)"
 verilator --lint-only -Wall --top-module oq_top -Irtl $RTL && echo "lint clean"
 echo "--- strict lint, board chips (mapper, clock chip)"
@@ -49,3 +50,5 @@ echo "--- Board (Platform Contract): formats, the emulator's mapper vs a referen
 python3 tools/test_board.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Link with two chips: slave mode on RTL and emulator, the contract's link protocol (Station host, Pocket controller)"
 python3 tools/test_link.py | grep -E "FAIL|ALL PASS|FAILED|info:"
+echo "--- OWOS 85 boot ROM: every boot path and every error (E1-E4, E9) on the emulator; the good boot, E2, E3 and E4 on the RTL"
+python3 tools/test_boot.py | grep -E "FAIL|ALL PASS|FAILED"

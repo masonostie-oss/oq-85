@@ -1,0 +1,29 @@
+; A stand-in for OWL in board ROM, for tools/test_boot.py: page 0 of an .owp of type 2 (OWL app).  The boot ROM
+; hands off to it; it proves the hand-off and the jump table from code running in slot A: it calls sys_info
+; (entry 0) and puts (entry 2), leaves marks in RAM and stops.  The real OWL (logo, setup, launcher) replaces it.
+.org $8000
+    .byte 0                 ; the tag (headers) is written by tools/owp.py
+.org $8100
+entry:
+    ldi r6, #$0B
+    stz r6, $30             ; "OWL was started"
+    ld r6, [p0 + 0]         ; (nothing in p0 is promised; just a load)
+    ldi r2, #$C0
+    ldi r3, #$08
+    call p1                 ; entry 0: sys_info -> p2 = boot info
+    stz r4, $31
+    stz r5, $32
+    ld r6, [p2 + 1]
+    stz r6, $33             ; BI_FLAGS as OWL sees it
+    ldi r0, #(text >> 8)
+    ldi r1, #(text & $FF)
+    ldi r4, #16
+    ldi r5, #18
+    ldi r2, #$C0
+    ldi r3, #$18
+    call p1                 ; entry 2: puts
+    ldi r6, #$5E
+    stz r6, $34             ; "back from the jump table"
+    hlt
+text:
+    .asciz "OWL STUB: BOOTED"

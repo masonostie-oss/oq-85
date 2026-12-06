@@ -43,7 +43,7 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 ## Later
 | Phase | What |
 |---|---|
-| 4 | OWL Nano-8 in stages: boot, launcher, Drives, Arcade, Settings first |
+| 4 | OWL Nano-8 (OWOS 85) in stages: boot, launcher, Drives, Arcade, Settings first. **Boot flow approved 2026-12-06 (decision 40); stage 1, the boot ROM (self-test, errors E1-E4 and E9, hand-off to OWL), built and on the RTL (`owl/BOOT.md`).** Next: logo and the stage 3 decisions, first-run setup and the System screen, the launcher |
 | 4b | Engine v1 extracted from Ten 85 and Jumper 85; Combat 85 and Monster 85 on it; Studio; Royale 85 |
 | 5 | FPGA with real SRAM and cards; real synthesis and timing; address-hold check; shuttle (wafer.space, chip-on-board); the board (PCBWay) |
 

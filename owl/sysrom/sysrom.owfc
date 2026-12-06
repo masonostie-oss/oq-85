@@ -1,0 +1,1488 @@
+; OWOS 85 system ROM, version 0.1: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
+;
+;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
+;   python3 tools/test_boot.py         every boot path and every error, on the emulator and the RTL
+;
+; Layout:  $C000 reset (long jump to boot)   $C006 version (major, minor)   $C008-$C207 jump table, 64 entries of 8
+; bytes (entry n at $C008 + 8n; never moves once v1 ships)   then code, strings and the font   $FF00 beep codes
+; $FF80 error texts   $FFC0 address-line table   $FFE0-$FFEF the mapper answers here (left 0 in the ROM, so with no
+; mapper MAP_ID reads 0)   $FFF0 Fletcher-16 of $C000-$FFDF (written by the build)   $FFFE interrupt vector.
+;
+; Registers as in OWSC: r7 is the stack pointer; p0 = r0:r1, p1 = r2:r3, p2 = r4:r5 (high byte first).  Routines
+; take inputs in r4, r5, p0 and may change r0-r6.  CLI turns interrupts off on this CPU; they stay off during boot.
+.include "../../asm/oq85_mmio.inc"
+.include "sysram.inc"
+.equ ROM_MAJOR 0
+.equ ROM_MINOR 1
+
+.org $C000
+reset:
+    ldi r2, #(boot >> 8)
+    ldi r3, #(boot & $FF)
+    jmp p1
+    .byte ROM_MAJOR, ROM_MINOR
+
+; ==== jump table ===================================================================================================
+.org $C008
+;  0 $C008 sys_info: p2 (r4:r5) = the boot info block ($0200)
+    ldi r4, #(BI >> 8)
+    ldi r5, #(BI & $FF)
+    ret
+    nop
+;  1 $C010 fletcher16
+    ldi r2, #(fletch >> 8)
+    ldi r3, #(fletch & $FF)
+    jmp p1
+    nop
+;  2 $C018 puts
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    jmp p1
+    nop
+;  3 $C020 font_load
+    ldi r2, #(font_load >> 8)
+    ldi r3, #(font_load & $FF)
+    jmp p1
+    nop
+;  4 $C028 sys_error
+    ldi r2, #(sys_error >> 8)
+    ldi r3, #(sys_error & $FF)
+    jmp p1
+    nop
+;  5 $C030 card_check
+    ldi r2, #(card_check >> 8)
+    ldi r3, #(card_check & $FF)
+    jmp p1
+    nop
+;  6 $C038 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+;  7 $C040 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+;  8 $C048 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+;  9 $C050 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 10 $C058 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 11 $C060 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 12 $C068 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 13 $C070 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 14 $C078 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 15 $C080 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 16 $C088 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 17 $C090 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 18 $C098 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 19 $C0A0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 20 $C0A8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 21 $C0B0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 22 $C0B8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 23 $C0C0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 24 $C0C8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 25 $C0D0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 26 $C0D8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 27 $C0E0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 28 $C0E8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 29 $C0F0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 30 $C0F8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 31 $C100 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 32 $C108 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 33 $C110 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 34 $C118 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 35 $C120 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 36 $C128 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 37 $C130 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 38 $C138 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 39 $C140 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 40 $C148 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 41 $C150 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 42 $C158 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 43 $C160 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 44 $C168 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 45 $C170 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 46 $C178 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 47 $C180 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 48 $C188 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 49 $C190 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 50 $C198 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 51 $C1A0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 52 $C1A8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 53 $C1B0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 54 $C1B8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 55 $C1C0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 56 $C1C8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 57 $C1D0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 58 $C1D8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 59 $C1E0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 60 $C1E8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 61 $C1F0 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 62 $C1F8 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+; 63 $C200 (not in this ROM: error E9)
+    ldi r2, #(unimpl >> 8)
+    ldi r3, #(unimpl & $FF)
+    jmp p1
+    nop
+
+; ==== boot =========================================================================================================
+boot:
+    cli                             ; interrupts off
+    ldi r7, #$FF
+    ldi r0, #$80
+    ldi r1, #$00                    ; p0 = MMIO
+    ldi r6, #0
+    st r6, [p0 + $00]               ; PPU_CTRL: display off
+    st r6, [p0 + $2F]               ; PSG_MASTER: sound off
+    st r6, [p0 + $0C]               ; PPU_CTRL2
+    st r6, [p0 + $02]               ; scroll 0
+    st r6, [p0 + $03]
+    st r6, [p0 + $09]
+    st r6, [p0 + $0A]               ; palette bank 0
+    st r6, [p0 + $10]               ; colour 0 black
+    ldi r6, #TILE_PAGE              ; all three bases set: the reset defaults overlap
+    st r6, [p0 + $06]
+    ldi r6, #MAP_PAGE
+    st r6, [p0 + $07]
+    ldi r6, #OAM_PAGE
+    st r6, [p0 + $08]
+    ; warm boot: the signature the last hand-off left in RAM
+    ldi r0, #(BI_WARM >> 8)
+    ldi r1, #(BI_WARM & $FF)
+    ld r6, [p0 + 0]
+    cmpi r6, #'O'
+    bne cold
+    ld r6, [p0 + 1]
+    cmpi r6, #'W'
+    bne cold
+    ld r6, [p0 + 2]
+    cmpi r6, #'L'
+    bne cold
+    ld r6, [p0 + 3]
+    cmpi r6, #$85
+    bne cold
+    ldi r5, #$80                    ; warm: no RAM test
+    jra ram_clear
+
+; ---- RAM test: no stack, no RAM, registers only -------------------------------------------------------------------
+cold:
+    ldi r2, #$80
+    ldi r3, #$70                    ; p1 = DMA
+    ldi r6, #$55
+    st r6, [p1 + 0]                 ; fill byte
+    ldi r6, #0
+    st r6, [p1 + 2]
+    st r6, [p1 + 3]                 ; from $0000
+    st r6, [p1 + 4]
+    ldi r6, #$80
+    st r6, [p1 + 5]                 ; 32 KB
+    ldi r6, #$82
+    st r6, [p1 + 6]                 ; fill; the CPU waits
+    ldi r0, #0
+    ldi r1, #0
+rv55:
+    ldi_p r6, [p0]+
+    cmpi r6, #$55
+    bne rbad
+    ldi_p r6, [p0]+
+    cmpi r6, #$55
+    bne rbad
+    ldi_p r6, [p0]+
+    cmpi r6, #$55
+    bne rbad
+    ldi_p r6, [p0]+
+    cmpi r6, #$55
+    bne rbad
+    cmpi r0, #$80
+    bne rv55
+    bra rv55_ok
+rbad:
+    jra e1
+rv55_ok:
+    ldi r6, #$AA
+    st r6, [p1 + 0]
+    ldi r6, #0                      ; the DMA counts its registers down: set them all again
+    st r6, [p1 + 2]
+    st r6, [p1 + 3]
+    st r6, [p1 + 4]
+    ldi r6, #$80
+    st r6, [p1 + 5]
+    ldi r6, #$82
+    st r6, [p1 + 6]
+    ldi r0, #0
+    ldi r1, #0
+rvaa:
+    ldi_p r6, [p0]+
+    cmpi r6, #$AA
+    bne rbad
+    ldi_p r6, [p0]+
+    cmpi r6, #$AA
+    bne rbad
+    ldi_p r6, [p0]+
+    cmpi r6, #$AA
+    bne rbad
+    ldi_p r6, [p0]+
+    cmpi r6, #$AA
+    bne rbad
+    cmpi r0, #$80
+    bne rvaa
+    ; address lines: write 1..15 at $0001, $0002, ... $4000; $0000 must keep $AA and each must read back
+    ldi r4, #(addr_tab >> 8)
+    ldi r5, #(addr_tab & $FF)
+    ldi r6, #1
+aw:
+    ldi_p r0, [p2]+
+    ldi_p r1, [p2]+
+    st r6, [p0 + 0]
+    addi r6, #1
+    cmpi r6, #16
+    bne aw
+    ldi r0, #0
+    ldi r1, #0
+    ld r6, [p0 + 0]
+    cmpi r6, #$AA
+    bne rbad
+    ldi r4, #(addr_tab >> 8)
+    ldi r5, #(addr_tab & $FF)
+    ldi r3, #1
+ar:
+    ldi_p r0, [p2]+
+    ldi_p r1, [p2]+
+    ld r6, [p0 + 0]
+    cmp r6, r3
+    bne rbad
+    addi r3, #1
+    cmpi r3, #16
+    bne ar
+    ldi r5, #$01                    ; cold boot, RAM tested
+    jra ram_clear
+
+; ---- clear RAM, then the stack works --------------------------------------------------------------------------------
+ram_clear:
+    ldi r2, #$80
+    ldi r3, #$70
+    ldi r6, #0
+    st r6, [p1 + 0]
+    st r6, [p1 + 2]
+    st r6, [p1 + 3]
+    st r6, [p1 + 4]
+    ldi r6, #$80
+    st r6, [p1 + 5]
+    ldi r6, #$82
+    st r6, [p1 + 6]
+    ldi r7, #$FF
+    ldi r0, #(BI >> 8)
+    ldi r1, #(BI & $FF)
+    st r5, [p0 + 1]                 ; BI_FLAGS
+    ldi r6, #ROM_MAJOR
+    st r6, [p0 + $0B]
+    ldi r6, #ROM_MINOR
+    st r6, [p0 + $0C]
+    ; the self-test screen: "OQ SYSTEM" and the bar
+    ldi r4, #TILE_PAGE
+    ldi r2, #(font_load >> 8)
+    ldi r3, #(font_load & $FF)
+    call p1
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #$3F
+    st r6, [p0 + $11]               ; colour 1 white
+    ldi r0, #(s_oqsys >> 8)
+    ldi r1, #(s_oqsys & $FF)
+    ldi r4, #11
+    ldi r5, #20
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    call p1
+    ldi r6, #BAR_COL0
+    stz r6, Z_BAR
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #$84
+    st r6, [p0 + $00]               ; display on, background on
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1                         ; step 1: RAM
+
+; ---- step 2: system ROM checksum ------------------------------------------------------------------------------------
+    ldi r0, #$C0
+    ldi r1, #$00
+    ldi r4, #$FF
+    ldi r5, #$E0
+    ldi r2, #(fletch >> 8)
+    ldi r3, #(fletch & $FF)
+    call p1
+    ldi r0, #$FF
+    ldi r1, #$F0
+    ld r6, [p0 + 0]
+    cmp r6, r2
+    bne s2bad
+    ld r6, [p0 + 1]
+    cmp r6, r3
+    beq s2ok
+s2bad:
+    jra e2
+s2ok:
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1
+
+; ---- step 3: chip ID and the mapper ---------------------------------------------------------------------------------
+    ldi r0, #$80
+    ldi r1, #$80                    ; p0 = SYS block
+    ldi r4, #(BI_SYS >> 8)
+    ldi r5, #(BI_SYS & $FF)
+    ld r6, [p0 + 0]
+    sti_p r6, [p2]+
+    ld r6, [p0 + 1]
+    sti_p r6, [p2]+
+    ld r6, [p0 + 2]
+    sti_p r6, [p2]+
+    ld r6, [p0 + 3]
+    sti_p r6, [p2]+
+    ldi r2, #$FF
+    ldi r3, #$E0                    ; p1 = mapper
+    ld r6, [p1 + 9]                 ; MAP_ID
+    sti_p r6, [p2]+                 ; BI_MAPID
+    cmpi r6, #$01
+    bne s3bad
+    ldi r6, #$A5                    ; BASE_B must keep what is written
+    st r6, [p1 + 4]
+    ld r6, [p1 + 4]
+    cmpi r6, #$A5
+    bne s3bad
+    ldi r6, #0
+    st r6, [p1 + 4]
+    ld r6, [p1 + 4]
+    bne s3bad
+    ld r6, [p1 + 8]                 ; STATUS
+    sti_p r6, [p2]+                 ; BI_STATUS
+    andi r6, #$05                   ; side present -> flags bit 3, top present -> bit 4
+    ldi r4, #0
+    shr r6
+    bcc s3a
+    ori r4, #$08
+s3a:
+    shr r6
+    shr r6
+    bcc s3b
+    ori r4, #$10
+s3b:
+    ldi r0, #(BI_FLAGS >> 8)
+    ldi r1, #(BI_FLAGS & $FF)
+    ld r6, [p0 + 0]
+    or r6, r4
+    st r6, [p0 + 0]
+    bra s3ok
+s3bad:
+    jra e3
+s3ok:
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1
+
+; ---- step 4: the clock chip's settings (its battery RAM) ----------------------------------------------------------
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r0, #(BI_SET >> 8)
+    ldi r1, #(BI_SET & $FF)
+    ldi r4, #RTC_SET_FIRST
+rtc_rd:
+    st r4, [p1 + $0C]               ; RTC_ADDR
+    ld r6, [p1 + $0D]               ; RTC_DATA
+    sti_p r6, [p0]+
+    addi r4, #1
+    cmpi r4, #(RTC_SET_FIRST + RTC_SET_COUNT)
+    bne rtc_rd
+    ldi r0, #(BI_SET >> 8)
+    ldi r1, #(BI_SET & $FF)
+    ld r6, [p0 + 0]
+    cmpi r6, #'O'
+    bne s4done
+    ld r6, [p0 + 1]
+    bne s4done                      ; layout version 0
+    ldi r4, #(BI_SET >> 8)
+    ldi r5, #((BI_SET & $FF) + 30)
+    ldi r2, #(fletch >> 8)
+    ldi r3, #(fletch & $FF)
+    call p1
+    ldi r0, #(BI_SET >> 8)
+    ldi r1, #((BI_SET & $FF) + 30)
+    ld r6, [p0 + 0]
+    cmp r6, r2
+    bne s4done
+    ld r6, [p0 + 1]
+    cmp r6, r3
+    bne s4done
+    ldi r0, #(BI_FLAGS >> 8)
+    ldi r1, #(BI_FLAGS & $FF)
+    ld r6, [p0 + 0]
+    ori r6, #$02                    ; settings valid
+    st r6, [p0 + 0]
+s4done:
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1
+
+; ---- steps 5 and 6: the side card and the top card ----------------------------------------------------------------
+    ldi r4, #1
+    ldi r2, #(card_check >> 8)
+    ldi r3, #(card_check & $FF)
+    call p1
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1
+    ldi r4, #2
+    ldi r2, #(card_check >> 8)
+    ldi r3, #(card_check & $FF)
+    call p1
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1
+    ; a good game program to offer if OWL cannot start: the top card first, then the side card (a Pocket's cart)
+    ldi r6, #0
+    stz r6, Z_CART
+    ldi r0, #(BI_CARD >> 8)
+    ldi r1, #(BI_CARD & $FF)
+    ld r6, [p0 + 16]                ; top card result
+    andi r6, #$04
+    beq cart_side
+    ldi r6, #2
+    stz r6, Z_CART
+    bra cart_done
+cart_side:
+    ld r6, [p0 + 8]
+    andi r6, #$04
+    beq cart_done
+    ldi r6, #1
+    stz r6, Z_CART
+cart_done:
+
+; ---- step 7: board ROM (OWL) ----------------------------------------------------------------------------------------
+    ldi r4, #0
+    ldi r2, #(card_check >> 8)
+    ldi r3, #(card_check & $FF)
+    call p1
+    andi r4, #$06                   ; card header and program header good
+    cmpi r4, #$06
+    bne s7bad
+    ldi r0, #(BI_CARD >> 8)
+    ldi r1, #(BI_CARD & $FF)
+    ld r6, [p0 + 1]
+    cmpi r6, #1                     ; a ROM program card
+    bne s7bad
+    ld r6, [p0 + 5]
+    cmpi r6, #2                     ; program type: OWL app
+    bne s7bad
+    ld r6, [p0 + 7]
+    bne s7big
+    ld r6, [p0 + 6]
+    cmpi r6, #2                     ; at least 2 banks (bank 0 is then $0100-$3FFF)
+    bcs s7big
+s7bad:
+    jra s7end
+s7big:
+    ; bank 0 = slot A page 0 ($8100-$9FFF) + slot B page 1 ($A000-$BFFF), all board ROM
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r6, #0
+    st r6, [p1 + 0]
+    st r6, [p1 + 1]
+    st r6, [p1 + 2]
+    st r6, [p1 + 3]
+    st r6, [p1 + 4]
+    st r6, [p1 + 6]
+    ldi r6, #1
+    st r6, [p1 + 5]
+    ldi r0, #$81
+    ldi r1, #$00
+    ldi r4, #$C0
+    ldi r5, #$00
+    ldi r2, #(fletch >> 8)
+    ldi r3, #(fletch & $FF)
+    call p1
+    stz r2, Z_T0
+    stz r3, Z_T1
+    ; the bank table: page $F8, offset $F9-$FA of the program header (read through SHADOW)
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r6, #$04
+    st r6, [p1 + 6]
+    ldi r0, #$81
+    ldi r1, #$F8
+    ld r6, [p0 + 0]
+    st r6, [p1 + 5]                 ; slot B = the table's page
+    ld r5, [p0 + 1]
+    ld r4, [p0 + 2]
+    addi r4, #$A0                   ; p2 = $A000 + offset (the offset is below $2000)
+    ldi r6, #0
+    st r6, [p1 + 6]
+    ld r6, [p2 + 0]
+    ldz r0, Z_T0
+    cmp r6, r0
+    bne s7rest
+    ld r6, [p2 + 1]
+    ldz r0, Z_T1
+    cmp r6, r0
+    bne s7rest
+    ldi r0, #(BI_CARD >> 8)
+    ldi r1, #(BI_CARD & $FF)
+    ld r6, [p0 + 0]
+    ori r6, #$08                    ; bank 0 checksum good
+    st r6, [p0 + 0]
+    ldi r0, #(BI_FLAGS >> 8)
+    ldi r1, #(BI_FLAGS & $FF)
+    ld r6, [p0 + 0]
+    ori r6, #$04                    ; board ROM good: OWL can start
+    st r6, [p0 + 0]
+s7rest:
+    ldi r6, #1
+    st r6, [p1 + 5]                 ; slot B back to page 1
+s7end:
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1
+
+; ---- step 8: buttons held at power-on -----------------------------------------------------------------------------
+    ldi r0, #$80
+    ldi r1, #$40
+    ld r4, [p0 + 0]                 ; PAD_STATE
+    ld r5, [p0 + 1]                 ; PAD_STATE2
+    ldi r0, #(BI_PAD >> 8)
+    ldi r1, #(BI_PAD & $FF)
+    st r4, [p0 + 0]
+    st r5, [p0 + 1]
+    ldi r6, #1
+    mov r3, r4
+    andi r3, #$C0
+    cmpi r3, #$C0
+    beq opt
+    ldi r6, #2
+    mov r3, r4
+    andi r3, #$20
+    bne opt
+    ldi r6, #3
+    mov r3, r4
+    andi r3, #$10
+    bne opt
+    ldi r6, #4
+    mov r3, r5
+    andi r3, #$01
+    bne opt
+    ldi r6, #0
+opt:
+    st r6, [p0 + 2]                 ; BI_OPTION
+    ldi r2, #(bar_step >> 8)
+    ldi r3, #(bar_step & $FF)
+    call p1
+
+; ---- hand-off ------------------------------------------------------------------------------------------------------
+    ldi r0, #(BI_WARM >> 8)
+    ldi r1, #(BI_WARM & $FF)
+    ldi r6, #'O'
+    st r6, [p0 + 0]
+    ldi r6, #'W'
+    st r6, [p0 + 1]
+    ldi r6, #'L'
+    st r6, [p0 + 2]
+    ldi r6, #$85
+    st r6, [p0 + 3]
+    ldi r0, #(BI_FLAGS >> 8)
+    ldi r1, #(BI_FLAGS & $FF)
+    ld r6, [p0 + 0]
+    andi r6, #$04
+    bne owl_start
+    jra e4
+owl_start:
+    ; OWL runs from board ROM: both slots on board ROM bank 0, slot A page 0, slot B the page its header names
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r0, #(BI_CARD >> 8)
+    ldi r1, #(BI_CARD & $FF)
+    ldi r6, #0
+    st r6, [p1 + 0]
+    st r6, [p1 + 1]
+    st r6, [p1 + 2]
+    st r6, [p1 + 3]
+    st r6, [p1 + 4]
+    st r6, [p1 + 6]
+    ld r6, [p0 + 4]
+    st r6, [p1 + 5]
+    ld r5, [p0 + 2]
+    ld r4, [p0 + 3]
+    ldi r7, #$FF
+    jmp p2
+
+; ==== start a game program (E4: OWL cannot start) ==================================================================
+; Z_CART = its source.  The contract's launch sequence: both slots on the source, base 0, slot A page 0, slot B the
+; header's page; program RAM cleared; the stack reset; the entry called.  A program that returns ends here.
+cart_start:
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #0
+    st r6, [p0 + $00]               ; display off: the screen's RAM is about to be cleared
+    st r6, [p0 + $2F]
+    ldi r2, #$80
+    ldi r3, #$70
+    st r6, [p1 + 0]                 ; fill 0
+    ldi r6, #$30
+    st r6, [p1 + 2]
+    ldi r6, #$00
+    st r6, [p1 + 3]
+    ldi r6, #$C0
+    st r6, [p1 + 4]
+    ldi r6, #0
+    st r6, [p1 + 5]                 ; $0030-$00EF
+    ldi r6, #$82
+    st r6, [p1 + 6]
+    ldi r6, #$00
+    st r6, [p1 + 2]
+    ldi r6, #$0E
+    st r6, [p1 + 3]
+    ldi r6, #$00
+    st r6, [p1 + 4]
+    ldi r6, #$72
+    st r6, [p1 + 5]                 ; $0E00-$7FFF
+    ldi r6, #$82
+    st r6, [p1 + 6]
+    ldz r4, Z_CART
+    stz r4, Z_SRC
+    ldi r2, #(rec_p0 >> 8)
+    ldi r3, #(rec_p0 & $FF)
+    call p1
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldz r6, Z_CART
+    st r6, [p1 + 0]
+    st r6, [p1 + 3]
+    ldi r6, #0
+    st r6, [p1 + 1]
+    st r6, [p1 + 2]
+    st r6, [p1 + 4]
+    st r6, [p1 + 6]
+    ld r6, [p0 + 4]
+    st r6, [p1 + 5]
+    ld r5, [p0 + 2]
+    ld r4, [p0 + 3]
+    ldi r7, #$FF
+    call p2
+    hlt
+
+; ==== errors ==========================================================================================================
+; E1 has no RAM to draw with: a red screen and the beeps, registers only.
+e1:
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #$30
+    st r6, [p0 + $10]               ; colour 0 red
+    ldi r6, #$80
+    st r6, [p0 + $00]               ; display on, nothing but colour 0
+    ldi r3, #1
+    ldi r4, #(beeper >> 8)
+    ldi r5, #(beeper & $FF)
+    jmp p2
+e2:
+    ldi r6, #2
+    bra e_any
+e3:
+    ldi r6, #3
+    bra e_any
+e4:
+    ldi r6, #4
+    bra e_any
+unimpl:
+    ldi r6, #9
+e_any:
+    stz r6, Z_CODE
+    jra err_show
+
+; sys_error (jump table 4): r4 = code; shows the error screen and beeps; never returns
+sys_error:
+    stz r4, Z_CODE
+; ---- the error screen ---------------------------------------------------------------------------------------------
+err_show:
+    ldi r7, #$FF
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #0
+    st r6, [p0 + $00]               ; display off while drawing
+    st r6, [p0 + $2F]
+    ldi r6, #TILE_PAGE
+    st r6, [p0 + $06]
+    ldi r6, #MAP_PAGE
+    st r6, [p0 + $07]
+    ldi r6, #$10
+    st r6, [p0 + $10]               ; colour 0 dark red
+    ldi r6, #$3F
+    st r6, [p0 + $11]               ; colour 1 white
+    ldi r2, #$80
+    ldi r3, #$70
+    ldi r6, #0
+    st r6, [p1 + 0]
+    st r6, [p1 + 2]
+    ldi r6, #MAP_PAGE
+    st r6, [p1 + 3]
+    ldi r6, #0
+    st r6, [p1 + 4]
+    ldi r6, #$08
+    st r6, [p1 + 5]                 ; clear the 2 KB map
+    ldi r6, #$82
+    st r6, [p1 + 6]
+    ldi r4, #TILE_PAGE
+    ldi r2, #(font_load >> 8)
+    ldi r3, #(font_load & $FF)
+    call p1
+    ldi r0, #(s_oqsys >> 8)
+    ldi r1, #(s_oqsys & $FF)
+    ldi r4, #2
+    ldi r5, #2
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    call p1
+    ; "ERROR E" and the digit, built in BI_TEXT
+    ldi r0, #(BI_TEXT >> 8)
+    ldi r1, #(BI_TEXT & $FF)
+    ldi r6, #'E'
+    st r6, [p0 + 0]
+    st r6, [p0 + 6]
+    ldi r6, #'R'
+    st r6, [p0 + 1]
+    st r6, [p0 + 2]
+    st r6, [p0 + 4]
+    ldi r6, #'O'
+    st r6, [p0 + 3]
+    ldi r6, #' '
+    st r6, [p0 + 5]
+    ldz r6, Z_CODE
+    addi r6, #'0'
+    st r6, [p0 + 7]
+    ldi r6, #0
+    st r6, [p0 + 8]
+    ldi r4, #5
+    ldi r5, #2
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    call p1
+    ; the two lines of text for this code: msg_tab + 4 x code
+    ldz r6, Z_CODE
+    shl r6
+    shl r6
+    addi r6, #(msg_tab & $FF)
+    mov r1, r6
+    ldi r0, #(msg_tab >> 8)
+    ld r6, [p0 + 0]
+    stz r6, Z_T0
+    ld r6, [p0 + 1]
+    stz r6, Z_T1
+    ld r6, [p0 + 2]
+    stz r6, Z_SRC
+    ld r6, [p0 + 3]
+    stz r6, Z_RES
+    ldz r1, Z_T0
+    ldz r0, Z_T1
+    ldi r4, #7
+    ldi r5, #2
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    call p1
+    ldz r1, Z_SRC
+    ldz r0, Z_RES
+    ldi r4, #9
+    ldi r5, #2
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    call p1
+    ldz r6, Z_CODE
+    cmpi r6, #4
+    bne es_foot
+    ldi r0, #(s_e4_cart >> 8)
+    ldi r1, #(s_e4_cart & $FF)
+    ldz r6, Z_CART
+    bne es_e4
+    ldi r0, #(s_e4_none >> 8)
+    ldi r1, #(s_e4_none & $FF)
+es_e4:
+    ldi r4, #11
+    ldi r5, #2
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    call p1
+es_foot:
+    ldi r0, #(s_foot >> 8)
+    ldi r1, #(s_foot & $FF)
+    ldi r4, #23
+    ldi r5, #2
+    ldi r2, #(puts >> 8)
+    ldi r3, #(puts & $FF)
+    call p1
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #$84
+    st r6, [p0 + $00]               ; display on
+    ldz r3, Z_CODE
+    ldi r4, #(beeper >> 8)
+    ldi r5, #(beeper & $FF)
+    jmp p2
+
+; ---- the beep code on pulse 1 (no stack, no RAM): r3 = code ------------------------------------------------------
+; beep_tab + 8 x (code - 1): frames on, frames off, ..., 0.  Long 30 frames, short 8, gaps 12.  Played once.
+beeper:
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #$F1
+    st r6, [p0 + $2F]               ; master on, volume 7, pulse 1 only
+    ldi r6, #0
+    st r6, [p0 + $23]               ; no sweep
+    ldi r6, #$F3
+    st r6, [p0 + $20]               ; period $1F3: 1 kHz
+    ldi r6, #2
+    st r6, [p0 + $01]               ; clear the vblank flag
+    mov r5, r3
+    subi r5, #1
+    shl r5
+    shl r5
+    shl r5
+    ldi r4, #(beep_tab >> 8)
+bp_next:
+    ldi_p r2, [p2]+
+    beq bp_done
+    ldi r6, #$F0
+    st r6, [p0 + $22]               ; volume 15, hold
+    ldi r6, #$C1
+    st r6, [p0 + $21]               ; 50% duty, start
+bp_won:
+    ld r6, [p0 + $01]
+    andi r6, #$02
+    beq bp_won
+    ldi r6, #2
+    st r6, [p0 + $01]
+    subi r2, #1
+    bne bp_won
+    ldi_p r2, [p2]+
+    ldi r6, #0
+    st r6, [p0 + $22]               ; volume 0
+    ldi r6, #$C1
+    st r6, [p0 + $21]
+bp_woff:
+    ld r6, [p0 + $01]
+    andi r6, #$02
+    beq bp_woff
+    ldi r6, #2
+    st r6, [p0 + $01]
+    subi r2, #1
+    bne bp_woff
+    bra bp_next
+bp_done:
+    cmpi r3, #4
+    beq e4_wait
+    hlt
+; E4: wait for A, then start the game program found on a card (if there is one)
+e4_wait:
+    ldz r6, Z_CART
+    beq e4_halt
+    ldi r0, #$80
+    ldi r1, #$40
+e4_poll:
+    ld r6, [p0 + 0]
+    andi r6, #$10
+    beq e4_poll
+    jra cart_start
+e4_halt:
+    hlt
+
+; ==== routines ======================================================================================================
+; fletch (jump table 1): Fletcher-16 of p0 up to p2 (not included; an even number of bytes).  Out: r2 = sum1,
+; r3 = sum2, both mod 255, as tools/owp.py fletcher16.  End-around carry keeps each sum congruent mod 255; $FF is
+; turned into 0 at the end.  About 20 cycles a byte.
+fletch:
+    ldi r2, #0
+    ldi r3, #0
+fl_loop:
+    ldi_p r6, [p0]+
+    add r2, r6
+    bcc fl_a
+    addi r2, #1
+fl_a:
+    add r3, r2
+    bcc fl_b
+    addi r3, #1
+fl_b:
+    ldi_p r6, [p0]+
+    add r2, r6
+    bcc fl_c
+    addi r2, #1
+fl_c:
+    add r3, r2
+    bcc fl_d
+    addi r3, #1
+fl_d:
+    cmp r1, r5
+    bne fl_loop
+    cmp r0, r4
+    bne fl_loop
+    cmpi r2, #$FF
+    bne fl_e
+    ldi r2, #0
+fl_e:
+    cmpi r3, #$FF
+    bne fl_f
+    ldi r3, #0
+fl_f:
+    ret
+
+; puts (jump table 2): the zero-ended text at p0 on the boot screen's map at row r4, column r5 (font tiles 0-63 =
+; ASCII $20-$5F; lower case shows as upper case)
+puts:
+    mov r6, r4
+    andi r6, #3
+    shl r6
+    shl r6
+    shl r6
+    shl r6
+    shl r6
+    shl r6
+    add r6, r5
+    mov r5, r6
+    shr r4
+    shr r4
+    addi r4, #MAP_PAGE
+pu_loop:
+    ldi_p r6, [p0]+
+    beq pu_done
+    cmpi r6, #$60
+    bcc pu_up
+    subi r6, #$20
+pu_up:
+    subi r6, #$20
+    sti_p r6, [p2]+
+    bra pu_loop
+pu_done:
+    ret
+
+; font_load (jump table 3): the 64 glyphs as 4-bit tiles 0-63 at page r4 (colour 1 on colour 0), then tile 64, a thin
+; bar in colour 1 (rows 3 and 4).  2,080 bytes, about 8 ms.
+font_load:
+    mov r0, r4
+    ldi r1, #0
+    ldi r2, #(font >> 8)
+    ldi r3, #(font & $FF)
+fo_row:
+    ldi_p r6, [p1]+
+    ldi r5, #4
+fo_pair:
+    ldi r4, #0
+    shl r6
+    bcc fo_l
+    ori r4, #$10
+fo_l:
+    shl r6
+    bcc fo_r
+    ori r4, #$01
+fo_r:
+    sti_p r4, [p0]+
+    subi r5, #1
+    bne fo_pair
+    cmpi r3, #(font_end & $FF)
+    bne fo_row
+    cmpi r2, #(font_end >> 8)
+    bne fo_row
+    ldi r4, #0
+    ldi r5, #12
+fo_z1:
+    sti_p r4, [p0]+
+    subi r5, #1
+    bne fo_z1
+    ldi r4, #$11
+    ldi r5, #8
+fo_b:
+    sti_p r4, [p0]+
+    subi r5, #1
+    bne fo_b
+    ldi r4, #0
+    ldi r5, #12
+fo_z2:
+    sti_p r4, [p0]+
+    subi r5, #1
+    bne fo_z2
+    ret
+
+; card_check (jump table 5): r4 = source (0 board ROM, 1 side card, 2 top card).  Reads the card header and, for a
+; program card, the program header through the SHADOW tag view and checks magic, target chip and both Fletcher-16s.
+; Fills its 8-byte record in BI_CARD; returns the result bits in r4 ([0] present [1] card header [2] program
+; header).  Leaves slot A on board ROM page 0, SHADOW off.
+card_check:
+    stz r4, Z_SRC
+    ldi r6, #0
+    stz r6, Z_RES
+    ldi r2, #(rec_p0 >> 8)
+    ldi r3, #(rec_p0 & $FF)
+    call p1
+    ldi r6, #0                      ; clear the record
+    st r6, [p0 + 0]
+    st r6, [p0 + 1]
+    st r6, [p0 + 2]
+    st r6, [p0 + 3]
+    st r6, [p0 + 4]
+    st r6, [p0 + 5]
+    st r6, [p0 + 6]
+    st r6, [p0 + 7]
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldz r4, Z_SRC
+    cmpi r4, #0
+    beq cc_here                     ; board ROM is always there
+    ld r6, [p1 + 8]                 ; STATUS: [0] side present, [2] top present
+    cmpi r4, #1
+    beq cc_side
+    shr r6
+    shr r6
+cc_side:
+    andi r6, #1
+    bne cc_here
+    jra cc_done
+cc_here:
+    ldi r6, #1
+    stz r6, Z_RES
+    ldz r6, Z_SRC
+    st r6, [p1 + 0]
+    ldi r6, #0
+    st r6, [p1 + 1]
+    st r6, [p1 + 2]
+    ldi r6, #$04
+    st r6, [p1 + 6]                 ; SHADOW: $8100-$81FF = the page tag
+    ldi r4, #$81
+    ldi r5, #$00
+    ld r6, [p2 + 0]
+    cmpi r6, #'O'
+    bne cc_bad1
+    ld r6, [p2 + 1]
+    cmpi r6, #'W'
+    bne cc_bad1
+    ld r6, [p2 + 2]
+    cmpi r6, #'C'
+    bne cc_bad1
+    ld r6, [p2 + 3]
+    cmpi r6, #'D'
+    bne cc_bad1
+    ld r6, [p2 + 6]
+    cmpi r6, #$85
+    beq cc_c1
+cc_bad1:
+    jra cc_unmap
+cc_c1:
+    ldi r0, #$81
+    ldi r1, #$00
+    ldi r5, #$3E
+    ldi r2, #(fletch >> 8)
+    ldi r3, #(fletch & $FF)
+    call p1
+    ldi r4, #$81
+    ldi r5, #$3E
+    ld r6, [p2 + 0]
+    cmp r6, r2
+    bne cc_bad1
+    ld r6, [p2 + 1]
+    cmp r6, r3
+    bne cc_bad1
+    ldz r6, Z_RES
+    ori r6, #$02
+    stz r6, Z_RES
+    ldi r2, #(rec_p0 >> 8)
+    ldi r3, #(rec_p0 & $FF)
+    call p1
+    ldi r4, #$81
+    ldi r5, #$00
+    ld r6, [p2 + 5]
+    st r6, [p0 + 1]                 ; kind
+    ld r6, [p2 + 8]
+    st r6, [p0 + 6]                 ; size in banks
+    ld r6, [p2 + 9]
+    st r6, [p0 + 7]
+    ld r6, [p2 + 5]
+    cmpi r6, #1
+    beq cc_prog
+    cmpi r6, #3
+    beq cc_prog
+    jra cc_unmap
+cc_prog:
+    ldi r5, #$80                    ; p2 = $8180, the program header
+    ld r6, [p2 + 0]
+    cmpi r6, #'O'
+    bne cc_bad2
+    ld r6, [p2 + 1]
+    cmpi r6, #'W'
+    bne cc_bad2
+    ld r6, [p2 + 2]
+    cmpi r6, #'P'
+    bne cc_bad2
+    ld r6, [p2 + 3]
+    bne cc_bad2
+    ld r6, [p2 + 5]
+    cmpi r6, #$85
+    beq cc_p1
+cc_bad2:
+    jra cc_unmap
+cc_p1:
+    ldi r0, #$81
+    ldi r1, #$80
+    ldi r4, #$81
+    ldi r5, #$FE
+    ldi r2, #(fletch >> 8)
+    ldi r3, #(fletch & $FF)
+    call p1
+    ldi r4, #$81
+    ldi r5, #$FE
+    ld r6, [p2 + 0]
+    cmp r6, r2
+    bne cc_bad2
+    ld r6, [p2 + 1]
+    cmp r6, r3
+    bne cc_bad2
+    ldz r6, Z_RES
+    ori r6, #$04
+    stz r6, Z_RES
+    ldi r2, #(rec_p0 >> 8)
+    ldi r3, #(rec_p0 & $FF)
+    call p1
+    ldi r4, #$81
+    ldi r5, #$80
+    ld r6, [p2 + $0E]
+    st r6, [p0 + 2]                 ; entry low
+    ld r6, [p2 + $0F]
+    st r6, [p0 + 3]                 ; entry high
+    ld r6, [p2 + $17]
+    st r6, [p0 + 4]                 ; slot B page at start
+    ld r6, [p2 + $04]
+    st r6, [p0 + 5]                 ; program type
+cc_unmap:
+    ldi r2, #$FF
+    ldi r3, #$E0
+    ldi r6, #0
+    st r6, [p1 + 6]                 ; SHADOW off
+    st r6, [p1 + 0]                 ; slot A: board ROM page 0, as at reset
+    st r6, [p1 + 1]
+    st r6, [p1 + 2]
+cc_done:
+    ldi r2, #(rec_p0 >> 8)
+    ldi r3, #(rec_p0 & $FF)
+    call p1
+    ldz r4, Z_RES
+    st r4, [p0 + 0]
+    ret
+
+; rec_p0: p0 = the BI_CARD record of source Z_SRC (8 bytes each)
+rec_p0:
+    ldz r6, Z_SRC
+    shl r6
+    shl r6
+    shl r6
+    addi r6, #(BI_CARD & $FF)
+    mov r1, r6
+    ldi r0, #(BI_CARD >> 8)
+    ret
+
+; bar_step: three more bar tiles on the self-test screen
+bar_step:
+    ldz r6, Z_BAR
+    addi r6, #((BAR_ROW & 3) << 6)
+    mov r5, r6
+    ldi r4, #(MAP_PAGE + (BAR_ROW >> 2))
+    ldi r6, #BAR_TILE
+    sti_p r6, [p2]+
+    sti_p r6, [p2]+
+    sti_p r6, [p2]+
+    ldz r6, Z_BAR
+    addi r6, #3
+    stz r6, Z_BAR
+    ret
+
+; the interrupt vector's target: nothing is enabled during boot; acknowledge every cause and return
+irq_stub:
+    push r0
+    push r1
+    push r6
+    ldi r0, #$80
+    ldi r1, #$86
+    ldi r6, #$FF
+    st r6, [p0 + 0]                 ; SYS_IRQ_CAUSE, write 1 to clear
+    pop r6
+    pop r1
+    pop r0
+    reti
+
+; ==== text ==========================================================================================================
+s_oqsys:    .asciz "OQ SYSTEM"
+s_foot:     .asciz "OQ SYSTEM ROM V0.1"
+s_e1a:      .asciz "RAM TEST FAILED"
+s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
+s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"
+s_e2b:      .asciz "THE SYSTEM ROM IS DAMAGED. THIS NEEDS A REPAIR."
+s_e3a:      .asciz "BOARD MAPPER NOT ANSWERING"
+s_e3b:      .asciz "THE CARTRIDGE AND CARD SLOTS CANNOT BE USED."
+s_e4a:      .asciz "BOARD ROM BAD: OWL CANNOT START"
+s_e4b:      .asciz "THE OWL SYSTEM SOFTWARE IS DAMAGED."
+s_e4_cart:  .asciz "PRESS A TO PLAY THE GAME CART."
+s_e4_none:  .asciz "NO GAME CART FOUND."
+s_e9a:      .asciz "MISSING SYSTEM ROUTINE"
+s_e9b:      .asciz "THIS PROGRAM NEEDS A NEWER SYSTEM ROM."
+s_none:     .asciz ""
+
+; ==== the font (tools/gen_sysfont.py) ==============================================================================
+font:
+.include "font.inc"
+font_end:
+
+; ==== fixed tables ==================================================================================================
+.org $FF00
+beep_tab:
+    .byte 30, 12, 0, 0, 0, 0, 0, 0                  ; E1: long
+    .byte 30, 12, 30, 12, 0, 0, 0, 0                ; E2: long long
+    .byte 30, 12, 30, 12, 30, 12, 0, 0              ; E3: long long long
+    .byte 30, 12, 8, 12, 8, 12, 0, 0                ; E4: long short short
+    .byte 0, 0, 0, 0, 0, 0, 0, 0                    ; 5-8: not used by the system ROM
+    .byte 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, 0
+    .byte 8, 12, 8, 12, 8, 12, 0, 0                 ; E9: short short short
+
+.org $FF80
+msg_tab:                                            ; code n: two text addresses at msg_tab + 4n
+    .word s_none, s_none
+    .word s_e1a, s_e1b
+    .word s_e2a, s_e2b
+    .word s_e3a, s_e3b
+    .word s_e4a, s_e4b
+    .word s_none, s_none
+    .word s_none, s_none
+    .word s_none, s_none
+    .word s_none, s_none
+    .word s_e9a, s_e9b
+
+.org $FFC0
+addr_tab:                                           ; the address-line test: one address per line A0-A14
+    .byte $00, $01, $00, $02, $00, $04, $00, $08, $00, $10, $00, $20, $00, $40, $00, $80
+    .byte $01, $00, $02, $00, $04, $00, $08, $00, $10, $00, $20, $00, $40, $00
+
+.org $FFFE
+    .word irq_stub

@@ -231,6 +231,12 @@ with tempfile.TemporaryDirectory() as d:
     (Path(d) / "x.bin").write_bytes(b"\x01\x02\x03")
     check("assembler: .incbin", owfc.assemble('.org $C000\n.incbin "x.bin"\n.byte 4', base_dir=Path(d)) == bytes([1, 2, 3, 4]))
 check("assembler: .incbin of a missing file is an error", asm_error('.incbin "nope.bin"') is not None)
+check("assembler: .asciz writes the text and a 0; commas, ';' and \\\" stay text",
+      owfc.assemble('.org $C000\n.asciz "A, B; \\"C\\""\n.byte 4') == b'A, B; "C"\x00\x04')
+check("assembler: .asciz needs one quoted text", asm_error('.asciz HELLO') is not None)
+_lb = {}
+owfc.assemble(".org $C000\nnop\nhere: nop", labels_out=_lb)
+check("assembler: labels_out returns the labels (lower case)", _lb.get("here") == 0xC002)
 
 # constant operands: immediate forms, unrolled shifts, cmpi
 xs = [0, 1, 127, 128, 181, 254, 255]
