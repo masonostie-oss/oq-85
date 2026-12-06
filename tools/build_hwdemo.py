@@ -6,7 +6,7 @@
 Regenerates the art (demos/hwdemo/gen_art.py), compiles demos/hwdemo/hwdemo.owsc and writes <outdir>/hwdemo.img:
 the 2 KB start map (cart $9800-$9FFF, slot A), the 8 KB tile table (cart $A000-$BFFF, slot B) and the 16 KB program
 ($C000-$FFFF), 26 KB in all, loaded at $9800:
-    python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800                        (window: arrows, Z = A, X = B)
+    python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800 --window               (window: arrows, Z = A, X = B)
     python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800 --frames 600 --wav build/hwdemo.wav   (10 s of sound)
 """
 import subprocess, sys
@@ -34,3 +34,4 @@ def build(out=ROOT / "build", name="hwdemo"):
 if __name__ == "__main__":
     img, _ = build(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build")
     print(f"{img}: map 2048 + tiles 8192 + program 16384 bytes (load at $9800)")
+    print(f"play it in a window:  python3 emu/oq85_emu.py {img.relative_to(ROOT) if img.is_relative_to(ROOT) else img} --base 0x9800 --window")

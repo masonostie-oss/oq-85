@@ -9,6 +9,9 @@ by the parity ROMs 09, 15 and 16 (tools/parity_suite.py).  This file closes the 
   2. timer: periods of RELOAD x prescale at every prescale, one-shot stop, RELOAD 0 = 65536, the IRQ and cause bit 4,
      stop / restart; and the logs of parity ROM 15_timer
   3. pad: the 16-bit scan on two lines, all four bytes, and parity ROM 09_pad's log
+  4. video (package 3): the last frames of parity ROMs 18_palbank and 19_attrmap equal a picture drawn here from
+     memory and registers by the spec's rules (palette banks, attribute map, sprite bank and tile bit 8, R3-8 wrap);
+     the palette window and register logs; and 22_lyc_ovf (decision 34: LYC at the start of the blank, PPU_OVF_LY)
 
 Run from the repo root: python3 tools/test_rev3.py
 """
@@ -163,11 +166,12 @@ def timer():
     polls = m[0x600] << 8 | m[0x601]
     check("15_timer RELOAD 0: about 65536 cycles of 16-cycle polls, CNT_H $FF at the start",
           4080 <= polls <= 4100 and m[0x602] == 0xFF, f"polls={polls} hi={m[0x602]:02X}")
-    isr = [tuple(m[0x700 + 3 * i:0x703 + 3 * i]) for i in range(10)]
-    check("15_timer IRQ: 8 auto-reload interrupts see cause bit 4, the flag and CNT = RELOAD; one one-shot; then quiet",
-          isr[:8] == [(0x10, 1, 5)] * 8 and isr[8] == (0x10, 1, 0) and isr[9] == (0, 0, 0) and m[0x11] == 9,
+    isr = [tuple(m[0x700 + 4 * i:0x704 + 4 * i]) for i in range(10)]
+    check("15_timer IRQ: 8 auto-reload interrupts see cause bit 4, the flag and CNT = RELOAD, and clear the cause; one one-shot; then quiet",
+          isr[:8] == [(0x10, 1, 5, 0)] * 8 and isr[8] == (0x10, 1, 0, 0) and isr[9] == (0, 0, 0, 0) and m[0x11] == 9,
           f"{isr} count={m[0x11]}")
-    check("15_timer: masked IRQs still set the cause latch", m[0x12] & 0x10, f"{m[0x12]:02X}")
+    check("15_timer: masked IRQs still set the cause latch; clearing another bit keeps bit 4",
+          m[0x12] & 0x10 and m[0x13] & 0x10, f"{m[0x12]:02X} {m[0x13]:02X}")
 
 
 # ---------------------------------------------------------------- 3. pad
@@ -193,8 +197,91 @@ def pad():
           rows <= {(0, 0, 0, 0, 0), (0xA5, 0x3C, 0x5A, 0xC3, 0)} and (0xA5, 0x3C, 0x5A, 0xC3, 0) in rows, f"{sorted(rows)[:4]}")
 
 
+# ---------------------------------------------------------------- 4. video
+def model_frame(e):
+    """The 400 x 200 picture (RGB222) for the PPU state in e, from the spec alone (not the emulator's pipeline)."""
+    m = e.mem
+    rd = lambda a: 0 if (a & 0xFFFF) >> 8 == 0x80 else m[a & 0xFFFF]
+    ctrl = e.ppu_ctrl
+    scx, scy = (e.scx_hi << 8) | e.ppu_scx, e.ppu_scy
+    tb, mb, ab, ob = e.tile_hi << 8, e.map_hi << 8, e.attr_hi << 8, e.oam_hi << 8
+    tall = 16 if ctrl & 0x10 else 8
+    oam = [tuple(rd(ob + 4 * i + k) for k in range(4)) for i in range(32)]
+
+    def tpix(t, r, x):
+        b = rd(tb + t * 32 + r * 4 + (x >> 1))
+        return b >> 4 if x % 2 == 0 else b & 15
+
+    out = []
+    for y in range(200):
+        keep = [i for i in range(32) if (y - oam[i][0]) & 255 < tall][:8] if ctrl & 8 else []
+        by = (y + scy) & 255
+        for x in range(400):
+            bx = (x + scx) & 511
+            cell = (by >> 3) * 64 + (bx >> 3)
+            a = rd(ab + cell) if e.attr_en else 0
+            fy, fx = by & 7, bx & 7
+            if a & 0x40: fy = 7 - fy
+            if a & 0x20: fx = 7 - fx
+            bg = tpix(rd(mb + cell) | ((a >> 3) & 1) << 8, fy, fx) if ctrl & 4 else 0
+            bank, pri = (a & 3, a >> 7) if ctrl & 4 else (0, 0)
+            c = e.pals[bank][bg]
+            for i in keep:
+                sy, sx, t, at = oam[i]
+                dx = (x - (sx | (at & 0x10) << 4)) & 511
+                if dx >= 8:
+                    continue
+                row = (y - sy) & 255
+                if at & 0x40: row = tall - 1 - row
+                if at & 0x20: dx = 7 - dx
+                tt = ((t & 0xFE) | (row >> 3)) if tall == 16 else t
+                p = tpix(tt | ((at >> 2) & 1) << 8, row & 7, dx)
+                if p:
+                    if bg == 0 or not (at & 0x80 or pri):
+                        c = e.pals[at & 3][p]
+                    break
+            out.append(c)
+    return out
+
+
+def video():
+    for name, cyc in (("18_palbank.owfc", 600_000), ("19_attrmap.owfc", 900_000)):
+        e = run_rom(E.OQ85Emulator, name, cyc)
+        got, exp = e.frame_fb, model_frame(e)
+        bad = sum(1 for a, b in zip(got, exp) if a != b)
+        first = next((i for i in range(80000) if got[i] != exp[i]), None)
+        check(f"{name}: last frame equals the spec model ({e.frames} frames run)", bad == 0,
+              f"{bad} pixels differ, first at x={first % 400} y={first // 400}" if first is not None else "")
+        if name.startswith("18"):
+            m = e.mem
+            dflt = list(E.DEFAULT_PAL)
+            check("18_palbank: every bank resets to the default palette (window, bank 0)", list(m[0x200:0x210]) == dflt)
+            check("18_palbank: PPU_PAL_BANK keeps bits 1:0", m[0x240] == 3)
+            want = [(b * 16 + i * 5 + 3) & 63 for b in range(4) for i in range(16)]
+            check("18_palbank: four banks hold separate colours through the window", list(m[0x241:0x281]) == want)
+            check("18_palbank: picture uses more than one bank", len({c for c in got}) > 16)
+        else:
+            check("19_attrmap: reset PAL_BANK 0, ATTR_HI 0, CTRL2 0, OVF_LY $FF; then ATTR_HI $FF, CTRL2 3, OVF_LY read-only",
+                  list(e.mem[0x200:0x207]) == [0, 0, 0, 0xFF, 0xFF, 3, 0xFF], e.mem[0x200:0x207].hex())
+    # decision 34
+    e = run_rom(E.OQ85Emulator, "22_lyc_ovf.owfc", 1_100_000)
+    m = e.mem
+    check("22_lyc_ovf halts", e.halted)
+    pol = [(m[0x201 + 2 * i], m[0x202 + 2 * i]) for i in range(5)]
+    check("LYC_HBLANK polled: the flag rises in the blank (STAT bit 6) of line LYC, for LYC 0, 37, 199, 200, 224",
+          [ly for ly, _ in pol] == [0, 37, 199, 200, 224] and all(st & 0x44 == 0x44 for _, st in pol), f"{pol}")
+    isr = [(m[0x300 + 2 * i], m[0x301 + 2 * i]) for i in range(12)]
+    check("LYC_HBLANK interrupt: 12 handlers, each on line LYC and inside the blank",
+          [ly for ly, _ in isr] == [12 + 17 * i for i in range(12)] and all(st & 0x40 for _, st in isr), f"{isr}")
+    check("bit 1 clear: the flag comes at h 0 again (not in the blank)", m[0x240] == 90 and not m[0x241] & 0x40, f"{m[0x240]} {m[0x241]:02X}")
+    check("PPU_OVF_LY: $FF after reset, 30 with 9 sprites on line 30, 80 once line 30 has 8, $FF with no overflow, read-only",
+          m[0x200] == 0xFF and m[0x280] == 30 and m[0x281] & 1 and m[0x282] == 80 and m[0x283] == 0xFF and not m[0x284] & 1
+          and m[0x285] == 0xFF, m[0x280:0x286].hex())
+
+
 multiplier()
 timer()
 pad()
+video()
 print("\nALL PASS" if not fails else f"\n{fails} FAILED")
 sys.exit(1 if fails else 0)

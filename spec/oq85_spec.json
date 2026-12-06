@@ -48,8 +48,26 @@
       "bit7": "priority (0=front, 1=behind non-zero BG)",
       "bit6": "y_flip",
       "bit5": "x_flip",
-      "bit4": "x_hi (9th bit of sprite X, 0..399)",
-      "bits3_0": "reserved"
+      "bit4": "x_hi (9th bit of sprite X; X 504-511 hang off the left edge, R3-8)",
+      "bit3": "reserved",
+      "bit2": "tile_id bit 8 (512 tiles, R3-5)",
+      "bits1_0": "palette bank (shared with the background, R3-5)"
+    },
+    "palette_banks": 4,
+    "tile_attr_layout": {
+      "bit7": "BG priority over sprites",
+      "bit6": "y_flip",
+      "bit5": "x_flip",
+      "bit4": "reserved",
+      "bit3": "tile_id bit 8",
+      "bit2": "reserved",
+      "bits1_0": "palette bank",
+      "enable": "PPU_CTRL2 bit 0 (ATTR_EN)"
+    },
+    "ppu_ctrl2_layout": {
+      "bit0": "ATTR_EN: tile attribute map on (R3-6)",
+      "bit1": "LYC_HBLANK: the LYC flag and IRQ come at the start of the blank of line LYC (h 400) instead of h 0 (decision 34)",
+      "bits7_2": "reserved"
     }
   },
   "audio": {
@@ -117,6 +135,30 @@
       "name": "PPU_SCX_HI",
       "addr": "0x8009",
       "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_PAL_BANK",
+      "addr": "0x800A",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_ATTR_HI",
+      "addr": "0x800B",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_CTRL2",
+      "addr": "0x800C",
+      "access": "RW",
+      "block": "PPU"
+    },
+    {
+      "name": "PPU_OVF_LY",
+      "addr": "0x800D",
+      "access": "RO",
       "block": "PPU"
     },
     {
@@ -704,7 +746,7 @@
   "sys": {
     "id": "0x85",
     "rev": "0x03",
-    "caps": "0x2C",
+    "caps": "0x2F",
     "caps2": "0x00",
     "caps_bits": {
       "attr_map": 0,

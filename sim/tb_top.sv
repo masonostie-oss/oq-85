@@ -112,7 +112,7 @@ module tb_top;
             chk("DMA fill did not overrun", int'(ram[16'h3200]), 0);
             chk("DMA fill did not underrun", int'(ram[16'h30FF]), 0);
             for (int i = 0; i < 16; i++)
-                chk($sformatf("DMA copy -> PPU palette[%0d]", i), int'(dut.u_ppu.pal[i]), int'(rom[ROM_PAL + i][5:0]));
+                chk($sformatf("DMA copy -> PPU palette[%0d]", i), int'(dut.u_ppu.pal[0][i]), int'(rom[ROM_PAL + i][5:0]));
         end
         chk("DMA idle at end", int'(dut.dma_active), 0);
 

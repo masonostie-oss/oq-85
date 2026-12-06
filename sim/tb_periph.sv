@@ -290,7 +290,7 @@ module tb_periph;
             logic [7:0] v;
             srd(4'h0, v); chk("SYS_ID", v, 8'h85);
             srd(4'h1, v); chk("SYS_REV", v, 8'h03);
-            srd(4'h2, v); chk("SYS_CAPS (timer, multiplier, MAC)", v, 8'h2C);
+            srd(4'h2, v); chk("SYS_CAPS (attribute map, sprite palette, timer, multiplier, MAC)", v, 8'h2F);
             srd(4'h3, v); chk("SYS_CAPS2", v, 8'h00);
             srd(4'h4, v); chk("SYS_RES_W", v, 50);
             srd(4'h5, v); chk("SYS_RES_H", v, 25);

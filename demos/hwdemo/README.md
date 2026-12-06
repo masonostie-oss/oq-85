@@ -10,7 +10,7 @@ every frame equals an independent model.
 ## Run it
 
     python3 tools/build_hwdemo.py                                  # build/hwdemo.img (load at $9800)
-    python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800         # window: arrows move the ship, Z = A beeps, X = B flips
+    python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800 --window   # window: arrows move the ship, Z = A beeps, X = B flips
     python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800 --frames 520 --wav build/hwdemo.wav --wav-loud   # 8.7 s of the tune
     python3 tools/test_hwdemo.py                                   # the checks below (needs Verilator, about 1 min)
 
@@ -56,22 +56,22 @@ RTL (`sim/tb_trace.sv` with the new `+padseq` and `+framedir`) and on the emulat
 Measured: the line 23 split writes land at h 425-448 and the water palette DMA at h 462-483 (the blank is h 400-575).
 The row line has up to 11 sprites in range; 8 are drawn.
 
-## Findings for REV3 (finding 1 decided by Mason 2026-12-06: added as R3-8, decision 33; the rest proposed)
+## Findings for REV3 (decided by Mason 2026-12-06: finding 1 = R3-8, decision 33; findings 2 and 3 = decision 34, both opt-in; all built in REV3 packages 2 and 3)
 
 1. **Sprites cannot slide in from the left or top edge.** X is 9 bits and Y 8 bits, but the PPU compares without
    wrapping (`h_cnt >= spr_x`, and a negative `next_ly - y` is rejected), so x = 504-511 or y = 248-255 shows nothing
    instead of the sprite's right or bottom part. A sprite pops in at those edges; the right and bottom edges clip
    properly (measured on the RTL, `edges.owsc`). Fix: compare modulo 512 for X and modulo 256 for Y. It removes a
    comparator rather than adding one; the emulator changes the same way. The "hide" Y stays 240 (Ten 85 and the kit
-   already use it); parity ROM 07 has one sprite at y 255 that would then show its last 7 rows.
+   already use it); parity ROM 07 has one sprite at y 255 that would then show its last 7 rows. **Built** (package 2): the edge check now expects the wrap.
 2. **Raster splits cost a busy loop.** The LYC flag and interrupt come at the start of the line (h 0), but writes must
    land in the blank (h 400-575), so a split means polling for 400 cycles and then working inside 176. Proposal: raise
    the LYC flag at the start of the blank of line LYC (h 400) instead, or add an hblank option, so a split can be an
-   interrupt handler. Only parity ROMs 01, 06 and 14 use LYC today (06 writes the scroll from the LYC interrupt, so its writes land early in the line; parity compares RTL and emulator live, so no stored results would change).
+   interrupt handler. **Built as an opt-in:** `PPU_CTRL2` bit 1 (LYC_HBLANK), decision 34; off at reset. Only parity ROMs 01, 06 and 14 use LYC today (06 writes the scroll from the LYC interrupt, so its writes land early in the line; parity compares RTL and emulator live, so no stored results would change).
 3. **The sprite limit has time to spare.** OAM evaluation needs at most 24 + 8 x 8 = 88 of the 176 blank cycles; time
    would allow about 20 sprites a line, so 8 is an area choice, as `ROADMAP.md` already says. The data supports
    keeping 8. A cheap extra worth weighing: latch the line number of the first overflow (8 flops) so a program can
-   rotate sprite order only where needed.
+   rotate sprite order only where needed. **Built:** `PPU_OVF_LY` ($800D), decision 34.
 4. **Sprites share the background palette.** The water change below line 152 also recoloured the balls' white
    highlights. More evidence for the sprite palette already on the package 2 list; no change to the list.
 5. **RAM layout (Platform Contract, paper).** The default map (`$7000-$77FF`) and OAM (`$7800`) leave little room

@@ -3,7 +3,7 @@
 
   python3 tools/mk_parity_roms.py
 
-Writes:  noise.inc, oam_rand.inc, 16_mul.owfc, 20_alu_matrix.owfc, 30_fuzz_safe_<n>.owfc, 31_fuzz_wild_<n>.owfc
+Writes:  noise.inc, oam_rand.inc, 16_mul.owfc, 18_palbank.owfc, 19_attrmap.owfc, 22_lyc_ovf.owfc, 20_alu_matrix.owfc, 30_fuzz_safe_<n>.owfc, 31_fuzz_wild_<n>.owfc
 The directed tests (01..13) are hand-written .owfc files in the same folder."""
 import random
 from pathlib import Path
@@ -192,9 +192,168 @@ def mul_rom():
     (OUT / "16_mul.owfc").write_text("\n".join(L) + "\n")
 
 
+
+# ---------------------------------------------------------------- REV3 package 3 video ROMs
+def _dma(src, dst, n, fill=False):
+    """OWFC lines for one DMA transfer (p1 must point at $8070 on entry, it is left there).  Fill: src = the byte."""
+    ctrl = 0x83 if fill else 0x81
+    L = []
+    for k, v in enumerate((src & 0xFF, src >> 8, dst & 0xFF, dst >> 8, n & 0xFF, n >> 8, ctrl)):
+        L += [f"    ldi r4, #${v:02X}", f"    st r4, [p1 + {k}]"]
+    return L
+
+
+def _pal_banks():
+    """Palette writes giving bank b entry i the colour (b * 16 + i * 5 + 3) & 63 (p1 = $8000)."""
+    L = []
+    for b in range(4):
+        L += [f"    ldi r4, #{b}", "    st r4, [p1 + 10]          ; PPU_PAL_BANK"]
+        for i in range(16):
+            L += [f"    ldi r4, #${(b * 16 + i * 5 + 3) & 63:02X}", f"    st r4, [p1 + {16 + i}]"]
+    return L
+
+
+def _wait_frames(n, lbl):
+    """Clear the VBlank flag, then wait for n VBlanks by polling it (p1 = $8000)."""
+    return ["    ldi r4, #2", "    st r4, [p1 + 1]", f"    ldi r6, #{n}", f"{lbl}:", f"    ld r4, [p1 + 1]", "    andi r4, #$02", f"    beq {lbl}",
+            "    ldi r4, #2", "    st r4, [p1 + 1]", "    subi r6, #1", f"    bne {lbl}"]
+
+
+def video_roms():
+    """18_palbank, 19_attrmap, 22_lyc_ovf (REV3 R3-5, R3-6 and decision 34).  tools/test_rev3.py checks their
+    pictures and logs against an independent model; parity checks the RTL against the emulator."""
+    head = lambda title, cyc: [HDR + title, f"; PARITY cycles={cyc}", '.include "../oq85_mmio.inc"', ".org $C000", "boot:",
+                               "    cli", "    ldi r7, #$FF"]
+    tail = ["    wai                     ; nothing enabled: waits forever while the PPU keeps drawing", "    hlt",
+            '.include "noise.inc"', ".org $FFFE", ".word boot"]
+    p8000 = ["    ldi r2, #$80", "    ldi r3, #$00"]
+    p8070 = ["    ldi r2, #$80", "    ldi r3, #$70"]
+
+    # ---- 18: palette banks and sprite bank / tile bit 8, ATTR_EN off
+    L = head("; REV3 R3-5 palette banks: every bank resets to the default palette, the $8010 window follows PPU_PAL_BANK,\n"
+             "; banks hold separate colours, sprites pick a bank (OAM bits 1:0) and tile 256-511 (bit 2); the BG uses bank 0\n"
+             "; while the attribute map is off.  The last frame is compared with a model by tools/test_rev3.py.", 600000)
+    L += p8000 + ["    ldi r0, #$02", "    ldi r1, #$00"]
+    for b in range(4):                                   # a. reset contents of every bank -> $0200
+        L += [f"    ldi r4, #{b}", "    st r4, [p1 + 10]"]
+        for i in range(16):
+            L += [f"    ld r4, [p1 + {16 + i}]", "    sti_p r4, [p0]+"]
+    L += _pal_banks()
+    L += ["    ldi r4, #$FF", "    st r4, [p1 + 10]          ; only bits 1:0 are kept"]
+    L += ["    ld r4, [p1 + 10]", "    sti_p r4, [p0]+"]
+    for b in range(4):                                   # b. read back every bank -> $0241
+        L += [f"    ldi r4, #{b}", "    st r4, [p1 + 10]"]
+        for i in range(16):
+            L += [f"    ld r4, [p1 + {16 + i}]", "    sti_p r4, [p0]+"]
+    L += ["    ; c. scene: 512 tiles at $4000 (noise; tiles 256-511 shifted by 8 tiles), map $3000, OAM $2F00"] + p8070
+    L += _dma(0xE000, 0x4000, 0x2000) + _dma(0xE100, 0x6000, 0x1F00) + _dma(0xE800, 0x3000, 0x0800)
+    L += _dma(0xF0, 0x2F00, 0x80, fill=True)             # every sprite at y 240 (hidden)
+    rng = random.Random(0x18)
+    spr = []
+    for i in range(24):
+        y, x = rng.randrange(0, 200), rng.randrange(0, 400)
+        at = rng.choice([0, 0x20, 0x40, 0x60, 0x80]) | (rng.randrange(8)) | (0x10 if x > 255 else 0)
+        spr.append((y, x & 0xFF, rng.randrange(256), at))
+    spr += [(250, 252, 7, 0x17), (100, 250, 9, 0x15)]   # wrap corner (bank 3, tile 263) and x = 506
+    L += ["    ldi r2, #$2F", "    ldi r3, #$00"]
+    for i, (y, x, t, a) in enumerate(spr):
+        for k, v in enumerate((y, x, t, a)):
+            L += [f"    ldi r4, #{v}", f"    st r4, [p1 + {(4 * i + k) & 63}]"] if (4 * i + k) < 64 else []
+        if 4 * i + 3 == 63:
+            L += ["    ldi r3, #$40"]
+    for i, (y, x, t, a) in enumerate(spr[16:], 16):
+        for k, v in enumerate((y, x, t, a)):
+            L += [f"    ldi r4, #{v}", f"    st r4, [p1 + {4 * (i - 16) + k}]"]
+    L += p8000 + ["    ldi r4, #$40", "    st r4, [p1 + 6]", "    ldi r4, #$30", "    st r4, [p1 + 7]", "    ldi r4, #$2F",
+                  "    st r4, [p1 + 8]", "    ldi r4, #2", "    st r4, [p1 + 10]          ; window on bank 2: no effect on the picture",
+                  "    ldi r4, #37", "    st r4, [p1 + 2]", "    ldi r4, #1", "    st r4, [p1 + 9]", "    ldi r4, #21", "    st r4, [p1 + 3]",
+                  "    ldi r4, #$8C", "    st r4, [p1 + 0]"]
+    L += _wait_frames(3, "wf18")
+    L += tail
+    (OUT / "18_palbank.owfc").write_text("\n".join(L) + "\n")
+
+    # ---- 19: attribute map
+    L = head("; REV3 R3-6 tile attribute map: random attribute bytes (flips, bank, BG priority, tile bit 8, reserved bits)\n"
+             "; over random tiles with random sprites in every bank; ATTR_EN toggled in the middle of a frame (parity only);\n"
+             "; register read-back; the last frame is compared with a model by tools/test_rev3.py.", 900000)
+    L += p8000 + ["    ldi r0, #$02", "    ldi r1, #$00"]
+    for k in (10, 11, 12, 13):                           # reset values -> $0200
+        L += [f"    ld r4, [p1 + {k}]", "    sti_p r4, [p0]+"]
+    L += ["    ldi r4, #$FF", "    st r4, [p1 + 11]", "    st r4, [p1 + 12]", "    st r4, [p1 + 13]"]
+    for k in (11, 12, 13):
+        L += [f"    ld r4, [p1 + {k}]", "    sti_p r4, [p0]+"]
+    L += ["    ldi r4, #0", "    st r4, [p1 + 12]"]
+    L += _pal_banks()
+    L += p8070 + _dma(0xE000, 0x4000, 0x2000) + _dma(0xE100, 0x6000, 0x1F00) + _dma(0xE800, 0x3000, 0x0800)
+    L += _dma(0xF000, 0x3800, 0x0800) + _dma(0xF800, 0x2F00, 0x0080)
+    L += p8000 + ["    ldi r4, #$40", "    st r4, [p1 + 6]", "    ldi r4, #$30", "    st r4, [p1 + 7]", "    ldi r4, #$2F",
+                  "    st r4, [p1 + 8]", "    ldi r4, #$38", "    st r4, [p1 + 11]         ; PPU_ATTR_HI = $38",
+                  "    ldi r4, #1", "    st r4, [p1 + 12]          ; ATTR_EN", "    ldi r4, #$8C", "    st r4, [p1 + 0]"]
+    L += _wait_frames(1, "wf19a")
+    # a frame where ATTR_EN goes off and on again inside lines (poll LY)
+    L += ["    ldi r5, #60", "ly1:", "    ld r4, [p1 + 4]", "    cmp r4, r5", "    bne ly1", "    ldi r4, #0", "    st r4, [p1 + 12]",
+          "    ldi r5, #61", "ly2:", "    ld r4, [p1 + 4]", "    cmp r4, r5", "    bne ly2", "    nop", "    nop", "    nop",
+          "    ldi r4, #1", "    st r4, [p1 + 12]"]
+    L += _wait_frames(1, "wf19b")
+    L += ["    ldi r4, #203", "    st r4, [p1 + 2]", "    ldi r4, #0", "    st r4, [p1 + 9]", "    ldi r4, #77", "    st r4, [p1 + 3]"]
+    L += _wait_frames(2, "wf19c")
+    L += ["    ldi r4, #$C3", "    st r4, [p1 + 2]           ; SCX = $1C3", "    ldi r4, #1", "    st r4, [p1 + 9]",
+          "    ldi r4, #$F5", "    st r4, [p1 + 3]"]
+    L += _wait_frames(2, "wf19d")
+    L += tail
+    (OUT / "19_attrmap.owfc").write_text("\n".join(L) + "\n")
+
+    # ---- 22: LYC at the start of the blank and the overflow line latch
+    L = head("; Decision 34 (REV3 package 3): PPU_CTRL2 bit 1 moves the LYC flag / IRQ to the start of the blank of line LYC,\n"
+             "; and PPU_OVF_LY ($800D) latches the first line that dropped a sprite this frame ($FF = none).", 1100000)
+    L += p8000 + ["    ldi r4, #$F0", "    ldi r2, #$80", "    ldi r3, #$70"] + _dma(0xF0, 0x2F00, 0x80, fill=True)
+    L += p8000 + ["    ldi r0, #$02", "    ldi r1, #$00", "    ld r4, [p1 + 13]", "    sti_p r4, [p0]+   ; $FF after reset"]
+    # a. polled: flag set at h 400 of line LYC; log LY and STAT (bit 6 = hblank) right after the flag rises
+    L += ["    ldi r4, #2", "    st r4, [p1 + 12]          ; LYC_HBLANK", "    ldi r4, #$80", "    st r4, [p1 + 0]"]
+    for i, lyc in enumerate((0, 37, 199, 200, 224)):
+        L += [f"    ldi r4, #{lyc}", "    st r4, [p1 + 5]", "    ldi r4, #4", "    st r4, [p1 + 1]",
+              f"pl{i}:", "    ld r4, [p1 + 1]", "    andi r4, #4", f"    beq pl{i}", "    ld r4, [p1 + 4]", "    sti_p r4, [p0]+",
+              "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+"]
+    # b. interrupts with LYC_HBLANK: the handler logs LY and STAT; LYC steps through lines
+    L += ["    ldi r4, #0", "    stz r4, $10", "    ldi r4, #$03", "    stz r4, $20", "    ldi r4, #$00", "    stz r4, $21",
+          "    ldi r4, #12", "    st r4, [p1 + 5]", "    ldi r4, #4", "    st r4, [p1 + 1]", "    ldi r4, #$A0", "    st r4, [p1 + 0]", "    sei",
+          "ib:", "    wai", "    ldz r4, $10", "    cmpi r4, #12", "    bcc ib", "    cli"]
+    # c. back to the old timing (bit 1 clear): the flag comes at h 0
+    L += ["    ldi r4, #0", "    st r4, [p1 + 12]", "    ldi r0, #$02", "    ldi r1, #$40", "    ldi r4, #90", "    st r4, [p1 + 5]",
+          "    ldi r4, #4", "    st r4, [p1 + 1]", "pc0:", "    ld r4, [p1 + 1]", "    andi r4, #4", "    beq pc0",
+          "    ld r4, [p1 + 4]", "    sti_p r4, [p0]+", "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+"]
+    # d. overflow line: 9 sprites on lines 30-37, 10 on 80-87; read OVF_LY in VBlank each frame -> $0280
+    L += ["    ldi r2, #$2F", "    ldi r3, #$00"]
+    for i in range(16):
+        y, x = (30, 20 + 9 * i) if i < 9 else (80, 20 + 9 * i)
+        L += [f"    ldi r4, #{y}", f"    st r4, [p1 + {(4 * i) & 63}]", f"    ldi r4, #{x}", f"    st r4, [p1 + {(4 * i + 1) & 63}]"]
+        if i == 15:
+            break
+        if 4 * i + 4 == 64:
+            L += ["    ldi r3, #$40"]
+    L += ["    ldi r3, #$40"]
+    for i in range(16, 19):
+        L += ["    ldi r4, #80", f"    st r4, [p1 + {4 * (i - 16)}]", f"    ldi r4, #{20 + 9 * i}", f"    st r4, [p1 + {4 * (i - 16) + 1}]"]
+    L += p8000 + ["    ldi r4, #$2F", "    st r4, [p1 + 8]", "    ldi r4, #$88", "    st r4, [p1 + 0]", "    ldi r0, #$02", "    ldi r1, #$80"]
+    L += _wait_frames(2, "wo0") + ["    ld r4, [p1 + 13]", "    sti_p r4, [p0]+", "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+"]
+    L += ["    ldi r2, #$2F", "    ldi r3, #$00", "    ldi r4, #240", "    st r4, [p1 + 0]          ; sprite 0 away: line 30 has 8",
+          "    ldi r2, #$80", "    ldi r3, #$00"]
+    L += _wait_frames(2, "wo1") + ["    ld r4, [p1 + 13]", "    sti_p r4, [p0]+"]
+    L += ["    ldi r2, #$2F", "    ldi r3, #$40", "    ldi r4, #240", "    st r4, [p1 + 8]           ; sprites 16-18 away too: no overflow",
+          "    st r4, [p1 + 4]", "    st r4, [p1 + 0]", "    ldi r2, #$80", "    ldi r3, #$00"]
+    L += _wait_frames(2, "wo2") + ["    ld r4, [p1 + 13]", "    sti_p r4, [p0]+", "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+"]
+    L += ["    ldi r4, #$5A", "    st r4, [p1 + 13]          ; read-only", "    ld r4, [p1 + 13]", "    sti_p r4, [p0]+"]
+    L += ["    hlt", "isr:", "    push r0", "    push r1", "    push r2", "    push r3", "    push r4", "    ldz r0, $20", "    ldz r1, $21",
+          "    ldi r2, #$80", "    ldi r3, #$00", "    ld r4, [p1 + 4]", "    sti_p r4, [p0]+", "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+",
+          "    ldi r4, #4", "    st r4, [p1 + 1]", "    ld r4, [p1 + 5]", "    addi r4, #17", "    cmpi r4, #225", "    bcc lok", "    subi r4, #225",
+          "lok:", "    st r4, [p1 + 5]", "    stz r0, $20", "    stz r1, $21", "    ldz r4, $10", "    addi r4, #1", "    stz r4, $10",
+          "    pop r4", "    pop r3", "    pop r2", "    pop r1", "    pop r0", "    reti", '.include "noise.inc"', ".org $FFFE", ".word isr"]
+    (OUT / "22_lyc_ovf.owfc").write_text("\n".join(L) + "\n")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    noise_inc(); oam_inc(); alu_matrix(); mul_rom()
+    noise_inc(); oam_inc(); alu_matrix(); mul_rom(); video_roms()
     for s in (101, 102, 103, 104):
         fuzz(s, False, 2400)
     for s in (201, 202, 203, 204, 205, 206):

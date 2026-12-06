@@ -326,7 +326,17 @@ class OQ85Emulator:
         self.tile_hi = 0x60
         self.map_hi = 0x70
         self.oam_hi = 0x78
-        self.pal = list(DEFAULT_PAL)
+        self.pals = [list(DEFAULT_PAL) for _ in range(4)]   # REV3 R3-5: 4 banks x 16 entries
+        self.pal_bank = 0           # PPU_PAL_BANK ($800A): the bank shown in the $8010-$801F window
+        self.attr_hi = 0x00         # PPU_ATTR_HI ($800B)
+        self.attr_en = 0            # PPU_CTRL2 ($800C) bit 0 (R3-6)
+        self.lyc_hb = 0             # PPU_CTRL2 bit 1: LYC at the start of the blank (h 400) instead of h 0
+        self.ovf_ly = 0xFF          # PPU_OVF_LY ($800D): first line that dropped a sprite this frame, $FF none
+        self.bg_attr = 0
+        self.cur_bank = self.nxt_bank = 0
+        self.cur_bgpri = self.nxt_bgpri = 0
+        self.cur_spr_t8 = 0
+        self.spr_bank = [0] * 8
         self.h_cnt = 0
         self.bg_tile_id = 0
         self.cur_row = [0] * 8
@@ -443,6 +453,11 @@ class OQ85Emulator:
     @property
     def flag_i(self): return self.fi
 
+    @property
+    def pal(self) -> list[int]:
+        """Palette bank 0 (the only bank before REV3 R3-5)."""
+        return self.pals[0]
+
     # ------------------------------------------------------------------
     # PPU helpers (combinational view of the registers)
     # ------------------------------------------------------------------
@@ -454,7 +469,7 @@ class OQ85Emulator:
         top = off >> 5
         if top == 0:                                       # PPU $8000-$801F
             if off & 0x10:
-                return self.pal[off & 0xF] & 0x3F
+                return self.pals[self.pal_bank][off & 0xF] & 0x3F
             k = off & 0xF
             if k == 0: return self.ppu_ctrl
             if k == 1:
@@ -468,6 +483,10 @@ class OQ85Emulator:
             if k == 7: return self.map_hi
             if k == 8: return self.oam_hi
             if k == 9: return self.scx_hi
+            if k == 10: return self.pal_bank
+            if k == 11: return self.attr_hi
+            if k == 12: return (self.lyc_hb << 1) | self.attr_en
+            if k == 13: return self.ovf_ly
             return 0
         if top == 1:                                       # PSG $8020-$803F
             return self.psg_wave[off & 0xF] if off & 0x10 else self.psg_ctrl[off & 0xF]
@@ -527,7 +546,7 @@ class OQ85Emulator:
         top = off >> 5
         if top == 0:
             if off & 0x10:
-                self.pal[off & 0xF] = v & 0x3F
+                self.pals[self.pal_bank][off & 0xF] = v & 0x3F
                 return
             k = off & 0xF
             if k == 0: self.ppu_ctrl = v & 0xFC
@@ -541,6 +560,11 @@ class OQ85Emulator:
             elif k == 7: self.map_hi = v
             elif k == 8: self.oam_hi = v
             elif k == 9: self.scx_hi = v & 1
+            elif k == 10: self.pal_bank = v & 3
+            elif k == 11: self.attr_hi = v
+            elif k == 12:
+                self.attr_en = v & 1
+                self.lyc_hb = (v >> 1) & 1
         elif top == 1:
             self.psg.write(off, v)
         elif (off >> 6) == 1 and ((off >> 4) & 3) != 3:
@@ -985,27 +1009,28 @@ class OQ85Emulator:
         if visible:
             pos = (h & 7) + (scx_full & 7)
             if ctrl & 4:
-                bg_px = self.nxt_row[pos & 7] if pos & 8 else self.cur_row[pos & 7]
+                if pos & 8:
+                    bg_px, bg_bank, bg_pri = self.nxt_row[pos & 7], self.nxt_bank, self.nxt_bgpri
+                else:
+                    bg_px, bg_bank, bg_pri = self.cur_row[pos & 7], self.cur_bank, self.cur_bgpri
             else:
-                bg_px = 0
-            final = bg_px
+                bg_px = bg_bank = bg_pri = 0
+            pix = self.pals[bg_bank][bg_px]          # index 0 shows colour 0 of the tile's own bank
             if ctrl & 8:
                 h9 = h & 0x1FF
                 valid = self.spr_valid
                 sx = self.spr_x
                 hit = False
-                sp_px = 0
-                sp_prio = 0
+                sp_px = sp_prio = sp_bank = 0
                 for k in range(7, -1, -1):
                     if valid[k]:
                         dx = (h9 - sx[k]) & 0x1FF                     # R3-8: modulo 512
                         if dx < 8:
                             c = self.spr_pix[k][dx & 7]
                             if c:
-                                hit = True; sp_px = c; sp_prio = self.spr_prio[k]
-                if hit and (not sp_prio or bg_px == 0):
-                    final = sp_px
-            pix = self.pal[final]
+                                hit = True; sp_px = c; sp_prio = self.spr_prio[k]; sp_bank = self.spr_bank[k]
+                if hit and (bg_px == 0 or (not sp_prio and not bg_pri)):
+                    pix = self.pals[sp_bank][sp_px]
             self.cur_fb[ly * 400 + h] = pix
             if self.trace_hash_frames:
                 self.vis_hash = ((self.vis_hash ^ pix) * FNV_PRIME) & 0xFFFFFFFF
@@ -1014,30 +1039,43 @@ class OQ85Emulator:
                 self.vis_count += 1
 
         # ---- 1. background fetch ----
+        # slots per tile: ATTR_EN 0 = map, 4 tile bytes (subs 0-4); ATTR_EN 1 = map, attribute, 4 tile bytes (subs 0-5)
         if in_fetch:
-            if sub <= 4:
+            ae = self.attr_en
+            attr = self.bg_attr if ae else 0
+            first = 2 if ae else 1
+            if sub == 0 or (ae and sub == 1):
                 fy = ((next_ly if in_prefetch else ly) + self.ppu_scy) & 0xFF
-                if sub == 0:
-                    if in_prefetch:
-                        col = (scx_full >> 3) if h < ht - 8 else (scx_full >> 3) + 1
-                    else:
-                        col = (scx_full >> 3) + ((h >> 3) & 0x3F) + 2
-                    col &= 0x3F
-                    row5 = fy >> 3
-                    base = self.map_hi << 8
-                    a = base + ((row5 << 6) | col)
-                    self.bg_tile_id = self._vread(a)
+                if in_prefetch:
+                    col = (scx_full >> 3) if h < ht - 8 else (scx_full >> 3) + 1
                 else:
-                    off = sub - 1
-                    tbase = self.tile_hi << 8
-                    a = tbase + (self.bg_tile_id << 5) + ((fy & 7) << 2) + off
-                    d = self._vread(a)
-                    fr = self.fetch_row
+                    col = (scx_full >> 3) + ((h >> 3) & 0x3F) + 2
+                col &= 0x3F
+                cell = ((fy >> 3) << 6) | col
+                if sub == 0:
+                    self.bg_tile_id = self._vread((self.map_hi << 8) + cell)
+                else:
+                    self.bg_attr = self._vread((self.attr_hi << 8) + cell)
+            elif first <= sub <= first + 3:
+                fy = ((next_ly if in_prefetch else ly) + self.ppu_scy) & 7
+                if attr & 0x40:
+                    fy = 7 - fy
+                off = sub - first
+                tbase = self.tile_hi << 8
+                a = tbase + (((attr >> 3) & 1) << 13) + (self.bg_tile_id << 5) + (fy << 2) + off
+                d = self._vread(a)
+                fr = self.fetch_row
+                if attr & 0x20:
+                    fr[7 - 2 * off] = d >> 4
+                    fr[6 - 2 * off] = d & 0xF
+                else:
                     fr[2 * off] = d >> 4
                     fr[2 * off + 1] = d & 0xF
             elif sub == 7:
                 self.cur_row = self.nxt_row
                 self.nxt_row = list(self.fetch_row)
+                self.cur_bank, self.nxt_bank = self.nxt_bank, attr & 3
+                self.cur_bgpri, self.nxt_bgpri = self.nxt_bgpri, attr >> 7
 
         # ---- 2. hblank OAM evaluation / sprite row fetch ----
         if h == aw - 1:
@@ -1064,6 +1102,8 @@ class OQ85Emulator:
                             self.cur_spr_y_off = ydiff & 0xF
                             self.oam_state = OAM_RD_X
                         else:
+                            if not self.spr_overflow:
+                                self.ovf_ly = next_ly
                             self.spr_overflow = 1
                             self.oam_state = OAM_IDLE
                     elif idx == 31:
@@ -1081,6 +1121,8 @@ class OQ85Emulator:
                     d = self._vread(oam + idx * 4 + 3)
                     slot = self.spr_count & 7
                     self.spr_prio[slot] = d >> 7
+                    self.spr_bank[slot] = d & 3
+                    self.cur_spr_t8 = (d >> 2) & 1
                     self.cur_spr_yflip = (d >> 6) & 1
                     self.cur_spr_xflip = (d >> 5) & 1
                     self.spr_x[slot] = (self.spr_x[slot] & 0xFF) | (((d >> 4) & 1) << 8)
@@ -1098,7 +1140,7 @@ class OQ85Emulator:
                         etile = self.cur_spr_tile
                     tbase = self.tile_hi << 8
                     bi = self.oam_byte_idx
-                    a = tbase + (etile << 5) + ((erow & 7) << 2) + bi
+                    a = tbase + (self.cur_spr_t8 << 13) + (etile << 5) + ((erow & 7) << 2) + bi
                     d = self._vread(a)
                     slot = self.spr_count & 7
                     pix = self.spr_pix[slot]
@@ -1124,12 +1166,17 @@ class OQ85Emulator:
             self.oam_state = OAM_IDLE
 
         # ---- 3. dot / scanline counters and interrupts ----
+        lhb = self.lyc_hb
+        if lhb and h == aw - 1 and ly == self.ppu_lyc:
+            self.lyc_flag = 1
+            if ctrl & 0x20: pulses |= 2
         if h == ht - 1:
             self.h_cnt = 0
             if ly == V_TOTAL - 1:
                 self.ppu_ly = 0
                 self.spr_overflow = 0
-                if self.ppu_lyc == 0:
+                self.ovf_ly = 0xFF
+                if not lhb and self.ppu_lyc == 0:
                     self.lyc_flag = 1
                     if ctrl & 0x20: pulses |= 2
                 self._frame_end(ah)
@@ -1138,7 +1185,7 @@ class OQ85Emulator:
                 if ly + 1 == ah:
                     self.vblank_flag = 1
                     if ctrl & 0x40: pulses |= 1
-                if ly + 1 == self.ppu_lyc:
+                if not lhb and ly + 1 == self.ppu_lyc:
                     self.lyc_flag = 1
                     if ctrl & 0x20: pulses |= 2
         else:
@@ -1260,7 +1307,9 @@ class OQ85Emulator:
             self.ppu_ctrl, self.ppu_scx, self.scx_hi, self.ppu_scy, self.ppu_ly, self.ppu_lyc,
             self.tile_hi, self.map_hi, self.oam_hi, self.h_cnt, self.lyc_flag, self.vblank_flag,
             self.spr_overflow))
-        out.append("E PAL " + " ".join("%02X" % p for p in self.pal))
+        out.append("E PAL " + " ".join("%02X" % p for p in self.pals[0]))
+        out.append("E PALB sel=%d attr=%02X c2=%d ovf=%02X | %s" % (self.pal_bank, self.attr_hi, (self.lyc_hb << 1) | self.attr_en, self.ovf_ly, " | ".join(
+            " ".join("%02X" % p for p in self.pals[b]) for b in (1, 2, 3))))
         out.append("E DMA src=%04X dst=%04X len=%04X ctrl=%02X act=%d" % (
             self.dma_src, self.dma_dst, self.dma_len,
             (self.dma_irq_en << 2) | (self.dma_fill << 1) | self.dma_ctrl_en, int(self.dma_active)))

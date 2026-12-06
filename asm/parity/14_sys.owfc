@@ -39,7 +39,7 @@ rd2:
     sti_p r4, [p0]+
     subi r6, #1
     bne rd2
-    ; c. reserved area $8090-$80FF: write $A5, read back -> RAM $0220..
+    ; c. $8090-$80FF (timer and multiplier since REV3 package 2, the rest reserved): write $A5, read back -> RAM $0220..
     ldi r2, #$80
     ldi r3, #$90
     ldi r5, #$A5

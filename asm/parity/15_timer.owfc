@@ -172,7 +172,7 @@ f_nc:
     sti_p r4, [p0]+
     ldi r4, #$01
     st r4, [p1 + 5]
-    ; g. interrupts: auto-reload /64, reload 5, IRQ on; the handler logs CAUSE and STAT and clears both -> $0700
+    ; g. interrupts: auto-reload /64, reload 5, IRQ on; the handler logs CAUSE, STAT and CNT, clears both, reads CAUSE again -> $0700
     ldi r4, #5
     st r4, [p1 + 2]
     ldi r4, #0
@@ -230,6 +230,10 @@ g_wait:
     ldi r3, #$86
     ld r4, [p1 + 0]
     stz r4, $12
+    ldi r4, #$01            ; clearing another bit keeps bit 4
+    st r4, [p1 + 0]
+    ld r4, [p1 + 0]
+    stz r4, $13
     hlt
 
 ; d_run: zp $30 = CTRL value, $31 = reload low; logs the number of polls between each of 3 expiries (8-bit) at p0
@@ -286,6 +290,8 @@ isr:
     ldi r3, #$86
     ldi r4, #$10
     st r4, [p1 + 0]         ; clear the cause bit
+    ld r4, [p1 + 0]         ; and read it back (0)
+    sti_p r4, [p0]+
     stz r0, $20
     stz r1, $21
     ldz r4, $10

@@ -19,6 +19,9 @@ Thumbs.db
 asm/parity/noise.inc
 asm/parity/oam_rand.inc
 asm/parity/16_mul.owfc
+asm/parity/18_palbank.owfc
+asm/parity/19_attrmap.owfc
+asm/parity/22_lyc_ovf.owfc
 asm/parity/20_alu_matrix.owfc
 asm/parity/30_fuzz_*.owfc
 asm/parity/31_fuzz_*.owfc

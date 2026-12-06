@@ -177,7 +177,14 @@ module tb_trace;
                       dut.u_ppu.tile_base_hi, dut.u_ppu.map_base_hi, dut.u_ppu.oam_base_hi, dut.u_ppu.h_cnt,
                       dut.u_ppu.lyc_flag, dut.u_ppu.vblank_flag, dut.u_ppu.spr_overflow);
             $fwrite(f, "E PAL");
-            for (int i = 0; i < 16; i++) $fwrite(f, " %02X", {2'b00, dut.u_ppu.pal[i]});
+            for (int i = 0; i < 16; i++) $fwrite(f, " %02X", {2'b00, dut.u_ppu.pal[0][i]});
+            $fwrite(f, "\n");
+            $fwrite(f, "E PALB sel=%0d attr=%02X c2=%0d ovf=%02X", dut.u_ppu.pal_bank_sel, dut.u_ppu.attr_base_hi,
+                    {dut.u_ppu.lyc_hb, dut.u_ppu.attr_en}, dut.u_ppu.ovf_ly);
+            for (int b = 1; b < 4; b++) begin
+                $fwrite(f, " |");
+                for (int i = 0; i < 16; i++) $fwrite(f, " %02X", {2'b00, dut.u_ppu.pal[b][i]});
+            end
             $fwrite(f, "\n");
             $fdisplay(f, "E DMA src=%04X dst=%04X len=%04X ctrl=%02X act=%0d",
                       dut.u_dma.src_ptr, dut.u_dma.dst_ptr, dut.u_dma.len,

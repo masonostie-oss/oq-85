@@ -1,6 +1,6 @@
 # OQ 85 REV3 change list
 
-**Status (updated 2026-12-05): package 1 built and verified (R3-0 one screen, R3-1 SYS block). R3-2, R3-3, R3-5, R3-6, R3-7 not started. R3-4 (SPI) is CANCELLED (decision 1, 2026-12-04). Additions since this list was written are in the next section.**
+**Status (updated 2026-12-06): packages 1, 2 and 3 built and verified on the RTL and the emulator.** Package 1: R3-0 one screen, R3-1 SYS block. Package 2: R3-7 second pad, R3-2 timer, R3-3 multiplier with MAC accumulate and ACC_SAT, R3-8 sprite edge wrap. Package 3: R3-5 palette banks, R3-6 attribute map, and decision 34 (opt-in hblank LYC, overflow-line register). What was built, the rules as built and the tests: `docs/REV3_PACKAGE23_NOTES.md`. R3-4 (SPI) is CANCELLED (decision 1, 2026-12-04). Still open from this list: the SoC map page.
 
 Decided: one screen for the whole family (400x200, 4bpp, 8 MHz), plus sections 1 to 3 of the Phase 2.5 talk.
 Parked: standard bank interface, pin plan and shuttle (but see "Pins" below, it came back sooner than planned).
@@ -14,20 +14,23 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 - **New: `PAD_STATE2` ($8041)** (16-bit pad scan: bit 0 OWL button, bits 1 to 4 L, R, X, Y) and **`PAD_STATE3` ($8042)** (second controller, read in the same scan, on one of the freed SPI pins as a second pad data line).
 - Sprite palettes stay shared (decision 3); no second tile layer and no extra sprites in REV3 (decisions 9 and 10).
 - **New: R3-8 sprite edge wrap (2026-12-06, decision 33):** sprite X 504-511 and Y 248-255 count as just off the left or top edge, so sprites slide in instead of popping in. Found by the hardware demo.
-- Pin count after REV3: 52 + 1 = 53 of 56 (the RTL's `oq_top` has exactly 52 today).
+- **New: decision 34 (2026-12-06, Mason, from the hardware demo):** `PPU_CTRL2` bit 1 LYC_HBLANK (the LYC flag and IRQ at the start of the blank of line LYC, off at reset) and `PPU_OVF_LY` $800D (first line that dropped a sprite this frame, $FF none).
+- **New: decision 35 (2026-12-06, my picks):** pad 2's extra byte is readable as `PAD_STATE4` ($8043); the pad scan is 16 bits on both lines (272 cycles); `PPU_ATTR_HI` resets to $00.
+- Pin count after REV3: 52 + 1 = **53 of 56** (`oq_top` has 53 ports since package 2).
 
 ## What changes
 | # | Change | RTL | Emulator | New parity ROM |
 |---|---|---|---|---|
 | R3-0 | One screen: remove Pocket mode and the `bin_mode` pin | ppu, psg, top | remove `station_mode` | existing ROMs re-checked (**done**) |
 | R3-1 | SYS block: ID, capabilities, native size, IRQ cause latch | new `oq_sys.sv`, top | new | 14_sys (**done**) |
-| R3-2 | Timer | new `oq_timer.sv` | new | 15_timer |
-| R3-3 | 8x8 multiplier with MAC accumulate | new `oq_mul.sv` | new | 16_mul |
+| R3-2 | Timer | new `oq_timer.sv` | new | 15_timer (**done**) |
+| R3-3 | 8x8 multiplier with MAC accumulate | new `oq_mul.sv` | new | 16_mul (**done**) |
 | ~~R3-4~~ | ~~SPI storage port~~ **cancelled** | | | ~~17_spi~~ |
-| R3-5 | Palette banks and sprite palette select | ppu | ppu | 18_palbank |
-| R3-6 | Tile attribute map (flips, palette bank, priority, 9th tile bit) | ppu | ppu | 19_attrmap |
-| R3-7 (new) | `PAD_STATE2`, `PAD_STATE3`, second pad data pin | io pad block, top | pad | 09_pad extended |
-| R3-8 (new) | Sprite edge wrap: X compared modulo 512, Y modulo 256 | ppu | ppu | 07_sprites extended, `demos/hwdemo/edges.owsc` |
+| R3-5 | Palette banks and sprite palette select | ppu | ppu | 18_palbank (**done**) |
+| R3-6 | Tile attribute map (flips, palette bank, priority, 9th tile bit) | ppu | ppu | 19_attrmap (**done**) |
+| R3-7 (new) | `PAD_STATE2`, `PAD_STATE3` (and `PAD_STATE4`), second pad data pin | io pad block, top | pad | 09_pad extended (**done**) |
+| R3-8 (new) | Sprite edge wrap: X compared modulo 512, Y modulo 256 | ppu | ppu | 07_sprites extended, `demos/hwdemo/edges.owsc` (**done**) |
+| D34 (new) | LYC at the start of the blank (opt-in), first overflow line | ppu | ppu | 22_lyc_ovf (**done**) |
 
 ## R3-0 One screen
 - Spec: delete `video.pocket`, make `video` a single block (400x200, 4bpp, 32 B/tile, 4 B/row, map 64x32, h_total 592, v_total 225, 8 MHz). `spec_version` becomes REV3.
@@ -51,7 +54,7 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 
 - Built as `rtl/oq_sys.sv`. The latch samples the four existing sources (VBlank, LYC, DMA done, link done) on every clk. They are one-clk pulses, so a cause bit is already set when the CPU reads in the cycle after the event. Timer input is tied off until that block exists. A clear that lands in the same clk as a new pulse loses to the pulse.
 - `SYS_IRQ_CAUSE` is a sticky latch set when a source raises its IRQ. DMA done and link done are one-cycle pulses today, so a handler cannot tell who fired. The CPU still sees one merged IRQ line. Per-block flags are unchanged.
-- Reserved decode: $8090-$80FF reads 0 and ignores writes until a block is assigned. Planned: timer $8090, multiplier $80A0; the old SPI slot $80B0 stays free; $80C0-$80FF free. `PAD_STATE2/3` sit at $8041/$8042 next to `PAD_STATE`.
+- Reserved decode: $8090-$80FF reads 0 and ignores writes until a block is assigned. Since package 2: timer $8090, multiplier $80A0; the old SPI slot $80B0 stays free; $80B0-$80FF reads 0. `PAD_STATE2/3/4` sit at $8041-$8043 next to `PAD_STATE`.
 
 ## R3-2 Timer ($8090-$809F)
 - `TIMER_CNT_L/H` $8090/91 RO. `TIMER_RELOAD_L/H` $8092/93 RW.
@@ -95,8 +98,8 @@ Bank interface, pin plan, on-chip RAM, more sprites (8 per line, 32 total stand)
 
 ## Order of delivery
 1. R3-0 and R3-1 (the clean-up and the SYS block): **done**.
-2. R3-7 (`PAD_STATE2/3`), R3-2 (timer), R3-3 (multiplier with accumulate), R3-8 (sprite edge wrap).
-3. R3-5 and R3-6 (video), then docs, the SoC map page and the mutation run with new mutations (timer prescale, reload, signed multiply, accumulate, IRQ cause not cleared, attribute flips, tile bit 8, palette bank select, pad byte order).
+2. R3-7 (`PAD_STATE2/3`), R3-2 (timer), R3-3 (multiplier with accumulate), R3-8 (sprite edge wrap): **done 2026-12-06**.
+3. R3-5 and R3-6 (video) and decision 34: **done 2026-12-06**, with docs and the mutation run with new mutations; the SoC map page is still to do (timer prescale, reload, signed multiply, accumulate, IRQ cause not cleared, attribute flips, tile bit 8, palette bank select, pad byte order).
 
 ## Decisions (original list; outcomes)
 1. Palette banks: 4 banks x 16 shared by BG and sprites: **decided, shared**.
