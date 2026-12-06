@@ -5,6 +5,13 @@
 //   32 MHz sub-tick clock, 8 MHz system clock (the one OQ 85 screen, 400x200)
 //   plusargs:
 //     +rom=<file.hex>   16 KB image for $C000-$FFFF, one hex byte per line (tools/parity.py writes it)
+//     +cart=<file.hex>  16 KB image for $8000-$BFFF (the cart window is $8100-$BFFF; the first 256 bytes are never
+//                       seen because $80xx is the on-chip MMIO page).  Read-only, like the emulator.  Without it the
+//                       cart window is empty and reads $FF.
+//     +frame=<file.ppm> after every completed video frame, write that frame here (400x200 P6 PPM, maxval 3: the
+//                       6-bit RGB222 pixel exactly as it leaves pix_out, one channel per 2 bits).  The file holds
+//                       the last completed frame when the run ends.  (While the display is off, blank_n stays low
+//                       and a frame has fewer than 80,000 visible pixels; the P line's count shows it.)
 //     +cycles=<N>       stop after N system-cycle edges
 //     +trace=<file>     output trace file
 //     +level=<1|2>     2 adds one C line per system cycle
@@ -39,13 +46,15 @@ module tb_trace;
     // pad hardware: present the bit the chip is about to shift in (bit 7 first)
     always_comb pad_data = (dut.u_io.pad_bit_cnt != 4'd0) ? pad_byte[dut.u_io.pad_bit_cnt - 4'd1] : 1'b1;
 
-    // memory: 32 KB RAM, cart empty ($FF), 16 KB ROM at $C000
-    logic [7:0] ram [0:32767];
-    logic [7:0] rom [0:16383];
+    // memory: 32 KB RAM, 16 KB cart window image at $8000-$BFFF ($FF when no +cart), 16 KB ROM at $C000.
+    // The bus answers the PPU's slot exactly like the CPU's, so tiles, map and OAM can live in the cart window.
+    logic [7:0] ram  [0:32767];
+    logic [7:0] rom  [0:16383];
+    logic [7:0] cart [0:16383];
     always_comb begin
         if (mem_addr < 16'h8000)       mem_rdata = ram[mem_addr[14:0]];
         else if (mem_addr >= 16'hC000) mem_rdata = rom[mem_addr[13:0]];
-        else                           mem_rdata = 8'hFF;
+        else                           mem_rdata = cart[mem_addr[13:0]];
     end
     always @(posedge clk) if (mem_we && mem_addr < 16'h8000) ram[mem_addr[14:0]] <= mem_wdata;
 
@@ -57,7 +66,11 @@ module tb_trace;
     // audio: the 1-bit PDM output sampled before every 4 MHz PSG enable (emu/oq85_emu.py Psg keeps the same hash)
     int          aud_ticks = 0, aud_ones = 0;
     logic [31:0] aud_hash = 32'h811C9DC5;
-    string  romf, tracef;
+    string  romf, tracef, cartf, framef;
+    logic   have_frame_out = 0;
+    logic [5:0] fbuf [0:79999];          // pixels of the frame being drawn, in pix_out order (row by row)
+    // statistics printed at the end (stdout, not the trace, so the trace format stays the emulator's)
+    int     ppu_cart_reads = 0, ppu_rom_reads = 0, ppu_ram_reads = 0;
     logic   running = 0;
 
     function automatic logic [31:0] fnv_step(input logic [31:0] h, input logic [7:0] b);
@@ -65,6 +78,22 @@ module tb_trace;
     endfunction
 
     wire [1:0] sub_w = dut.sub;
+
+    // count where the PPU's fetches land (its slot is sub 2-3; sample once per cycle, at sub 2)
+    always @(posedge clk) if (reset_n && running && sub_w == 2'd2) begin
+        if (mem_addr >= 16'hC000)                            ppu_rom_reads  = ppu_rom_reads + 1;
+        else if (mem_addr >= 16'h8100)                       ppu_cart_reads = ppu_cart_reads + 1;
+        else if (mem_addr < 16'h8000)                        ppu_ram_reads  = ppu_ram_reads + 1;
+    end
+
+    task automatic write_frame();
+        integer ff;
+        ff = $fopen(framef, "wb");
+        $fwrite(ff, "P6\n400 200\n3\n");
+        for (int i = 0; i < 80000; i++)
+            $fwrite(ff, "%c%c%c", {6'd0, fbuf[i][5:4]}, {6'd0, fbuf[i][3:2]}, {6'd0, fbuf[i][1:0]});
+        $fclose(ff);
+    endtask
 
     always @(posedge clk) if (reset_n && running) begin
         // bus writes land at the clk edge that ends sub 1
@@ -95,11 +124,13 @@ module tb_trace;
             end
 
             if (blank_n) begin
+                if (vis_count < 80000) fbuf[vis_count] = pix_out;
                 vis_hash  = fnv_step(vis_hash, {2'b00, pix_out});
                 vis_count = vis_count + 1;
             end
             if (dut.u_ppu.ly == 8'd224 && dut.u_ppu.h_cnt == dut.u_ppu.h_total - 10'd1) begin
                 $fdisplay(f, "P %0d %0d %08X", frame_no, vis_count, vis_hash);
+                if (have_frame_out) write_frame();
                 frame_no  = frame_no + 1;
                 vis_count = 0;
                 vis_hash  = 32'h811C9DC5;
@@ -139,6 +170,8 @@ module tb_trace;
             $fwrite(f, "\n");
             $fdisplay(f, "E AUD ticks=%0d ones=%0d fnv=%08X", aud_ticks, aud_ones, aud_hash);
             $fclose(f);
+            $display("info: frames=%0d ppu_slot_addr cart=%0d rom=%0d ram=%0d",
+                     frame_no, ppu_cart_reads, ppu_rom_reads, ppu_ram_reads);
             $finish;
         end
     end
@@ -151,6 +184,10 @@ module tb_trace;
         if (!$value$plusargs("trace=%s", tracef))  tracef = "trace_rtl.txt";
         for (int i = 0; i < 16384; i++) rom[i] = 8'h00;
         $readmemh(romf, rom);
+        for (int i = 0; i < 16384; i++) cart[i] = 8'hFF;
+        if ($value$plusargs("cart=%s", cartf)) $readmemh(cartf, cart);
+        have_frame_out = $value$plusargs("frame=%s", framef);
+        for (int i = 0; i < 80000; i++) fbuf[i] = 6'd0;
         for (int i = 0; i < 32768; i++) ram[i] = 8'h00;
         f = $fopen(tracef, "w");
         $fdisplay(f, "# OQ85 trace v2");

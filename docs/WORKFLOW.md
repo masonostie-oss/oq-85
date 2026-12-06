@@ -6,7 +6,7 @@ New work from a Claude session arrives as a zip overlay: a zip that contains an 
 
 1. Unzip over the repo, overwrite all:
    `unzip -o /mnt/c/Users/Mason/Downloads/<overlay>.zip -d /mnt/c/Users/Mason/Documents/`
-2. Check: `bash scripts/run_tests.sh` (expect 25/25 and 0 / 80000 pixels differ)
+2. Check: `bash scripts/run_tests.sh` (expect 26/26 runs with zero trace differences, 0 / 80000 pixels differ, and ALL PASS on every Ten 85 line, the last one being Ten 85 on the RTL)
 3. Look: `git status`
 4. Save: `git add -A` then `git commit -m "what changed"`
 5. Upload: `git push origin main`

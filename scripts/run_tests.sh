@@ -36,3 +36,5 @@ python3 tools/test_ten85_sound.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- generate parity ROMs"; python3 tools/mk_parity_roms.py
 echo "--- PARITY: every ROM in asm/parity on RTL and emulator, trace diff"
 python3 tools/parity_suite.py | grep -E "FAIL|zero trace"
+echo "--- Ten 85 on the RTL: the table picture and 20 turns of watch mode, cart image loaded, vs the emulator and the screen model"
+python3 tools/test_ten85_rtl.py | grep -E "FAIL|ALL PASS|FAILED"

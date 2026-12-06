@@ -2,7 +2,7 @@
 
 Ground-up 8-bit load/store RISC system-on-chip for the Ostie Works Pocket 85 and Station 85: the OQ-CORE8 CPU, a unified 64 KB memory bus, OQ-DMA, OQ-PPU (video), OQ-PSG (sound), OQ-LINK (pad and serial link) and a SYS block (ID, capabilities, IRQ cause). It is the base for OWOS / OWL Nano-8 and the first Ostie Works chip.
 
-**Status (2026-12-04):** REV3 package 1 is built and verified on RTL and emulator. The first real program, the card game **Ten 85**, is in progress (rules frozen, reference engine and test vectors done, compiler extended, random numbers running in OWSC; the static table screen is drawn; the rules engine runs in OWSC and matches the host engine; next, engine and screen together and the first playable round). No real program has run on the chip yet; that is the point of Ten 85. See `docs/ROADMAP.md`.
+**Status (2026-12-04):** REV3 package 1 is built and verified on RTL and emulator. The first real program, the card game **Ten 85**, is in progress (rules frozen, reference engine and test vectors done, compiler extended, random numbers running in OWSC; the static table screen is drawn; the rules engine runs in OWSC and matches the host engine; next, engine and screen together and the first playable round). **2026-12-06: Ten 85 runs on the RTL.** The testbench loads a cart image, and the table picture and 20 turns of watch mode (the OWSC rules engine and four bots) run on the Verilator model of the whole chip with tiles fetched from the cart window: the trace equals the emulator's cycle for cycle and the frame equals both the emulator's and an independent Python picture, 0 of 80,000 pixels different (`tools/test_ten85_rtl.py`, `docs/ten85_table_rtl.png`). See `docs/ROADMAP.md`.
 
 ## The machine
 | | |
@@ -34,12 +34,14 @@ Needs Python 3 and Verilator (tested with 5.x). From this folder:
 
     bash scripts/run_tests.sh
 
-It generates the headers, lints the whole chip strictly, runs the CPU, peripheral, full-chip and PPU testbenches, the toolchain unit tests, then **parity**: every ROM in `asm/parity/` runs on the RTL and on the emulator and the cycle-by-cycle traces must match. Expect `25/25 runs with zero trace differences` and `0 / 80000 pixels differ`.
+It generates the headers, lints the whole chip strictly, runs the CPU, peripheral, full-chip and PPU testbenches, the toolchain unit tests, then **parity**: every ROM in `asm/parity/` runs on the RTL and on the emulator and the cycle-by-cycle traces must match. Expect `26/26 runs with zero trace differences`, `0 / 80000 pixels differ` and `ALL PASS` for Ten 85 on the RTL (about 10 minutes in all).
 
 Smaller pieces:
 
     python3 tools/test_toolchain.py          # assembler, emulator cycle table, compiler (no Verilator)
     python3 tools/parity_suite.py            # parity only
+    python3 tools/test_ten85_rtl.py          # Ten 85 on the RTL: table picture and 20 turns of watch mode from a cart image, vs the emulator and the screen model (about 20 s)
+    python3 tools/parity.py build/table.img --base 0xA000 --cycles 533800 --frame t.ppm   # any image on RTL vs emulator; bytes in $8100-$BFFF go to the cart window
     python3 tools/mutate_emu.py              # break the emulator on purpose, one change at a time; the suite must notice (slow: re-runs parity per change, tens of minutes)
     python3 games/ten85/ten85_host.py selftest
     python3 tools/ten85_harness.py           # the OWSC rules engine on the emulator vs the host engine's frozen vectors (about 15 s)
