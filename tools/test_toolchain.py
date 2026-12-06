@@ -508,5 +508,41 @@ with tempfile.TemporaryDirectory() as td:
     ok = ok and len(rows) == 4 * (1 + 18) and rows[1:7] == bytes([255, 0, 0, 255, 0, 0]) and rows[19 * 3 + 1:19 * 3 + 4] == bytes([1, 2, 3])
     check("save_png: valid signature, chunk CRCs, 2x scale, pixels in the right place", ok)
 
+# the window records the sound of a session and writes it when it closes (a stand-in for tkinter drives it for 3 frames)
+import types
+class _Fake:
+    def __init__(self, *a, **k): self.calls = 0; self.cb = None
+    def pack(self, *a, **k): pass
+    def title(self, *a): pass
+    def bind(self, *a): pass
+    def create_image(self, *a, **k): pass
+    def itemconfigure(self, *a, **k): pass
+    def put(self, *a, **k): pass
+    def zoom(self, *a, **k): return self
+    def set(self, *a): pass
+    def destroy(self): pass
+    def after(self, ms, cb):
+        self.cb = cb
+    def mainloop(self):
+        for _ in range(3):
+            self.cb()
+fake_tk = types.SimpleNamespace(Tk=_Fake, Canvas=_Fake, Label=_Fake, StringVar=_Fake, PhotoImage=_Fake)
+_saved_tk = sys.modules.get("tkinter")
+sys.modules["tkinter"] = fake_tk
+try:
+    with tempfile.TemporaryDirectory() as td:
+        wp = Path(td) / "w.wav"
+        e = oq85_emu.OQ85Emulator(audio=True, record_audio=True)
+        e.load_rom(psg_rom(tone), base_addr=0xC000)
+        ok_win = oq85_emu.try_show_window(e, psg_rom(tone), 0xC000, 0, wav_path=wp)
+        w = wp.read_bytes() if wp.exists() else b""
+        check("window: closing it with a recording on writes a .wav of the emulated sound (4 frames = 0.067 s = 3330 samples)",
+              ok_win and w[:4] == b"RIFF" and 3300 <= (len(w) - 44) // 2 <= 3360)
+finally:
+    if _saved_tk is None:
+        del sys.modules["tkinter"]
+    else:
+        sys.modules["tkinter"] = _saved_tk
+
 print(f"\n{'ALL TOOLCHAIN TESTS PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

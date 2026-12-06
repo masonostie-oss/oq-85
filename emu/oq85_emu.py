@@ -1280,8 +1280,9 @@ class PadLatch:
 
 
 def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pad: int,
-                    scale: int = 2) -> bool:
-    """Interactive Tk window.  Pure-Python cycle-exact emulation runs a few frames per second."""
+                    scale: int = 2, wav_path: Path | None = None, wav_loud: bool = False) -> bool:
+    """Interactive Tk window.  Pure-Python cycle-exact emulation runs a few frames per second, far too slow for live sound,
+    so with wav_path the PSG output is recorded in emulated time and written to a .wav when the window closes (Esc or the X)."""
     try:
         import tkinter as tk
     except Exception:
@@ -1316,7 +1317,7 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
             k = getattr(ev, "keysym", "")
             if k in ("r", "R"):
                 pad.clear()
-                e = OQ85Emulator()
+                e = OQ85Emulator(audio=wav_path is not None, record_audio=wav_path is not None)
                 e.load_rom(rom_bytes, base_addr=base_addr)
                 keep["emu"] = e
             elif k == "Escape":
@@ -1364,6 +1365,10 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
 
         root.after(1, tick)
         root.mainloop()
+        if wav_path is not None:
+            p = keep["emu"].psg
+            peak = save_wav(wav_path, p.samples, 4_000_000 // p.decim, 420 * p.decim, wav_loud)
+            print(f"Saved {len(p.samples)} samples ({len(p.samples) / (4_000_000 // p.decim):.1f} s of emulated sound, peak {peak}) -> {wav_path}")
         return True
     except Exception:
         return False
@@ -1435,7 +1440,7 @@ def main() -> None:
             save_ppm(args.ppm, w, h, fb); print(f"Saved {w}x{h} PPM -> {args.ppm}")
 
     if args.window:
-        if not try_show_window(emu, rom_bytes, args.base, args.pad & 0xFF):
+        if not try_show_window(emu, rom_bytes, args.base, args.pad & 0xFF, wav_path=args.wav, wav_loud=args.wav_loud):
             print("No GUI display available; use --bmp to inspect the frame.")
 
 
