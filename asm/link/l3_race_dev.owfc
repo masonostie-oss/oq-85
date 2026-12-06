@@ -1,0 +1,86 @@
+; Link pair 3, chip B: like l1_raw_dev, but the handler serves ONE cause per entry (link first, then timer) and relies on
+; the CPU entering again for the other.  A link interrupt that arrives on the very clock where the CPU enters the
+; timer's handler must therefore not be dropped by the CPU (decision 37: the CPU's interrupt capture wins over the
+; clear).  Host: l1_raw_host.owfc.  The timer period (139) is one that makes the race happen.
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ldi r6, #$04
+    stz r6, $30             ; log pointer high
+    ldi r6, #$00
+    stz r6, $31             ; log pointer low
+    ldi r2, #$80
+    ldi r3, #$90            ; timer: reload 139, /1, auto-reload, IRQ, on
+    ldi r6, #139
+    st r6, [p1 + 2]
+    ldi r6, #0
+    st r6, [p1 + 3]
+    ldi r6, #$E0
+    st r6, [p1 + 4]
+    ldi r3, #$60
+    ldi r6, #$C3
+    st r6, [p1 + 0]         ; first reply
+    ldi r6, #$A0            ; start as slave, IRQ
+    st r6, [p1 + 1]
+    sei
+main:
+    ldz r6, $12
+    addi r6, #1
+    stz r6, $12
+    jra main
+
+isr:
+    push r0
+    push r1
+    push r2
+    push r3
+    push r6
+    ldi r2, #$80
+    ldi r3, #$86
+    ld r6, [p1 + 0]         ; SYS_IRQ_CAUSE
+    push r6
+    andi r6, #$08
+    beq no_link
+    st r6, [p1 + 0]         ; clear the link bit only
+    pop r6
+    ldi r6, #0              ; and do not serve the timer in this entry
+    push r6
+    ldi r3, #$60
+    ld r6, [p1 + 0]         ; received byte
+    ldz r0, $30
+    ldz r1, $31
+    sti_p r6, [p0]+
+    stz r0, $30
+    stz r1, $31
+    ldi r0, #$5A
+    xor r6, r0
+    st r6, [p1 + 0]         ; next reply
+    ldi r6, #$A0
+    st r6, [p1 + 1]         ; re-arm
+no_link:
+    pop r6
+    andi r6, #$10
+    beq no_tmr
+    ldi r2, #$80
+    ldi r3, #$86
+    st r6, [p1 + 0]         ; clear the timer bit
+    ldi r3, #$95
+    ldi r6, #1
+    st r6, [p1 + 0]         ; TIMER_STAT: clear expired
+    ldz r6, $11
+    addi r6, #1
+    stz r6, $11
+no_tmr:
+    ldz r6, $13
+    addi r6, #1
+    stz r6, $13             ; handler entries
+    pop r6
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    reti
+.org $FFFE
+.word isr

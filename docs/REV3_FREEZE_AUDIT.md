@@ -1,8 +1,7 @@
 # REV3 pre-freeze hardware audit (2026-12-06)
 
-**Verdict: two small chip fixes are left. With them, nothing else on the chip needs to change, and REV3 is ready to
-freeze.** Both fixes are built and tested in a separate overlay (w6b, decisions 37 and 38), so they go in only with
-Mason's yes. Everything else on the list below is either a "keep as is" for the freeze or paper and toolchain work.
+**Verdict: REV3 is ready to freeze.** The audit found two small chip fixes; both are applied (decisions 37 and 38,
+overlay w6b, approved by Mason) and nothing else on the chip needs to change. Everything else on the list below is either a "keep as is" for the freeze or paper and toolchain work.
 
 How this was checked: every open item in `DECISIONS.md` (sections 3, 4 and 6), `ROADMAP.md` (known gaps),
 `REV3_CHANGELIST.md`, `REV3_PACKAGE23_NOTES.md` and the hardware demo's findings, plus what the mapper, card and link
@@ -10,7 +9,7 @@ work (`docs/MAPPER_CARD_LINK.md`) needed from the chip. That work drove the chip
 mapper on the memory bus answering the CPU, DMA and the picture chip; two chips on the link cable with slave mode
 for the first time.
 
-## A. Chip changes that need Mason's go (built in overlay w6b)
+## A. Chip changes found by the audit (applied in overlay w6b)
 | # | What | Why | Cost | Recommendation |
 |---|---|---|---|---|
 | 1 | **Decision 37: a link interrupt can be dropped.** The CPU captures interrupt pulses on every clock, but the clear when it enters (or wakes for) an interrupt came after the capture in the code, so a pulse on that exact clock was lost. Only the link in slave mode can pulse there, because it follows the other machine's clock. | Found by the two-chip bench: with a timer interrupt running, the RTL dropped a link interrupt that the emulator kept (`asm/link/l3_race_dev.owfc` makes it happen). A handler that serves one cause per entry would leave a received byte waiting until some other interrupt came. | Two lines moved in `oq_core8.sv`; no gates. Every other source pulses away from that clock, so nothing else changes: 34 of 34 parity ROMs identical. | **Yes** |

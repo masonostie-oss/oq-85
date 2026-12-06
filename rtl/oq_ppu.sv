@@ -429,6 +429,11 @@ module oq_ppu (
                     spr_valid <= 8'h00;
                     spr_count <= 4'd0;
                     oam_idx   <= 5'd0;
+                    // a new frame's overflow starts with line 0's evaluation, in the blank of line 224 (decision 38)
+                    if (ly == (VID_V_TOTAL - 8'd1)) begin
+                        spr_overflow <= 1'b0;
+                        ovf_ly       <= 8'hFF;
+                    end
                     if (disp_en && spr_en && (next_ly < active_h))
                         oam_state <= OAM_SCAN_Y;
                     else
@@ -513,8 +518,6 @@ module oq_ppu (
                     h_cnt <= 10'd0;
                     if (ly == (VID_V_TOTAL - 8'd1)) begin
                         ly           <= 8'd0;
-                        spr_overflow <= 1'b0;
-                        ovf_ly       <= 8'hFF;
                         if (!lyc_hb && lyc == 8'd0) begin
                             lyc_flag <= 1'b1;
                             if (lyc_irq_e) irq_lyc <= 1'b1;

@@ -264,7 +264,7 @@ def video():
             check("19_attrmap: reset PAL_BANK 0, ATTR_HI 0, CTRL2 0, OVF_LY $FF; then ATTR_HI $FF, CTRL2 3, OVF_LY read-only",
                   list(e.mem[0x200:0x207]) == [0, 0, 0, 0xFF, 0xFF, 3, 0xFF], e.mem[0x200:0x207].hex())
     # decision 34
-    e = run_rom(E.OQ85Emulator, "22_lyc_ovf.owfc", 1_100_000)
+    e = run_rom(E.OQ85Emulator, "22_lyc_ovf.owfc", 1_400_000)
     m = e.mem
     check("22_lyc_ovf halts", e.halted)
     pol = [(m[0x201 + 2 * i], m[0x202 + 2 * i]) for i in range(5)]
@@ -277,6 +277,8 @@ def video():
     check("PPU_OVF_LY: $FF after reset, 30 with 9 sprites on line 30, 80 once line 30 has 8, $FF with no overflow, read-only",
           m[0x200] == 0xFF and m[0x280] == 30 and m[0x281] & 1 and m[0x282] == 80 and m[0x283] == 0xFF and not m[0x284] & 1
           and m[0x285] == 0xFF, m[0x280:0x286].hex())
+    check("decision 38: 9 sprites on line 0: PPU_OVF_LY reads 0 and the overflow flag is set",
+          m[0x286] == 0 and m[0x287] & 1, m[0x286:0x288].hex())
 
 
 multiplier()

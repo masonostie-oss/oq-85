@@ -16,6 +16,7 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 - **New: R3-8 sprite edge wrap (2026-12-06, decision 33):** sprite X 504-511 and Y 248-255 count as just off the left or top edge, so sprites slide in instead of popping in. Found by the hardware demo.
 - **New: decision 34 (2026-12-06, Mason, from the hardware demo):** `PPU_CTRL2` bit 1 LYC_HBLANK (the LYC flag and IRQ at the start of the blank of line LYC, off at reset) and `PPU_OVF_LY` $800D (first line that dropped a sprite this frame, $FF none).
 - **New: decision 35 (2026-12-06, my picks):** pad 2's extra byte is readable as `PAD_STATE4` ($8043); the pad scan is 16 bits on both lines (272 cycles); `PPU_ATTR_HI` resets to $00.
+- **Freeze audit fixes (2026-12-06, decisions 37 and 38):** the CPU no longer drops an interrupt pulse that arrives on the clock it enters an interrupt (the link in slave mode could); the sprite overflow flag and `PPU_OVF_LY` reset at h 400 of line 224, so line 0's overflow is reported. No gates, no pins. See `docs/REV3_FREEZE_AUDIT.md`.
 - Pin count after REV3: 52 + 1 = **53 of 56** (`oq_top` has 53 ports since package 2).
 
 ## What changes

@@ -138,10 +138,6 @@ module oq_core8 (
             for (int i = 0; i < 7; i++) r[i] <= 8'h00;
             r[7]        <= SP_RESET;
         end else begin
-            // Capture IRQ pulses on any subtick so no peripheral pulse is lost
-            if (irq)
-                irq_pending <= 1'b1;
-
             if (ce && !stall) begin
                 bus_we  <= 1'b0;
                 bus_req <= 1'b0;
@@ -545,6 +541,12 @@ module oq_core8 (
                     default: state <= ST_IF_LO;
                 endcase
             end
+
+            // Capture IRQ pulses on any subtick so no peripheral pulse is lost.  This comes after the state machine
+            // so a pulse on the very clock where the CPU takes (or wakes for) another interrupt wins over that
+            // clear (decision 37): only the link in slave mode can pulse on a ce clock, as it follows an outside clock.
+            if (irq)
+                irq_pending <= 1'b1;
         end
     end
 

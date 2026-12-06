@@ -65,10 +65,10 @@ neither the sprite's priority bit nor the tile's BG-priority bit is set.
   LYC begins, instead of at h 0 of that line. A raster split can then be an interrupt handler that writes inside the
   blank (`22_lyc_ovf` logs 12 handlers, each on line LYC with the hblank bit set). Off at reset: nothing changes.
 - **`PPU_OVF_LY` ($800D, RO).** The first line that dropped a sprite this frame, $FF when none; reset with the
-  overflow flag at the end of line 224.
-- **Known quirk (unchanged, both flags):** sprites for line 0 are evaluated in the blank of line 224, just before the
-  overflow flag and `PPU_OVF_LY` are reset, so an overflow on line 0 is never reported. Worth fixing at the freeze
-  (reset at the end of line 223 instead); not changed here because nothing asked for it.
+  overflow flag at h 400 of line 224 (decision 38).
+- **Line 0 (fixed by decision 38):** sprites for line 0 are evaluated in the blank of line 224. Both flags used to
+  reset at the end of line 224, after that evaluation, so an overflow on line 0 was never reported. They now reset at
+  h 400 of line 224, just before it.
 
 ## Tests added
 | Test | What |

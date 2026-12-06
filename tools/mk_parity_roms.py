@@ -305,7 +305,7 @@ def video_roms():
 
     # ---- 22: LYC at the start of the blank and the overflow line latch
     L = head("; Decision 34 (REV3 package 3): PPU_CTRL2 bit 1 moves the LYC flag / IRQ to the start of the blank of line LYC,\n"
-             "; and PPU_OVF_LY ($800D) latches the first line that dropped a sprite this frame ($FF = none).", 1100000)
+             "; and PPU_OVF_LY ($800D) latches the first line that dropped a sprite this frame ($FF = none).", 1400000)
     L += p8000 + ["    ldi r4, #$F0", "    ldi r2, #$80", "    ldi r3, #$70"] + _dma(0xF0, 0x2F00, 0x80, fill=True)
     L += p8000 + ["    ldi r0, #$02", "    ldi r1, #$00", "    ld r4, [p1 + 13]", "    sti_p r4, [p0]+   ; $FF after reset"]
     # a. polled: flag set at h 400 of line LYC; log LY and STAT (bit 6 = hblank) right after the flag rises
@@ -343,6 +343,12 @@ def video_roms():
           "    st r4, [p1 + 4]", "    st r4, [p1 + 0]", "    ldi r2, #$80", "    ldi r3, #$00"]
     L += _wait_frames(2, "wo2") + ["    ld r4, [p1 + 13]", "    sti_p r4, [p0]+", "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+"]
     L += ["    ldi r4, #$5A", "    st r4, [p1 + 13]          ; read-only", "    ld r4, [p1 + 13]", "    sti_p r4, [p0]+"]
+    # e. (decision 38) 9 sprites on line 0: the overflow of line 0 is reported too
+    L += ["    ldi r2, #$2F", "    ldi r3, #$00"]
+    for i in range(9):
+        L += ["    ldi r4, #0", f"    st r4, [p1 + {4 * i}]"]
+    L += ["    ldi r2, #$80", "    ldi r3, #$00"]
+    L += _wait_frames(2, "wo3") + ["    ld r4, [p1 + 13]", "    sti_p r4, [p0]+", "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+"]
     L += ["    hlt", "isr:", "    push r0", "    push r1", "    push r2", "    push r3", "    push r4", "    ldz r0, $20", "    ldz r1, $21",
           "    ldi r2, #$80", "    ldi r3, #$00", "    ld r4, [p1 + 4]", "    sti_p r4, [p0]+", "    ld r4, [p1 + 1]", "    sti_p r4, [p0]+",
           "    ldi r4, #4", "    st r4, [p1 + 1]", "    ld r4, [p1 + 5]", "    addi r4, #17", "    cmpi r4, #225", "    bcc lok", "    subi r4, #225",

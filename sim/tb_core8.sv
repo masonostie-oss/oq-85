@@ -315,11 +315,25 @@ module tb_core8;
         reset_n = 0; stall = 0; irq = 0; n_ent = 0; cyc = 0; prev_state = 1; ce_cnt = 0;
         repeat (4) @(posedge clk); #1 reset_n = 1;
         repeat (12 * CE_DIV) @(posedge clk);
-        irq = 1; @(posedge clk); #1 irq = 0;
+        #1 irq = 1; @(posedge clk); #1 irq = 0;
         for (int i = 0; i < 600 && !halted; i++) @(posedge clk);
         repeat (3 * CE_DIV) @(posedge clk);
         chk("IRQ handler ran once", R(4), 1); chk("IRQ handler R5", R(5), 8'h77);
         chk("IRQ: no insn skipped/repeated R0", R(0), 10);
+
+        // ---- T6b a second pulse on the very clock the CPU enters the interrupt is kept (decision 37)
+        // Every interrupt source in oq_top is a registered one-clock pulse; the link in slave mode can land one on
+        // the entry clock. Same program and handler as T6: the handler must run twice.
+        reset_n = 0; stall = 0; irq = 0; n_ent = 0; cyc = 0; prev_state = 1; ce_cnt = 0;
+        repeat (4) @(posedge clk); #1 reset_n = 1;
+        repeat (12 * CE_DIV) @(posedge clk);
+        #1 irq = 1; @(posedge clk); #1 irq = 0;
+        for (int i = 0; i < 200 && !(ce_cnt == CE_DIV-1 && dut.state == 0 && dut.irq_pending && dut.flag_i); i++) @(posedge clk) #1;
+        irq = 1; @(posedge clk); #1 irq = 0;                     // lands on the entry clock
+        for (int i = 0; i < 800 && !halted; i++) @(posedge clk);
+        repeat (3 * CE_DIV) @(posedge clk);
+        chk("IRQ pulse on the entry clock kept (handler twice)", R(4), 2);
+        chk("IRQ pulse on the entry clock: no insn skipped/repeated R0", R(0), 10);
         chk("IRQ: SP restored", R(7), 8'hFF); chk("IRQ: I restored by RETI", int'(dut.flag_i), 1);
         chk("IRQ stack flags has I", mem[16'h01FD] & 8'h10, 8'h10);
         begin
@@ -341,7 +355,7 @@ module tb_core8;
         hlt();
         pcw = 16'hC100; emit_nc(OP_ADDI,4,8'h01); emit_nc(OP_SYS,0,8'd3);
         reset_n = 0; irq = 0; ce_cnt = 0; repeat (4) @(posedge clk); #1 reset_n = 1;
-        repeat (4 * CE_DIV) @(posedge clk); irq = 1; @(posedge clk); #1 irq = 0;
+        repeat (4 * CE_DIV) @(posedge clk); #1 irq = 1; @(posedge clk); #1 irq = 0;
         repeat (300) @(posedge clk);
         chk("pending IRQ fires after SEI (R4)", R(4), 1);
 
@@ -353,7 +367,7 @@ module tb_core8;
         reset_n = 0; irq = 0; ce_cnt = 0; repeat (4) @(posedge clk); #1 reset_n = 1;
         repeat (30 * CE_DIV) @(posedge clk);
         chk("WAI sleeps", R(3), 0);
-        irq = 1; @(posedge clk); #1 irq = 0;
+        #1 irq = 1; @(posedge clk); #1 irq = 0;
         repeat (30 * CE_DIV) @(posedge clk);
         chk("WAI wakes on IRQ with I=0", R(3), 8'h21);
         chk("WAI wake didn't vector (R7)", R(7), 8'hFF);
@@ -363,7 +377,7 @@ module tb_core8;
         pcw = 16'hC100; emit_nc(OP_LDI,4,8'h09); emit_nc(OP_SYS,0,8'd3);
         reset_n = 0; irq = 0; ce_cnt = 0; repeat (4) @(posedge clk); #1 reset_n = 1;
         repeat (30 * CE_DIV) @(posedge clk);
-        irq = 1; @(posedge clk); #1 irq = 0;
+        #1 irq = 1; @(posedge clk); #1 irq = 0;
         repeat (80 * CE_DIV) @(posedge clk);
         chk("WAI with I=1 vectors (R4)", R(4), 9); chk("then resumes after WAI", R(3), 8'h21);
 
@@ -371,7 +385,7 @@ module tb_core8;
         reset_n = 0; irq = 0; ce_cnt = 0; repeat (4) @(posedge clk); #1 reset_n = 1;
         repeat (20 * CE_DIV) @(posedge clk);
         chk("HLT halted", int'(halted), 1);
-        irq = 1; @(posedge clk); #1 irq = 0; repeat (30 * CE_DIV) @(posedge clk);
+        #1 irq = 1; @(posedge clk); #1 irq = 0; repeat (30 * CE_DIV) @(posedge clk);
         chk("HLT ignores IRQ (still halted)", int'(halted), 1);
 
         // ---- T8 stall behaviour (contract for oq_top / DMA)

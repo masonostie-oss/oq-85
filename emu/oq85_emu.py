@@ -1112,6 +1112,9 @@ class OQ85Emulator:
             self.spr_valid = [0] * 8
             self.spr_count = 0
             self.oam_idx = 0
+            if ly == V_TOTAL - 1:                             # line 0 is evaluated next: a new frame's overflow
+                self.spr_overflow = 0                         # (decision 38; was reset at the end of line 224,
+                self.ovf_ly = 0xFF                            # after line 0's evaluation, so line 0 was never seen)
             if disp_en and (ctrl & 8) and next_ly < ah:
                 self.oam_state = OAM_SCAN_Y
             else:
@@ -1204,8 +1207,6 @@ class OQ85Emulator:
             self.h_cnt = 0
             if ly == V_TOTAL - 1:
                 self.ppu_ly = 0
-                self.spr_overflow = 0
-                self.ovf_ly = 0xFF
                 if not lhb and self.ppu_lyc == 0:
                     self.lyc_flag = 1
                     if ctrl & 0x20: pulses |= 2
