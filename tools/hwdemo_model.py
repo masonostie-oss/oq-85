@@ -102,7 +102,7 @@ class Demo:
 
 def line_sprites(oam, y):
     """The sprites the PPU keeps for line y (first 8 in table order) and whether a 9th was found."""
-    hits = [i for i, (sy, _, _, _) in enumerate(oam) if 0 <= y - sy < 8]
+    hits = [i for i, (sy, _, _, _) in enumerate(oam) if (y - sy) & 255 < 8]          # REV3 R3-8: Y wraps at 256
     return hits[:8], len(hits) > 8
 
 
@@ -143,9 +143,9 @@ def picture(d: Demo, ovf_prev: int):
             c = bg
             for i in keep:
                 oy, ox, t, at = oam[i]
-                dx = x - ox
-                if 0 <= dx < 8:
-                    py = y - oy
+                dx = (x - ox) & 511                                             # REV3 R3-8: X wraps at 512
+                if dx < 8:
+                    py = (y - oy) & 255
                     if at & 0x40: py = 7 - py
                     if at & 0x20: dx = 7 - dx
                     p = TILES[t][py * 8 + dx]

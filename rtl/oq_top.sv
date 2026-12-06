@@ -1,6 +1,6 @@
 // ============================================================================
 // OQ-TOP: OQ 85 SoC top level (REV3)
-//   OQ-CORE8 + OQ-PPU + OQ-PSG + OQ-DMA + OQ-LINK/pad + OQ-SYS, one shared external memory bus
+//   OQ-CORE8 + OQ-PPU + OQ-PSG + OQ-DMA + OQ-LINK/pad + OQ-SYS + OQ-TIMER + OQ-MUL, one shared external memory bus
 //
 // System cycle = 4 subticks (clk). `ce` is high during subtick 3, so every module
 // advances on the clk edge that ends subtick 3.
@@ -17,7 +17,8 @@
 // Memory map (CPU view):
 //   $0000-$7FFF RAM   $8000-$80FF MMIO (inside the chip)   $8100-$BFFF cart   $C000-$FFFF ROM
 //   MMIO: $8000-$801F PPU, $8020-$803F PSG, $8040-$806F pad/link, $8070-$807F DMA,
-//         $8080-$808F SYS (id, caps, IRQ cause); $8090-$80FF reserved (reads 0, writes ignored)
+//         $8080-$808F SYS (id, caps, IRQ cause), $8090-$809F timer, $80A0-$80AF multiplier;
+//         $80B0-$80FF reserved (reads 0, writes ignored)
 // ============================================================================
 `timescale 1ns/1ps
 `default_nettype none
@@ -45,6 +46,7 @@ module oq_top (
     // Pad / link
     output logic        pad_clk,
     input  logic        pad_data,
+    input  logic        pad_data2,     // second pad (REV3 R3-7): shifted in the same scan as pad_data
     output logic        link_tx,
     input  logic        link_rx,
     inout  wire         link_clk,      // needs an external pull-down
@@ -119,6 +121,8 @@ module oq_top (
     wire io_sel  = m_is_mmio & (m_addr[7:6] == 2'b01) & (m_addr[5:4] != 2'b11);
     wire dma_sel = m_is_mmio & (m_addr[7:4] == 4'h7);
     wire sys_sel = m_is_mmio & (m_addr[7:4] == 4'h8);
+    wire tmr_sel = m_is_mmio & (m_addr[7:4] == 4'h9);
+    wire mul_sel = m_is_mmio & (m_addr[7:4] == 4'hA);
 
     // Registered write strobe: high in sub 1 only
     logic wr_q;
@@ -148,8 +152,8 @@ module oq_top (
     // ------------------------------------------------------------------------
     // MMIO readback mux (each block returns 0 when not selected)
     // ------------------------------------------------------------------------
-    logic [7:0] ppu_rd, psg_rd, io_rd, dma_rd, sys_rd;
-    wire  [7:0] mmio_rd = ppu_rd | psg_rd | io_rd | dma_rd | sys_rd;
+    logic [7:0] ppu_rd, psg_rd, io_rd, dma_rd, sys_rd, tmr_rd, mul_rd;
+    wire  [7:0] mmio_rd = ppu_rd | psg_rd | io_rd | dma_rd | sys_rd | tmr_rd | mul_rd;
     wire  [7:0] m_rdata = m_is_mmio ? mmio_rd : mem_rdata;
 
     // Master read data is latched at the end of sub 1 and held through sub 3
@@ -163,8 +167,8 @@ module oq_top (
     // ------------------------------------------------------------------------
     // Interrupts: every source is a one-clk pulse
     // ------------------------------------------------------------------------
-    logic irq_vblank, irq_lyc, irq_link;
-    wire  irq = irq_vblank | irq_lyc | irq_done | irq_link;
+    logic irq_vblank, irq_lyc, irq_link, irq_timer;
+    wire  irq = irq_vblank | irq_lyc | irq_done | irq_link | irq_timer;
 
     // ------------------------------------------------------------------------
     // Blocks
@@ -243,13 +247,37 @@ module oq_top (
         .mmio_we    (wr_q),
         .pad_clk    (pad_clk),
         .pad_data   (pad_data),
+        .pad_data2  (pad_data2),
         .link_tx    (link_tx),
         .link_rx    (link_rx),
         .link_clk   (link_clk),
         .irq_link   (irq_link)
     );
 
-    // Timer (bit 4) joins the cause latch when that block exists; bit 5 is reserved (the SPI port was cancelled)
+    oq_timer u_tmr (
+        .clk        (clk),
+        .ce         (ce),
+        .reset_n    (reset_n),
+        .mmio_sel   (tmr_sel),
+        .mmio_addr  (m_addr[3:0]),
+        .mmio_wdata (m_wdata),
+        .mmio_rdata (tmr_rd),
+        .mmio_we    (wr_q),
+        .irq_timer  (irq_timer)
+    );
+
+    oq_mul u_mul (
+        .clk        (clk),
+        .ce         (ce),
+        .reset_n    (reset_n),
+        .mmio_sel   (mul_sel),
+        .mmio_addr  (m_addr[3:0]),
+        .mmio_wdata (m_wdata),
+        .mmio_rdata (mul_rd),
+        .mmio_we    (wr_q)
+    );
+
+    // Cause latch: bit 4 timer; bit 5 is reserved (the SPI port was cancelled)
     oq_sys u_sys (
         .clk        (clk),
         .reset_n    (reset_n),
@@ -258,7 +286,7 @@ module oq_top (
         .mmio_wdata (m_wdata),
         .mmio_rdata (sys_rd),
         .mmio_we    (wr_q),
-        .irq_src    ({2'b00, irq_link, irq_done, irq_lyc, irq_vblank})
+        .irq_src    ({1'b0, irq_timer, irq_link, irq_done, irq_lyc, irq_vblank})
     );
 
     wire unused_ok = &{1'b0, cpu_req, ppu_vreq, 1'b0};

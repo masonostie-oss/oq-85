@@ -3,7 +3,7 @@
 
   python3 tools/mk_parity_roms.py
 
-Writes:  noise.inc, oam_rand.inc, 20_alu_matrix.owfc, 30_fuzz_safe_<n>.owfc, 31_fuzz_wild_<n>.owfc
+Writes:  noise.inc, oam_rand.inc, 16_mul.owfc, 20_alu_matrix.owfc, 30_fuzz_safe_<n>.owfc, 31_fuzz_wild_<n>.owfc
 The directed tests (01..13) are hand-written .owfc files in the same folder."""
 import random
 from pathlib import Path
@@ -134,9 +134,67 @@ def fuzz(seed: int, wild: bool, n: int):
     (OUT / name).write_text("\n".join(L) + "\n")
 
 
+def mul_rom():
+    """16_mul: the REV3 multiplier block (R3-3, decisions 31 and 32), straight-line code."""
+    rng = random.Random(0x16)
+    L = [HDR + "; REV3 R3-3 multiplier ($80A0-$80AF): unsigned and signed products of edge operands, two 128-term MAC chains,",
+         "; ACC_CLR, ACC load / read-back, ACC_SAT at every shift and both clamps, operand writes as fast as the CPU can go,",
+         "; and reserved addresses.  Results go to RAM; tools/test_rev3.py checks them against poppol/kernels.py MulEmulator.",
+         "; PARITY cycles=40000", '.include "../oq85_mmio.inc"', ".org $C000", "boot:", "    cli", "    ldi r7, #$FF",
+         "    ldi r2, #$80", "    ldi r3, #$A0            ; p1 = $80A0", "    ldi r0, #$02", "    ldi r1, #$00            ; p0 = $0200 log",
+         "    ; a. reset values and reserved reads"]
+    rd = lambda k: [f"    ld r4, [p1 + {k}]", "    sti_p r4, [p0]+"]
+    for k in range(16):
+        L += rd(k)
+    V = [0x00, 0x01, 0x02, 0x7F, 0x80, 0x81, 0xFE, 0xFF, 0x55, 0xAA]
+    L.append("    ; b. products (unsigned, then signed): RES_L, RES_H for every pair")
+    for ctrl in (0x00, 0x01):
+        L += [f"    ldi r4, #${ctrl:02X}", "    st r4, [p1 + 2]"]
+        for a in V:
+            L += [f"    ldi r4, #${a:02X}", "    st r4, [p1 + 0]"]
+            for b in V:
+                L += [f"    ldi r4, #${b:02X}", "    st r4, [p1 + 1]"] + rd(3) + rd(4)
+    L += ["    ; c. 128-term MAC chains (signed, then unsigned): ACC and ACC_SAT after every 32 terms", "    ldi r0, #$06", "    ldi r1, #$00"]
+    for ctrl in (0x07, 0x06):
+        L += [f"    ldi r4, #${ctrl:02X}            ; clear + accumulate", "    st r4, [p1 + 2]"]
+        for i in range(128):
+            a, b = rng.randrange(256), rng.randrange(256)
+            if i % 5 == 0:
+                a, b = (0x80, 0x80) if ctrl & 1 else (0xFF, 0xFF)
+            L += [f"    ldi r4, #${a:02X}", f"    ldi r5, #${b:02X}", "    st r4, [p1 + 0]", "    st r5, [p1 + 1]"]
+            if i % 32 == 31:
+                for k in (5, 6, 7, 8):
+                    L += rd(k)
+    L.append("    ; d. ACC_EN off: products do not add; ACC load and read-back; ACC_CLR reads 0 and clears")
+    L += ["    ldi r4, #$00", "    st r4, [p1 + 2]", "    ldi r4, #$12", "    st r4, [p1 + 5]", "    ldi r4, #$34", "    st r4, [p1 + 6]",
+          "    ldi r4, #$56", "    st r4, [p1 + 7]", "    ldi r4, #$FF", "    st r4, [p1 + 0]", "    st r4, [p1 + 1]"]
+    for k in (2, 3, 4, 5, 6, 7):
+        L += rd(k)
+    L += ["    ldi r4, #$06            ; ACC_CLR + ACC_EN", "    st r4, [p1 + 2]"]
+    for k in (2, 5, 6, 7):
+        L += rd(k)
+    L += ["    ; e. ACC_SAT: load ACC values, read ACC_SAT at shifts 0..31", "    ldi r0, #$07", "    ldi r1, #$00"]
+    for acc in (0x000000, 0x00007F, 0x000080, 0x7FFFFF, 0x800000, 0xFFFFFF, 0xFFFF80, 0xFFFF7F, 0x012345, 0xFEDCBA, 0x3FC000, 0xC04000):
+        L += [f"    ldi r4, #${acc & 0xFF:02X}", "    st r4, [p1 + 5]", f"    ldi r4, #${(acc >> 8) & 0xFF:02X}", "    st r4, [p1 + 6]",
+              f"    ldi r4, #${acc >> 16:02X}", "    st r4, [p1 + 7]"]
+        for sh in range(32):
+            L += [f"    ldi r4, #${(sh << 3) | 2:02X}", "    st r4, [p1 + 2]"] + rd(8)
+    L += ["    ; f. MAC steps at full CPU speed: operands back to back, then ACC_SAT and RES_L",
+          "    ldi r4, #$A7            ; S = 20, clear, accumulate, signed", "    st r4, [p1 + 2]"]
+    for i in range(16):
+        a, b = rng.randrange(256), rng.randrange(256)
+        L += [f"    ldi r4, #${a:02X}", f"    ldi r5, #${b:02X}", "    st r4, [p1 + 0]", "    st r5, [p1 + 1]"] + rd(8) + rd(3)
+    L += ["    ; g. writes to read-only and reserved addresses are ignored", "    ldi r4, #$5A"]
+    L += [f"    st r4, [p1 + {k}]" for k in (3, 4, 8, 9, 15)]
+    for k in range(16):
+        L += rd(k)
+    L += ["    hlt", ".org $FFFE", ".word boot"]
+    (OUT / "16_mul.owfc").write_text("\n".join(L) + "\n")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    noise_inc(); oam_inc(); alu_matrix()
+    noise_inc(); oam_inc(); alu_matrix(); mul_rom()
     for s in (101, 102, 103, 104):
         fuzz(s, False, 2400)
     for s in (201, 202, 203, 204, 205, 206):

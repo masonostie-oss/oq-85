@@ -228,6 +228,24 @@
       "block": "IO"
     },
     {
+      "name": "PAD_STATE2",
+      "addr": "0x8041",
+      "access": "RO",
+      "block": "IO"
+    },
+    {
+      "name": "PAD_STATE3",
+      "addr": "0x8042",
+      "access": "RO",
+      "block": "IO"
+    },
+    {
+      "name": "PAD_STATE4",
+      "addr": "0x8043",
+      "access": "RO",
+      "block": "IO"
+    },
+    {
       "name": "LINK_DATA",
       "addr": "0x8060",
       "access": "RW",
@@ -322,6 +340,96 @@
       "addr": "0x8086",
       "access": "RW1C",
       "block": "SYS"
+    },
+    {
+      "name": "TIMER_CNT_L",
+      "addr": "0x8090",
+      "access": "RO",
+      "block": "TIMER"
+    },
+    {
+      "name": "TIMER_CNT_H",
+      "addr": "0x8091",
+      "access": "RO",
+      "block": "TIMER"
+    },
+    {
+      "name": "TIMER_RELOAD_L",
+      "addr": "0x8092",
+      "access": "RW",
+      "block": "TIMER"
+    },
+    {
+      "name": "TIMER_RELOAD_H",
+      "addr": "0x8093",
+      "access": "RW",
+      "block": "TIMER"
+    },
+    {
+      "name": "TIMER_CTRL",
+      "addr": "0x8094",
+      "access": "RW",
+      "block": "TIMER"
+    },
+    {
+      "name": "TIMER_STAT",
+      "addr": "0x8095",
+      "access": "RW1C",
+      "block": "TIMER"
+    },
+    {
+      "name": "MUL_A",
+      "addr": "0x80A0",
+      "access": "RW",
+      "block": "MUL"
+    },
+    {
+      "name": "MUL_B",
+      "addr": "0x80A1",
+      "access": "RW",
+      "block": "MUL"
+    },
+    {
+      "name": "MUL_CTRL",
+      "addr": "0x80A2",
+      "access": "RW",
+      "block": "MUL"
+    },
+    {
+      "name": "MUL_RES_L",
+      "addr": "0x80A3",
+      "access": "RO",
+      "block": "MUL"
+    },
+    {
+      "name": "MUL_RES_H",
+      "addr": "0x80A4",
+      "access": "RO",
+      "block": "MUL"
+    },
+    {
+      "name": "ACC_L",
+      "addr": "0x80A5",
+      "access": "RW",
+      "block": "MUL"
+    },
+    {
+      "name": "ACC_M",
+      "addr": "0x80A6",
+      "access": "RW",
+      "block": "MUL"
+    },
+    {
+      "name": "ACC_H",
+      "addr": "0x80A7",
+      "access": "RW",
+      "block": "MUL"
+    },
+    {
+      "name": "ACC_SAT",
+      "addr": "0x80A8",
+      "access": "RO",
+      "block": "MUL"
     }
   ],
   "opcodes": [
@@ -596,13 +704,14 @@
   "sys": {
     "id": "0x85",
     "rev": "0x03",
-    "caps": "0x00",
+    "caps": "0x2C",
     "caps2": "0x00",
     "caps_bits": {
       "attr_map": 0,
       "sprite_palette": 1,
       "timer": 2,
-      "multiplier": 3
+      "multiplier": 3,
+      "mac_accumulate": 5
     },
     "irq_cause_bits": {
       "vblank": 0,

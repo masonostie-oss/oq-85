@@ -199,9 +199,10 @@ module oq_ppu (
         spr_dx   = 9'd0;
         spr_cand = 4'd0;
         if (spr_en) begin
-            // Reverse loop so lower OAM slot (0) wins highest priority
+            // Reverse loop so lower OAM slot (0) wins highest priority.
+            // R3-8: X compares modulo 512, so X 504-511 is 1-8 pixels off the left edge (decision 33)
             for (int k = 7; k >= 0; k--) begin
-                if (spr_valid[k] && (h_cnt[8:0] >= spr_x[k])) begin
+                if (spr_valid[k]) begin
                     spr_dx = h_cnt[8:0] - spr_x[k];
                     if (spr_dx < 9'd8) begin
                         spr_cand = spr_pix[k][spr_dx[2:0]];
@@ -381,9 +382,10 @@ module oq_ppu (
                 end else if ((h_cnt >= active_w) && (h_cnt < prefetch_start)) begin
                     case (oam_state)
                         OAM_SCAN_Y: begin
-                            logic [8:0] y_diff;
-                            y_diff = {1'b0, next_ly} - {1'b0, vram_rdata};
-                            if (!y_diff[8] && (y_diff[7:0] < spr_h)) begin
+                            // R3-8: Y compares modulo 256, so Y 248-255 is 1-8 lines off the top (decision 33)
+                            logic [7:0] y_diff;
+                            y_diff = next_ly - vram_rdata;
+                            if (y_diff < spr_h) begin
                                 if (spr_count < 4'd8) begin
                                     cur_spr_y_off <= y_diff[3:0];
                                     oam_state     <= OAM_RD_X;

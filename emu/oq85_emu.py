@@ -54,6 +54,12 @@ PAD_BIT_A = 1 << 4
 PAD_BIT_B = 1 << 5
 PAD_BIT_SELECT = 1 << 6
 PAD_BIT_START = 1 << 7
+# PAD_STATE2 ($8041, REV3): [0] OWL button [1] L [2] R [3] X [4] Y; PAD_STATE3/4 ($8042/3) are pad 2 in the same layouts
+PAD2_BIT_OWL = 1 << 0
+PAD2_BIT_L = 1 << 1
+PAD2_BIT_R = 1 << 2
+PAD2_BIT_X = 1 << 3
+PAD2_BIT_Y = 1 << 4
 
 # CPU states (same order as oq_core8)
 (IF_LO, IF_HI, EXEC, MEM_RD, CALL_PUSH_PCL, POP_FLAGS, POP_PCL, POP_PCH_JUMP,
@@ -273,7 +279,7 @@ class Psg:
 
 
 class OQ85Emulator:
-    """Whole-chip model: OQ-CORE8 + OQ-PPU + OQ-PSG (registers only) + OQ-DMA + OQ-LINK/pad."""
+    """Whole-chip model: OQ-CORE8 + OQ-PPU + OQ-PSG + OQ-DMA + OQ-LINK/pad + OQ-SYS + OQ-TIMER + OQ-MUL."""
 
     def __init__(self, audio: bool = False, record_audio: bool = False) -> None:
         self.audio = audio                    # run the PSG synthesis (about 15% slower); needed for the audio hash and the .wav
@@ -365,9 +371,17 @@ class OQ85Emulator:
         self.dma_rd_buf = 0
 
         # ---- pad / link ----
-        self.pad_in = 0xFF          # what the pad hardware shifts in (bit 7 first)
+        # 16-bit scan (REV3 R3-7): pad 1 shifts in (pad_in << 8) | pad_in2, pad 2 (pad_in3 << 8) | pad_in4, bit 15 first
+        self.pad_in = 0xFF          # pad 1 main byte -> PAD_STATE ($8040)
+        self.pad_in2 = 0x00         # pad 1 extra byte -> PAD_STATE2 ($8041): OWL, L, R, X, Y
+        self.pad_in3 = 0x00         # pad 2 main byte -> PAD_STATE3 ($8042)
+        self.pad_in4 = 0x00         # pad 2 extra byte -> PAD_STATE4 ($8043)
         self.pad_state = 0
+        self.pad_state2 = 0
+        self.pad_state3 = 0
+        self.pad_state4 = 0
         self.pad_shift_hi = 0
+        self.pad2_shift_hi = 0
         self.pad_bit_cnt = 0
         self.pad_poll_div = 0
         self.link_rx_in = 1         # level on the link_rx pin
@@ -378,6 +392,20 @@ class OQ85Emulator:
         self.link_busy = 0
         self.link_clk_int = 0
         self.link_div = 0
+
+        # ---- timer ($8090, REV3 R3-2) ----
+        self.tmr_cnt = 0
+        self.tmr_reload = 0
+        self.tmr_ctrl = 0           # [7] enable [6] IRQ enable [5] auto-reload [1:0] prescale
+        self.tmr_psc = 0
+        self.tmr_expired = 0
+
+        # ---- multiplier ($80A0, REV3 R3-3) ----
+        self.mul_a = 0
+        self.mul_b = 0
+        self.mul_ctrl = 0           # bit 2 (ACC_CLR) is never stored
+        self.mul_res = 0
+        self.mul_acc = 0
 
         # ---- tracing ----
         self.trace = None           # open text file or None
@@ -446,6 +474,9 @@ class OQ85Emulator:
         if (off >> 6) == 1 and ((off >> 4) & 3) != 3:      # pad/link $8040-$806F
             k = off & 0x3F
             if k == 0x00: return self.pad_state
+            if k == 0x01: return self.pad_state2
+            if k == 0x02: return self.pad_state3
+            if k == 0x03: return self.pad_state4
             if k == 0x20: return self.link_rx_reg
             if k == 0x21: return (self.link_busy << 7) | self.link_cfg
             return 0
@@ -458,6 +489,25 @@ class OQ85Emulator:
             if k == 4: return SPEC_SYS["res_w"]
             if k == 5: return SPEC_SYS["res_h"]
             if k == 6: return self.irq_cause
+            return 0
+        if (off >> 4) == 9:                                # timer $8090-$809F
+            k = off & 0xF
+            if k == 0: return self.tmr_cnt & 0xFF
+            if k == 1: return self.tmr_cnt >> 8
+            if k == 2: return self.tmr_reload & 0xFF
+            if k == 3: return self.tmr_reload >> 8
+            if k == 4: return self.tmr_ctrl
+            if k == 5: return self.tmr_expired
+            return 0
+        if (off >> 4) == 0xA:                              # multiplier $80A0-$80AF
+            k = off & 0xF
+            if k == 0: return self.mul_a
+            if k == 1: return self.mul_b
+            if k == 2: return self.mul_ctrl
+            if k == 3: return self.mul_res & 0xFF
+            if k == 4: return self.mul_res >> 8
+            if 5 <= k <= 7: return (self.mul_acc >> (8 * (k - 5))) & 0xFF
+            if k == 8: return self.acc_sat()
             return 0
         if (off >> 4) == 7:                                # DMA $8070-$807F
             k = off & 0xF
@@ -507,6 +557,36 @@ class OQ85Emulator:
         elif (off >> 4) == 8:
             if (off & 0xF) == 6:
                 self.irq_cause &= ~v & 0x3F
+        elif (off >> 4) == 9:
+            k = off & 0xF
+            if k == 2: self.tmr_reload = (self.tmr_reload & 0xFF00) | v
+            elif k == 3: self.tmr_reload = (self.tmr_reload & 0x00FF) | (v << 8)
+            elif k == 4:
+                if (v & 0x80) and not (self.tmr_ctrl & 0x80):     # enabling: load the count, clear the prescaler
+                    self.tmr_cnt = self.tmr_reload
+                    self.tmr_psc = 0
+                self.tmr_ctrl = v & 0xE3
+            elif k == 5:
+                if v & 1: self.tmr_expired = 0
+        elif (off >> 4) == 0xA:
+            k = off & 0xF
+            if k == 0: self.mul_a = v
+            elif k == 1:
+                self.mul_b = v
+                a, b = self.mul_a, v
+                if self.mul_ctrl & 1:
+                    a = a - 256 if a & 0x80 else a
+                    b = b - 256 if b & 0x80 else b
+                prod = a * b
+                self.mul_res = prod & 0xFFFF
+                if self.mul_ctrl & 2:
+                    self.mul_acc = (self.mul_acc + prod) & 0xFFFFFF
+            elif k == 2:
+                if v & 4: self.mul_acc = 0
+                self.mul_ctrl = v & 0xFB
+            elif 5 <= k <= 7:
+                sh = 8 * (k - 5)
+                self.mul_acc = (self.mul_acc & ~(0xFF << sh) | (v << sh)) & 0xFFFFFF
         elif (off >> 4) == 7:
             if self.dma_active:
                 return                       # registers are locked while a transfer runs
@@ -524,6 +604,14 @@ class OQ85Emulator:
                 if (v & 0x80) and self.dma_len != 0:
                     self.dma_active = True
                     self.dma_rd_phase = 0
+
+    def acc_sat(self) -> int:
+        """ACC_SAT ($80A8): the accumulator shifted right arithmetically by MUL_CTRL bits 7:3 (24 and above act as 23),
+        saturated to a signed byte."""
+        sh = min(self.mul_ctrl >> 3, 23)
+        a = self.mul_acc
+        v = (a - (1 << 24) if a & 0x800000 else a) >> sh
+        return max(-128, min(127, v)) & 0xFF
 
     # CPU-view helpers (debugging / tests; not used by the cycle loop)
     def read_mem(self, addr: int) -> int:
@@ -805,15 +893,22 @@ class OQ85Emulator:
         if self.pad_bit_cnt == 0:
             self.pad_poll_div = (self.pad_poll_div + 1) & 0xFF
             if self.pad_poll_div == 0:                    # was 0xFF before the increment
-                self.pad_bit_cnt = 8
+                self.pad_bit_cnt = 16
                 self.pad_shift_hi = 0
+                self.pad2_shift_hi = 0
         else:
-            bit = (self.pad_in >> (self.pad_bit_cnt - 1)) & 1
+            n = self.pad_bit_cnt - 1
+            bit = (((self.pad_in << 8) | self.pad_in2) >> n) & 1
+            bit2 = (((self.pad_in3 << 8) | self.pad_in4) >> n) & 1
             if self.pad_bit_cnt == 1:
-                self.pad_state = ((self.pad_shift_hi << 1) | bit) & 0xFF
+                w = ((self.pad_shift_hi << 1) | bit) & 0xFFFF
+                w2 = ((self.pad2_shift_hi << 1) | bit2) & 0xFFFF
+                self.pad_state, self.pad_state2 = w >> 8, w & 0xFF
+                self.pad_state3, self.pad_state4 = w2 >> 8, w2 & 0xFF
                 self.pad_bit_cnt = 0
             else:
-                self.pad_shift_hi = ((self.pad_shift_hi << 1) | bit) & 0x7F
+                self.pad_shift_hi = ((self.pad_shift_hi << 1) | bit) & 0x7FFF
+                self.pad2_shift_hi = ((self.pad2_shift_hi << 1) | bit2) & 0x7FFF
                 self.pad_bit_cnt -= 1
 
         if self.link_busy and (self.link_cfg & 0x40):
@@ -833,6 +928,32 @@ class OQ85Emulator:
                     else:
                         self.link_bit_cnt -= 1
         return pulse
+
+    # ------------------------------------------------------------------
+    # Timer (system-cycle part): returns True when it pulses its IRQ
+    # ------------------------------------------------------------------
+    _PSC_MASK = (0x000, 0x007, 0x03F, 0x3FF)
+
+    def _timer_edge(self) -> bool:
+        c = self.tmr_ctrl
+        if not c & 0x80:
+            return False
+        p = self.tmr_psc
+        self.tmr_psc = (p + 1) & 0x3FF
+        m = self._PSC_MASK[c & 3]
+        if (p & m) != m:
+            return False
+        d = (self.tmr_cnt - 1) & 0xFFFF
+        if d:
+            self.tmr_cnt = d
+            return False
+        self.tmr_expired = 1
+        if c & 0x20:
+            self.tmr_cnt = self.tmr_reload
+        else:
+            self.tmr_cnt = 0
+            self.tmr_ctrl = c & 0x7F
+        return bool(c & 0x40)
 
     # ------------------------------------------------------------------
     # PPU (one dot per system cycle)
@@ -876,8 +997,8 @@ class OQ85Emulator:
                 sp_px = 0
                 sp_prio = 0
                 for k in range(7, -1, -1):
-                    if valid[k] and h9 >= sx[k]:
-                        dx = h9 - sx[k]
+                    if valid[k]:
+                        dx = (h9 - sx[k]) & 0x1FF                     # R3-8: modulo 512
                         if dx < 8:
                             c = self.spr_pix[k][dx & 7]
                             if c:
@@ -937,8 +1058,8 @@ class OQ85Emulator:
                 if os_ == OAM_SCAN_Y:
                     d = self._vread(oam + idx * 4)
                     spr_h = 16 if (ctrl & 0x10) else 8
-                    ydiff = next_ly - d
-                    if ydiff >= 0 and ydiff < spr_h:
+                    ydiff = (next_ly - d) & 0xFF                       # R3-8: modulo 256
+                    if ydiff < spr_h:
                         if self.spr_count < 8:
                             self.cur_spr_y_off = ydiff & 0xF
                             self.oam_state = OAM_RD_X
@@ -1083,6 +1204,9 @@ class OQ85Emulator:
         if self._io_edge():
             pend = True
             src |= 8                                          # bit3 link
+        if self.tmr_ctrl & 0x80 and self._timer_edge():
+            pend = True
+            src |= 16                                         # bit4 timer
         self.irq_cause |= src                                 # latch sets at the pulse, after this cycle's writes
         if pend:
             self.irq_pending = True
@@ -1142,7 +1266,12 @@ class OQ85Emulator:
             (self.dma_irq_en << 2) | (self.dma_fill << 1) | self.dma_ctrl_en, int(self.dma_active)))
         out.append("E IO pad=%02X ltx=%02X lrx=%02X lcfg=%02X busy=%d" % (
             self.pad_state, self.link_tx_reg, self.link_rx_reg, self.link_cfg, self.link_busy))
+        out.append("E PAD2 s2=%02X s3=%02X s4=%02X" % (self.pad_state2, self.pad_state3, self.pad_state4))
         out.append("E SYS cause=%02X" % self.irq_cause)
+        out.append("E TMR cnt=%04X rel=%04X ctrl=%02X psc=%03X exp=%d" % (
+            self.tmr_cnt, self.tmr_reload, self.tmr_ctrl, self.tmr_psc, self.tmr_expired))
+        out.append("E MUL a=%02X b=%02X ctrl=%02X res=%04X acc=%06X" % (
+            self.mul_a, self.mul_b, self.mul_ctrl, self.mul_res, self.mul_acc))
         out.append("E PSG " + " ".join("%02X" % x for x in self.psg_ctrl) + " | " +
                    " ".join("%02X" % x for x in self.psg_wave))
         if self.audio:
@@ -1296,12 +1425,16 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
         "x": PAD_BIT_B, "X": PAD_BIT_B, "k": PAD_BIT_B, "K": PAD_BIT_B,
         "Shift_L": PAD_BIT_SELECT, "Shift_R": PAD_BIT_SELECT,
         "Return": PAD_BIT_START, "space": PAD_BIT_START,
+        # PAD_STATE2 bits ride in bits 8-15 of the latch
+        "q": PAD2_BIT_L << 8, "Q": PAD2_BIT_L << 8, "e": PAD2_BIT_R << 8, "E": PAD2_BIT_R << 8,
+        "c": PAD2_BIT_X << 8, "C": PAD2_BIT_X << 8, "v": PAD2_BIT_Y << 8, "V": PAD2_BIT_Y << 8,
+        "o": PAD2_BIT_OWL << 8, "O": PAD2_BIT_OWL << 8,
     }
     try:
         emu.run_frame()
         width, height, fb = emu.render_frame()
         root = tk.Tk()
-        root.title(f"OQ 85 ({width}x{height}) - Arrows/WASD, Z/J=A, X/K=B, Enter=Start, Tab=fast, R=Reset")
+        root.title(f"OQ 85 ({width}x{height}) - Arrows/WASD, Z/J=A, X/K=B, Enter=Start, Q/E=L/R, C/V=X/Y, O=OWL, Tab=fast, R=Reset")
         status = tk.StringVar()
         canvas = tk.Canvas(root, width=width * scale, height=height * scale, highlightthickness=0)
         canvas.pack()
@@ -1343,6 +1476,7 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
             t0 = time.time()
             for _ in range(n):
                 e.pad_in = (base_pad | pad.pad()) & 0xFF
+                e.pad_in2 = (pad.pad() >> 8) & 0xFF
                 e.run_frame()
                 pad.frame_done()
             t1 = time.time()
@@ -1360,7 +1494,7 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
             keep["draw_ms"] = sm(keep.get("draw_ms", 0.0), draw_ms)
             status.set(f"{'FAST x8' if keep['fast'] else 'normal'} | {keep['fps']:4.1f} frames/s (hardware 60) | "
                        f"emulate {keep['emu_ms']:3.0f} ms/frame + draw {keep['draw_ms']:3.0f} ms/picture | "
-                       f"frame {e.frames} | key {keep['key']} | PAD=${e.pad_state:02X}")
+                       f"frame {e.frames} | key {keep['key']} | PAD=${e.pad_state:02X} ${e.pad_state2:02X}")
             root.after(1, tick)
 
         root.after(1, tick)
@@ -1375,13 +1509,16 @@ def try_show_window(emu: OQ85Emulator, rom_bytes: bytes, base_addr: int, base_pa
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Run an OQ 85 ROM image (cycle-exact REV2 emulator)")
+    ap = argparse.ArgumentParser(description="Run an OQ 85 ROM image (cycle-exact REV3 emulator)")
     ap.add_argument("rom", type=Path, help="assembled .bin (loaded at --base, default $C000)")
     ap.add_argument("--base", type=lambda s: int(s, 0), default=PC_RESET, help="load address")
     ap.add_argument("--cycles", type=lambda s: int(s, 0), default=None, help="system cycles to run")
     ap.add_argument("--max-steps", type=int, default=None, help="stop after this many instructions")
     ap.add_argument("--frames", type=int, default=None, help="stop after this many video frames")
     ap.add_argument("--pad", type=lambda s: int(s, 0), default=0x00, help="byte the pad hardware shifts in")
+    ap.add_argument("--pad2", type=lambda s: int(s, 0), default=0x00, help="pad 1 extra byte (PAD_STATE2: OWL, L, R, X, Y)")
+    ap.add_argument("--pad3", type=lambda s: int(s, 0), default=0x00, help="pad 2 main byte (PAD_STATE3)")
+    ap.add_argument("--pad4", type=lambda s: int(s, 0), default=0x00, help="pad 2 extra byte (PAD_STATE4)")
     ap.add_argument("--dump-zp", action="store_true", help="print non-zero Zero-Page bytes")
     ap.add_argument("--bmp", type=Path, default=None, help="save the last frame as .bmp")
     ap.add_argument("--ppm", type=Path, default=None, help="save the last frame as .ppm")
@@ -1397,6 +1534,7 @@ def main() -> None:
     rom_bytes = args.rom.read_bytes()
     emu = OQ85Emulator(audio=args.wav is not None, record_audio=args.wav is not None)
     emu.pad_in = args.pad & 0xFF
+    emu.pad_in2, emu.pad_in3, emu.pad_in4 = args.pad2 & 0xFF, args.pad3 & 0xFF, args.pad4 & 0xFF
     emu.load_rom(rom_bytes, base_addr=args.base)
 
     tf = None

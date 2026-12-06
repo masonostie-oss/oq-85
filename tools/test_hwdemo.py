@@ -21,8 +21,8 @@ emulator, both fed the same image and the same pad bytes on the same cycles.  Ch
   8. the PPU fetched tiles from the cart window
   9. the starter kit (lang/oq85_kit.owsc) demo, lang/kit_demo.owsc: font unpacked into RAM tiles, text, a sprite moved
      by the pad; RTL equals the emulator and the text shows
- 10. sprites at the four screen edges (demos/hwdemo/edges.owsc) on the RTL: the right and bottom edges clip; at the left
-     and top edges a sprite does not show at all (no wrap of X 504-511 or Y 248-255): recorded as a REV3 finding
+ 10. sprites at the four screen edges (demos/hwdemo/edges.owsc) on the RTL: the right and bottom edges clip, and since
+     REV3 R3-8 (decision 33) a sprite at X 504-511 or Y 248-255 shows its last columns or rows at the left or top edge
 
 Writes build/hwdemo_rtl_fNNNN.png for a few frames.  Run from the repo root: python3 tools/test_hwdemo.py (about 2 min)
 """
@@ -232,10 +232,10 @@ def edges():
     bg = fb[10 * 400 + 10]
     right = all(fb[60 * 400 + x] != bg for x in range(396, 400))
     bottom = all(fb[y * 400 + 140] != bg for y in range(196, 200))
-    left = any(fb[50 * 400 + x] != bg for x in range(4))
-    top = any(fb[y * 400 + 100] != bg for y in range(4))
+    left = all(fb[50 * 400 + x] != bg for x in range(4)) and fb[50 * 400 + 4] == bg
+    top = all(fb[y * 400 + 100] != bg for y in range(4)) and fb[4 * 400 + 100] == bg
     check("edges: a sprite at x 396 / y 196 shows its first 4 columns / rows (right and bottom edges clip)", right and bottom)
-    check("edges: a sprite at x 508 / y 252 shows nothing at x 0-3 / lines 0-3 (no wrap: REV3 finding)", not left and not top)
+    check("edges: a sprite at x 508 / y 252 shows its last 4 columns / rows at x 0-3 / lines 0-3 (R3-8 wrap)", left and top)
 
 
 def kit():

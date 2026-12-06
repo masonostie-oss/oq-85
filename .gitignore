@@ -18,6 +18,7 @@ Thumbs.db
 # ---- Made by the tools: run scripts/run_tests.sh to regenerate ----
 asm/parity/noise.inc
 asm/parity/oam_rand.inc
+asm/parity/16_mul.owfc
 asm/parity/20_alu_matrix.owfc
 asm/parity/30_fuzz_*.owfc
 asm/parity/31_fuzz_*.owfc

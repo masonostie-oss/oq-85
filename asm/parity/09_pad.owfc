@@ -1,5 +1,6 @@
-; Pad hardware scan: PAD_STATE changes only when a scan completes (every 264 system cycles).
-; PARITY cycles=120000 pad=A5
+; Pad hardware scan (REV3 R3-7): one 16-bit scan on two data lines every 272 system cycles (256 idle + 16 shifts).
+; PAD_STATE / PAD_STATE2 come from pad 1, PAD_STATE3 / PAD_STATE4 from pad 2; all four change only when a scan completes.
+; PARITY cycles=200000 pad=A5 pad2=3C pad3=5A pad4=C3
 .include "../oq85_mmio.inc"
 .org $C000
 boot:
@@ -13,9 +14,15 @@ boot:
 outer:
     ldi r5, #0
 inner:
-    ld r4, [p1 + 0]
+    ld r4, [p1 + 0]         ; PAD_STATE
     sti_p r4, [p0]+
-    ld r4, [p1 + 1]         ; unmapped, reads 0
+    ld r4, [p1 + 1]         ; PAD_STATE2
+    sti_p r4, [p0]+
+    ld r4, [p1 + 2]         ; PAD_STATE3
+    sti_p r4, [p0]+
+    ld r4, [p1 + 3]         ; PAD_STATE4
+    sti_p r4, [p0]+
+    ld r4, [p1 + 4]         ; unmapped, reads 0
     sti_p r4, [p0]+
     subi r5, #1
     bne inner

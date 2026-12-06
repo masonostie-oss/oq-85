@@ -20,7 +20,7 @@ package oq85_pkg;
     // SYS block ($8080): identity and capabilities (caps bits are set as each feature lands)
     localparam logic [7:0] SYS_ID_VAL    = 8'h85;
     localparam logic [7:0] SYS_REV_VAL   = 8'h03;
-    localparam logic [7:0] SYS_CAPS_VAL  = 8'h00;
+    localparam logic [7:0] SYS_CAPS_VAL  = 8'h2C;
     localparam logic [7:0] SYS_CAPS2_VAL = 8'h00;
     localparam logic [7:0] SYS_RES_W_VAL = 8'd50;
     localparam logic [7:0] SYS_RES_H_VAL = 8'd25;
@@ -96,6 +96,9 @@ package oq85_pkg;
     localparam logic [15:0] MMIO_PSG_MASTER   = 16'h802F;
     localparam logic [15:0] MMIO_PSG_WAVE_RAM = 16'h8030;
     localparam logic [15:0] MMIO_PAD_STATE    = 16'h8040;
+    localparam logic [15:0] MMIO_PAD_STATE2   = 16'h8041;
+    localparam logic [15:0] MMIO_PAD_STATE3   = 16'h8042;
+    localparam logic [15:0] MMIO_PAD_STATE4   = 16'h8043;
     localparam logic [15:0] MMIO_LINK_DATA    = 16'h8060;
     localparam logic [15:0] MMIO_LINK_CTRL    = 16'h8061;
     localparam logic [15:0] MMIO_DMA_SRC_L    = 16'h8070;
@@ -112,6 +115,21 @@ package oq85_pkg;
     localparam logic [15:0] MMIO_SYS_RES_W    = 16'h8084;
     localparam logic [15:0] MMIO_SYS_RES_H    = 16'h8085;
     localparam logic [15:0] MMIO_SYS_IRQ_CAUSE = 16'h8086;
+    localparam logic [15:0] MMIO_TIMER_CNT_L  = 16'h8090;
+    localparam logic [15:0] MMIO_TIMER_CNT_H  = 16'h8091;
+    localparam logic [15:0] MMIO_TIMER_RELOAD_L = 16'h8092;
+    localparam logic [15:0] MMIO_TIMER_RELOAD_H = 16'h8093;
+    localparam logic [15:0] MMIO_TIMER_CTRL   = 16'h8094;
+    localparam logic [15:0] MMIO_TIMER_STAT   = 16'h8095;
+    localparam logic [15:0] MMIO_MUL_A        = 16'h80A0;
+    localparam logic [15:0] MMIO_MUL_B        = 16'h80A1;
+    localparam logic [15:0] MMIO_MUL_CTRL     = 16'h80A2;
+    localparam logic [15:0] MMIO_MUL_RES_L    = 16'h80A3;
+    localparam logic [15:0] MMIO_MUL_RES_H    = 16'h80A4;
+    localparam logic [15:0] MMIO_ACC_L        = 16'h80A5;
+    localparam logic [15:0] MMIO_ACC_M        = 16'h80A6;
+    localparam logic [15:0] MMIO_ACC_H        = 16'h80A7;
+    localparam logic [15:0] MMIO_ACC_SAT      = 16'h80A8;
 endpackage
 /* verilator lint_on UNUSEDPARAM */
 

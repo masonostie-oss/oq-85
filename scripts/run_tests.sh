@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from the repo root (the OQ-85 folder):  bash scripts/run_tests.sh
 set -e
-RTL="rtl/oq85_pkg.sv rtl/oq_core8.sv rtl/oq_ppu.sv rtl/oq_psg.sv rtl/oq_dma.sv rtl/oq_io_link.sv rtl/oq_sys.sv rtl/oq_top.sv"
+RTL="rtl/oq85_pkg.sv rtl/oq_core8.sv rtl/oq_ppu.sv rtl/oq_psg.sv rtl/oq_dma.sv rtl/oq_io_link.sv rtl/oq_sys.sv rtl/oq_timer.sv rtl/oq_mul.sv rtl/oq_top.sv"
 # Testbench-only relaxed warnings. The RTL itself is linted strictly below (-Wall, no -Wno-WIDTH).
 TBW="--binary --timing -Wno-fatal -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-UNUSED -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-BLKSEQ -Wno-INITIALDLY -Wno-PINMISSING -Wno-LATCH -Irtl -Isim"
 run() { # name top params files...
@@ -16,8 +16,8 @@ verilator --lint-only -Wall --top-module oq_top -Irtl $RTL && echo "lint clean"
 
 echo "--- CPU, ce every clock";    run core1 tb_core8  ""            rtl/oq85_pkg.sv rtl/oq_core8.sv sim/tb_core8.sv
 echo "--- CPU, ce every 4th clock"; run core4 tb_core8  "-GCE_DIV=4"  rtl/oq85_pkg.sv rtl/oq_core8.sv sim/tb_core8.sv
-echo "--- DMA / PSG / LINK / SYS";        run per1  tb_periph ""           rtl/oq85_pkg.sv rtl/oq_dma.sv rtl/oq_psg.sv rtl/oq_io_link.sv rtl/oq_sys.sv sim/tb_periph.sv
-echo "--- DMA / PSG / LINK / SYS, ce every 4th clock"; run per4 tb_periph "-GCE_DIV=4" rtl/oq85_pkg.sv rtl/oq_dma.sv rtl/oq_psg.sv rtl/oq_io_link.sv rtl/oq_sys.sv sim/tb_periph.sv
+echo "--- DMA / PSG / LINK+PAD / SYS / TIMER / MUL";        run per1  tb_periph ""           rtl/oq85_pkg.sv rtl/oq_dma.sv rtl/oq_psg.sv rtl/oq_io_link.sv rtl/oq_sys.sv rtl/oq_timer.sv rtl/oq_mul.sv sim/tb_periph.sv
+echo "--- DMA / PSG / LINK+PAD / SYS / TIMER / MUL, ce every 4th clock"; run per4 tb_periph "-GCE_DIV=4" rtl/oq85_pkg.sv rtl/oq_dma.sv rtl/oq_psg.sv rtl/oq_io_link.sv rtl/oq_sys.sv rtl/oq_timer.sv rtl/oq_mul.sv sim/tb_periph.sv
 echo "--- FULL CHIP (400x200 golden frame)"; run top tb_top "" $RTL sim/tb_top.sv
 echo "--- PPU pixel dump (standalone)"; run ppu tb_ppu_dump "" rtl/oq85_pkg.sv rtl/oq_ppu.sv sim/tb_ppu_dump.sv
 
@@ -33,6 +33,8 @@ echo "--- Ten 85 play mode (a whole match played with the pad vs the host engine
 python3 tools/test_ten85_play.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Ten 85 sound (every note and jingle rendered by the emulator PSG and measured)"
 python3 tools/test_ten85_sound.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- REV3 packages 2 and 3 in the emulator vs the spec (timer, multiplier vs MulEmulator, two-pad scan)"
+python3 tools/test_rev3.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- generate parity ROMs"; python3 tools/mk_parity_roms.py
 echo "--- PARITY: every ROM in asm/parity on RTL and emulator, trace diff"
 python3 tools/parity_suite.py | grep -E "FAIL|zero trace"

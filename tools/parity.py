@@ -23,7 +23,8 @@ import trace_diff  # noqa: E402
 import oq85_emu    # noqa: E402
 
 RTL = ["rtl/oq85_pkg.sv", "rtl/oq_core8.sv", "rtl/oq_ppu.sv", "rtl/oq_psg.sv", "rtl/oq_dma.sv",
-       "rtl/oq_io_link.sv", "rtl/oq_sys.sv", "rtl/oq_top.sv", "sim/tb_trace.sv"]
+       "rtl/oq_io_link.sv", "rtl/oq_sys.sv", "rtl/oq_timer.sv", "rtl/oq_mul.sv", "rtl/oq_top.sv",
+       "sim/tb_trace.sv"]
 VFLAGS = ["--binary", "--timing", "-Wno-fatal", "-Wno-WIDTH", "-Wno-CASEINCOMPLETE", "-Wno-UNUSED", "-Wno-UNOPTFLAT",
           "-Wno-MULTIDRIVEN", "-Wno-BLKSEQ", "-Wno-INITIALDLY", "-Wno-PINMISSING", "-Wno-LATCH", "-Irtl", "-Isim"]
 
@@ -81,18 +82,20 @@ def read_padseq(path: Path) -> list[tuple[int, int]]:
 
 def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: int = 0xC000, quiet=False,
             frame: Path | None = None, emu_out: list | None = None, pad_seq: list | None = None,
-            frame_dir: Path | None = None, emu_frames: dict | None = None):
+            frame_dir: Path | None = None, emu_frames: dict | None = None, pads: tuple = (0, 0, 0)):
     """Runs the image on both sides and diffs the traces; returns (differences, trace lines).
     frame: also write the last completed RTL frame there.  emu_out: a list that receives the emulator afterwards.
     pad_seq: [(cycle, byte)], the scripted pad (on both sides).  frame_dir: the RTL writes every frame there (fNNNN.ppm).
     emu_frames: a dict that receives {frame number: the emulator's 80,000 RGB222 pixels} for every completed frame.
+    pads: the bytes for PAD_STATE2, PAD_STATE3 and PAD_STATE4 (REV3 16-bit scan, second pad line), on both sides.
     The RTL run's own report (frames, where the PPU read from) is kept in <workdir>/<stem>.rtl.log."""
     workdir.mkdir(parents=True, exist_ok=True)
     data, base = to_image(rom, base)
     stem = rom.stem
     hexf, t_rtl, t_emu = workdir / (stem + ".hex"), workdir / (stem + ".rtl.txt"), workdir / (stem + ".emu.txt")
     write_hex(data, base, hexf)
-    args = [f"+rom={hexf}", f"+cycles={cycles}", f"+trace={t_rtl}", f"+level={level}", f"+pad={pad:02X}"]
+    args = [f"+rom={hexf}", f"+cycles={cycles}", f"+trace={t_rtl}", f"+level={level}", f"+pad={pad:02X}",
+            f"+pad2={pads[0]:02X}", f"+pad3={pads[1]:02X}", f"+pad4={pads[2]:02X}"]
     cartf = workdir / (stem + ".cart.hex")
     if write_hex(data, base, cartf, lo=0x8000, fill=0xFF):
         args.append(f"+cart={cartf}")
@@ -118,6 +121,7 @@ def run_one(rom: Path, cycles: int, pad: int, level: int, workdir: Path, base: i
         print(r.stdout[-2000:], r.stderr[-2000:]); sys.exit("RTL run failed")
     emu = oq85_emu.OQ85Emulator(audio=True)
     emu.pad_in = pad
+    emu.pad_in2, emu.pad_in3, emu.pad_in4 = pads
     emu.load_rom(data, base_addr=base)
     with open(t_emu, "w") as tf:
         emu.trace = tf; emu.trace_level = level; emu.trace_hash_frames = True

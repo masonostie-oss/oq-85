@@ -1,0 +1,302 @@
+; REV3 R3-2 timer ($8090-$809F): reset values, one-shot and auto-reload at every prescale, reload 0 = 65536,
+; W1C flag, stop / restart, writes to the read-only counter, and the timer interrupt with SYS_IRQ_CAUSE bit 4.
+; Logs go to RAM; parity compares every write and the final RAM hash, tools/test_rev3.py checks the logs against the spec.
+; PARITY cycles=700000
+.include "../oq85_mmio.inc"
+.org $C000
+boot:
+    cli
+    ldi r7, #$FF
+    ; a. read $8090-$809F after reset -> $0200
+    ldi r0, #$02
+    ldi r1, #$00
+    ldi r2, #$80
+    ldi r3, #$90
+    ldi r6, #16
+rd0:
+    ldi_p r4, [p1]+
+    sti_p r4, [p0]+
+    subi r6, #1
+    bne rd0
+    ; b. writes to CNT and reserved are ignored; reload reads back -> $0210
+    ldi r2, #$80
+    ldi r3, #$90
+    ldi r4, #$5A
+    st r4, [p1 + 0]
+    st r4, [p1 + 1]
+    st r4, [p1 + 6]
+    st r4, [p1 + 15]
+    ldi r4, #$34
+    st r4, [p1 + 2]
+    ldi r4, #$12
+    st r4, [p1 + 3]
+    ldi r6, #16
+    ldi r3, #$90
+rd1:
+    ldi_p r4, [p1]+
+    sti_p r4, [p0]+
+    subi r6, #1
+    bne rd1
+    ; c. one-shot, /1, reload 40: sample CNT_L until expired -> $0300 (sample, then the STAT that ended the loop)
+    ldi r0, #$03
+    ldi r1, #$00
+    ldi r2, #$80
+    ldi r3, #$90
+    ldi r4, #40
+    st r4, [p1 + 2]
+    ldi r4, #0
+    st r4, [p1 + 3]
+    ldi r4, #$80            ; enable, one-shot, no IRQ, /1
+    st r4, [p1 + 4]
+c_loop:
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    ld r4, [p1 + 5]
+    andi r4, #1
+    beq c_loop
+    ld r4, [p1 + 4]         ; enable has cleared itself
+    sti_p r4, [p0]+
+    ld r4, [p1 + 0]         ; counter stopped at 0
+    sti_p r4, [p0]+
+    ld r4, [p1 + 1]
+    sti_p r4, [p0]+
+    ldi r4, #$00            ; writing 0 to STAT clears nothing
+    st r4, [p1 + 5]
+    ld r4, [p1 + 5]
+    sti_p r4, [p0]+
+    ldi r4, #$FF            ; W1C
+    st r4, [p1 + 5]
+    ld r4, [p1 + 5]
+    sti_p r4, [p0]+
+    ; d. auto-reload at each prescale: count polls between expiries (3 expiries each) -> $0400
+    ldi r0, #$04
+    ldi r1, #$00
+    ldi r4, #$A0            ; enable + auto-reload, /1
+    stz r4, $30
+    ldi r4, #50
+    stz r4, $31
+    ldi r2, #(d_run >> 8)
+    ldi r3, #(d_run & $FF)
+    call p1
+    ldi r4, #$A1            ; /8
+    stz r4, $30
+    ldi r4, #12
+    stz r4, $31
+    ldi r2, #(d_run >> 8)
+    ldi r3, #(d_run & $FF)
+    call p1
+    ldi r4, #$A2            ; /64
+    stz r4, $30
+    ldi r4, #3
+    stz r4, $31
+    ldi r2, #(d_run >> 8)
+    ldi r3, #(d_run & $FF)
+    call p1
+    ldi r4, #$A3            ; /1024
+    stz r4, $30
+    ldi r4, #1
+    stz r4, $31
+    ldi r2, #(d_run >> 8)
+    ldi r3, #(d_run & $FF)
+    call p1
+    ; e. stop mid-count keeps the counter; enabling again reloads it; enabling while running does not -> $0500
+    ldi r0, #$05
+    ldi r1, #$00
+    ldi r2, #$80
+    ldi r3, #$90
+    ldi r4, #$00
+    st r4, [p1 + 2]
+    ldi r4, #$02
+    st r4, [p1 + 3]         ; reload $0200
+    ldi r4, #$81            ; one-shot /8
+    st r4, [p1 + 4]
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    ldi r4, #$01            ; stop
+    st r4, [p1 + 4]
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    ld r4, [p1 + 1]
+    sti_p r4, [p0]+
+    nop
+    nop
+    ld r4, [p1 + 0]         ; unchanged while stopped
+    sti_p r4, [p0]+
+    ldi r4, #$80            ; enable again /1: reloads $0200
+    st r4, [p1 + 4]
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    ld r4, [p1 + 1]
+    sti_p r4, [p0]+
+    ldi r4, #$10
+    st r4, [p1 + 2]         ; new reload while running
+    ldi r4, #$00
+    st r4, [p1 + 3]
+    ldi r4, #$A0            ; write with enable still set: no reload, now auto-reload
+    st r4, [p1 + 4]
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    ld r4, [p1 + 1]
+    sti_p r4, [p0]+
+    ldi r4, #$00
+    st r4, [p1 + 4]
+    ; f. reload 0 = 65536 ticks: one-shot /1, count polls until expired (16-bit count in r5:r6) -> $0600
+    ldi r4, #$01
+    st r4, [p1 + 5]         ; clear the flag
+    ldi r4, #0
+    st r4, [p1 + 2]
+    st r4, [p1 + 3]
+    ldi r5, #0
+    ldi r6, #0
+    ldi r4, #$80
+    st r4, [p1 + 4]
+    ld r4, [p1 + 1]         ; $FF just after the start
+    stz r4, $40
+f_loop:
+    addi r6, #1
+    bcc f_nc
+    addi r5, #1
+f_nc:
+    ld r4, [p1 + 5]
+    andi r4, #1
+    beq f_loop
+    ldi r0, #$06
+    ldi r1, #$00
+    sti_p r5, [p0]+
+    sti_p r6, [p0]+
+    ldz r4, $40
+    sti_p r4, [p0]+
+    ldi r4, #$01
+    st r4, [p1 + 5]
+    ; g. interrupts: auto-reload /64, reload 5, IRQ on; the handler logs CAUSE and STAT and clears both -> $0700
+    ldi r4, #5
+    st r4, [p1 + 2]
+    ldi r4, #0
+    st r4, [p1 + 3]
+    stz r4, $10
+    ldi r4, #$07
+    stz r4, $20             ; ISR log pointer, high byte
+    ldi r4, #$00
+    stz r4, $21
+    ldi r2, #$80
+    ldi r3, #$86
+    ldi r4, #$FF
+    st r4, [p1 + 0]         ; clear every cause bit
+    ldi r3, #$90
+    ldi r4, #$E2            ; enable, IRQ, auto-reload, /64
+    st r4, [p1 + 4]
+    sei
+g_idle:
+    wai
+    ldz r4, $10
+    cmpi r4, #8
+    bcc g_idle
+    cli
+    ; one-shot with IRQ: one interrupt, then quiet
+    ldi r2, #$80
+    ldi r3, #$90
+    ldi r4, #$C1            ; enable, IRQ, one-shot, /8
+    st r4, [p1 + 4]
+    sei
+g_idle2:
+    wai
+    ldz r4, $10
+    cmpi r4, #9
+    bcc g_idle2
+    ldi r6, #0              ; nothing more arrives
+g_wait:
+    subi r6, #1
+    bne g_wait
+    cli
+    ldz r4, $10
+    stz r4, $11
+    ; h. the IRQ enable bit alone does not interrupt while masked, but the cause latch still sets
+    ldi r2, #$80
+    ldi r3, #$86
+    ldi r4, #$FF
+    st r4, [p1 + 0]
+    ldi r3, #$90
+    ldi r4, #3
+    st r4, [p1 + 2]
+    ldi r4, #$C0            ; enable, IRQ, one-shot, /1
+    st r4, [p1 + 4]
+    nop
+    nop
+    nop
+    ldi r3, #$86
+    ld r4, [p1 + 0]
+    stz r4, $12
+    hlt
+
+; d_run: zp $30 = CTRL value, $31 = reload low; logs the number of polls between each of 3 expiries (8-bit) at p0
+d_run:
+    ldi r2, #$80
+    ldi r3, #$90
+    ldz r4, $31
+    ldz r5, $30
+    st r4, [p1 + 2]
+    ldi r4, #0
+    st r4, [p1 + 3]
+    ldi r4, #$01
+    st r4, [p1 + 5]
+    st r5, [p1 + 4]
+    ldi r5, #3
+d_exp:
+    ldi r6, #0
+d_poll:
+    addi r6, #1
+    ld r4, [p1 + 5]
+    andi r4, #1
+    beq d_poll
+    ldi r4, #$01
+    st r4, [p1 + 5]
+    sti_p r6, [p0]+
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    subi r5, #1
+    bne d_exp
+    ldi r4, #$00
+    st r4, [p1 + 4]
+    ret
+
+isr:
+    push r0
+    push r1
+    push r2
+    push r3
+    push r4
+    ldz r0, $20
+    ldz r1, $21
+    ldi r2, #$80
+    ldi r3, #$86
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    ldi r3, #$95
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    ldi r3, #$90
+    ld r4, [p1 + 0]
+    sti_p r4, [p0]+
+    ldi r4, #$01
+    st r4, [p1 + 5]         ; clear the timer flag
+    ldi r3, #$86
+    ldi r4, #$10
+    st r4, [p1 + 0]         ; clear the cause bit
+    stz r0, $20
+    stz r1, $21
+    ldz r4, $10
+    addi r4, #1
+    stz r4, $10
+    pop r4
+    pop r3
+    pop r2
+    pop r1
+    pop r0
+    reti
+
+.org $FFFE
+.word isr

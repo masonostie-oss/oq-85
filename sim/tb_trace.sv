@@ -16,6 +16,8 @@
 //     +trace=<file>     output trace file
 //     +level=<1|2>     2 adds one C line per system cycle
 //     +pad=<hex>        byte the pad hardware shifts in (bit 7 first), default FF
+//     +pad2=<hex> +pad3=<hex> +pad4=<hex>   REV3 16-bit scan: pad 1 shifts in {pad, pad2}, pad 2 (second data line)
+//                       {pad3, pad4}, bit 15 first; defaults 00
 //     +padseq=<file>    scripted pad: one "cycle byte" pair per line (decimal cycle, hex byte), cycles rising; from
 //                       system cycle N on (the N-th ce edge, counted from 0 like the trace) the pad hardware presents
 //                       that byte.  The byte changes in sub 1 of cycle N, away from the ce edge, so the chip sees it
@@ -39,17 +41,20 @@ module tb_trace;
     wire        hsync, vsync, blank_n, pwm_out, pad_clk, link_tx, halted;
     wire [5:0]  pix_out;
     tri0        link_clk;
-    logic       pad_data;
-    logic [7:0] pad_byte;
+    logic       pad_data, pad_data2;
+    logic [7:0] pad_byte, pad_byte2, pad_byte3, pad_byte4;
 
     oq_top dut (.clk(clk), .reset_n(reset_n),
                 .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_we(mem_we), .mem_en(mem_en), .mem_rdata(mem_rdata),
                 .hsync(hsync), .vsync(vsync), .blank_n(blank_n), .pix_out(pix_out), .pwm_out(pwm_out),
-                .pad_clk(pad_clk), .pad_data(pad_data), .link_tx(link_tx), .link_rx(1'b1), .link_clk(link_clk),
+                .pad_clk(pad_clk), .pad_data(pad_data), .pad_data2(pad_data2), .link_tx(link_tx), .link_rx(1'b1), .link_clk(link_clk),
                 .halted(halted));
 
-    // pad hardware: present the bit the chip is about to shift in (bit 7 first)
-    always_comb pad_data = (dut.u_io.pad_bit_cnt != 4'd0) ? pad_byte[dut.u_io.pad_bit_cnt - 4'd1] : 1'b1;
+    // pad hardware: present the bit the chip is about to shift in (16-bit word, bit 15 first)
+    wire [15:0] pad_word  = {pad_byte, pad_byte2};
+    wire [15:0] pad_word2 = {pad_byte3, pad_byte4};
+    always_comb pad_data  = (dut.u_io.pad_bit_cnt != 5'd0) ? pad_word[dut.u_io.pad_bit_cnt - 5'd1]  : 1'b1;
+    always_comb pad_data2 = (dut.u_io.pad_bit_cnt != 5'd0) ? pad_word2[dut.u_io.pad_bit_cnt - 5'd1] : 1'b1;
 
     // memory: 32 KB RAM, 16 KB cart window image at $8000-$BFFF ($FF when no +cart), 16 KB ROM at $C000.
     // The bus answers the PPU's slot exactly like the CPU's, so tiles, map and OAM can live in the cart window.
@@ -180,7 +185,13 @@ module tb_trace;
             $fdisplay(f, "E IO pad=%02X ltx=%02X lrx=%02X lcfg=%02X busy=%0d",
                       dut.u_io.pad_state, dut.u_io.link_tx_reg, dut.u_io.link_rx_reg,
                       {1'b0, dut.u_io.link_cfg}, dut.u_io.link_busy);
+            $fdisplay(f, "E PAD2 s2=%02X s3=%02X s4=%02X", dut.u_io.pad_state2, dut.u_io.pad_state3, dut.u_io.pad_state4);
             $fdisplay(f, "E SYS cause=%02X", {2'b00, dut.u_sys.cause});
+            $fdisplay(f, "E TMR cnt=%04X rel=%04X ctrl=%02X psc=%03X exp=%0d", dut.u_tmr.cnt, dut.u_tmr.reload,
+                      {dut.u_tmr.en, dut.u_tmr.irq_en, dut.u_tmr.auto_rl, 3'b000, dut.u_tmr.psc_sel}, dut.u_tmr.psc,
+                      dut.u_tmr.expired);
+            $fdisplay(f, "E MUL a=%02X b=%02X ctrl=%02X res=%04X acc=%06X", dut.u_mul.op_a, dut.u_mul.op_b,
+                      dut.u_mul.ctrl, dut.u_mul.res, dut.u_mul.acc);
             $fwrite(f, "E PSG");
             for (int i = 0; i < 16; i++) $fwrite(f, " %02X", dut.u_psg.ctrl_reg[i]);
             $fwrite(f, " |");
@@ -198,6 +209,9 @@ module tb_trace;
         if (!$value$plusargs("cycles=%d", maxcyc)) maxcyc = 1000;
         if (!$value$plusargs("level=%d", level))   level = 1;
         if (!$value$plusargs("pad=%h", pad_byte))  pad_byte = 8'hFF;
+        if (!$value$plusargs("pad2=%h", pad_byte2)) pad_byte2 = 8'h00;
+        if (!$value$plusargs("pad3=%h", pad_byte3)) pad_byte3 = 8'h00;
+        if (!$value$plusargs("pad4=%h", pad_byte4)) pad_byte4 = 8'h00;
         if (!$value$plusargs("rom=%s", romf))      begin $display("tb_trace: +rom=<file.hex> required"); $finish; end
         if (!$value$plusargs("trace=%s", tracef))  tracef = "trace_rtl.txt";
         for (int i = 0; i < 16384; i++) rom[i] = 8'h00;

@@ -1,4 +1,5 @@
-; Sprites: 12 on one line (overflow), flips, priority, 8x16, edge positions, x_hi bit.  Data from a ROM table.
+; Sprites: 12 on one line (overflow), flips, priority, 8x16, edge positions, x_hi bit, and the REV3 R3-8 wrap at the
+; left and top edges (X 504-511, Y 248-255; the sprite at y 255 shows its last rows at the top).  Data from a ROM table.
 .include "../oq85_mmio.inc"
 .org $C000
 boot:
@@ -109,11 +110,11 @@ oamtab:
     .byte 60, 60, 25, $00
     .byte 60, 62, 26, $00
     .byte 60, 64, 27, $00
-    .byte 60, 66, 28, $00
+    .byte 60, 249, 28, $10     ; x = 505: R3-8, its last column at x 0
     .byte 70, 70, 29, $00
     .byte 70, 70, 30, $00
     .byte 255, 255, 31, $00
-    .byte 0, 0, 0, $00
+    .byte 250, 252, 0, $10     ; x = 508, y = 250: R3-8 corner, the bottom-right part at the top-left
 .include "noise.inc"
 .org $FFFE
 .word boot

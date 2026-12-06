@@ -1,15 +1,15 @@
-// Sprites at the four screen edges (W2 finding): today a sprite cannot hang off the left or top edge.
-// X is 9 bits and Y 8 bits, but the PPU compares without wrapping: x = 508 does not show its right 4 pixels at x 0-3 and
-// y = 252 does not show its bottom 4 rows at lines 0-3, so a sprite pops in at the left and top instead of sliding in.
-// The right and bottom edges clip as expected.  tools/test_hwdemo.py runs this on the RTL and the emulator.
+// Sprites at the four screen edges (W2 finding 1, REV3 R3-8, decision 33).  The PPU compares sprite X modulo 512 and Y
+// modulo 256, so x = 508 shows its right 4 pixels at x 0-3 and y = 252 its bottom 4 rows at lines 0-3: a sprite slides
+// in at the left and top edges.  (Before R3-8 neither showed and sprites popped in.)  The right and bottom edges clip.
+// tools/test_hwdemo.py runs this on the RTL and the emulator.
 include "../../lang/oq85_kit.owsc";
 mmio_write(R_CTRL, 0);
 dma_fill(0, $60, 0, $20, 0);
 dma_fill(0, $70, 0, $08, 0);
 dma_fill($DD, $60, $20, 0, 32);     // tile 1: solid colour 13
 hide_sprites();
-set_sprite(0, 252, 50, 1, A_XHI);   // x = 508: 4 pixels should show at x 0-3 if X wrapped
-set_sprite(1, 100, 252, 1, 0);      // y = 252: rows 4-7 would show at lines 0-3 if Y wrapped
+set_sprite(0, 252, 50, 1, A_XHI);   // x = 508: its right 4 pixels show at x 0-3
+set_sprite(1, 100, 252, 1, 0);      // y = 252: rows 4-7 show at lines 0-3
 set_sprite(2, 140, 196, 1, 0);      // y = 196: rows 0-3 at lines 196-199 (bottom edge)
 set_sprite(3, 140, 60, 1, A_XHI);   // x = 396: 4 pixels at x 396-399 (right edge)
 ppu_init(CTRL_ON | CTRL_BG | CTRL_SPR, $60, $70, $78);
