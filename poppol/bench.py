@@ -103,6 +103,9 @@ def main() -> None:
     req_cyc, ok = K.run_requant(64, REQ_SHIFT)
     assert ok
     req = req_cyc / 64
+    sat_cyc, ok2 = K.run_requant_sat(64, REQ_SHIFT)
+    assert ok2
+    req_sat = sat_cyc / 64
     # the remap packing (DECISIONS 25 as written) against the base-3 packing, one shape
     rb = K.run_ternary(48, 144, 4, "base3")
     rr = K.run_ternary(48, 144, 4, "remap")
@@ -116,7 +119,8 @@ def main() -> None:
     p(f"| ternary, 4 trits per byte, 2-bit packing + remap table | 48 x 144 | {rr.per_weight_rows:.2f} | {rr.per_weight_all:.2f} | {rr.ok} |")
     i8 = K.run_int8acc(48, 144)
     p(f"| int8, MAC accumulate | 48 x 144 | {i8.per_weight_rows:.2f} | {i8.per_weight_all:.2f} | {i8.ok} |")
-    p(f"| requant 16-bit to int8, shift {REQ_SHIFT}, saturate | 64 values | {req:.1f} per value | | {ok} |")
+    p(f"| requant 16-bit to int8, shift {REQ_SHIFT}, saturate, in software | 64 values | {req:.1f} per value | | {ok} |")
+    p(f"| requant through ACC_SAT (decision 31) | 64 values | {req_sat:.1f} per value | | {ok2} |")
     p()
     p(f"Table build (ternary, per group of inputs): k=4 (81 entries) {(rb.build_cycles) / 12:.0f} cycles, "
       f"shared by every row that reads the same input.")
@@ -158,6 +162,8 @@ def main() -> None:
         assert aok and aok2
         glue_full = glue_estimate(m, req, m.ctx)
         glue_half = glue_estimate(m, req, m.ctx // 2)
+        sat_full = glue_estimate(m, req_sat, m.ctx)
+        sat_half = glue_estimate(m, req_sat, m.ctx // 2)
         p(f"Attention dot products per layer (measured, int8 + accumulate): {att_full:,} cycles at {m.ctx} tokens of context, "
           f"{att_half:,} at {m.ctx // 2}. Other per-layer work (estimate, requant measured at {req:.0f} cycles per value): "
           f"{glue_full:,} at {m.ctx}, {glue_half:,} at {m.ctx // 2}. Head extras (estimate): {head_extra(m):,}.")
@@ -167,15 +173,19 @@ def main() -> None:
         p()
         p("| Plan | Reply token, context full | Reply token, context half | Prompt token (no head), context half |")
         p("|---|---|---|---|")
-        plans = [("ternary, k=4 everywhere (RAM ignored)", tern_k4, th.cycles),
-                 ("ternary, tables within 4 KB", tern_best, th.cycles),
-                 ("int8 + accumulate", i8_layer, ih.cycles)]
-        for label, layer_mm, head_mm in plans:
+        plans = [("ternary, k=4 everywhere (RAM ignored)", tern_k4, th.cycles, False),
+                 ("ternary, tables within 4 KB", tern_best, th.cycles, False),
+                 ("int8 + accumulate", i8_layer, ih.cycles, False),
+                 ("**chosen:** ternary, tables within 4 KB, requant through ACC_SAT", tern_best, th.cycles, True),
+                 ("int8 + accumulate, requant through ACC_SAT", i8_layer, ih.cycles, True)]
+        for label, layer_mm, head_mm, sat in plans:
+            gf, gh = (sat_full, sat_half) if sat else (glue_full, glue_half)
+
             def tok(att: int, glue: int, head: bool) -> int:
                 return m.layers * (layer_mm + att + glue) + ((head_mm + head_extra(m)) if head else 0)
-            full = tok(att_full, glue_full, True)
-            half = tok(att_half, glue_half, True)
-            prompt = tok(att_half, glue_half, False)
+            full = tok(att_full, gf, True)
+            half = tok(att_half, gh, True)
+            prompt = tok(att_half, gh, False)
             cells = [f"{c:,} cycles = **{K.CLOCK_HZ / c:.2f} tok/s**" for c in (full, half, prompt)]
             p(f"| {label} | " + " | ".join(cells) + " |")
             summary.append((m.name, label, K.CLOCK_HZ / full, K.CLOCK_HZ / half))

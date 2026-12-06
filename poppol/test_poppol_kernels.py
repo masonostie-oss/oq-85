@@ -8,7 +8,8 @@
 - every ternary layout (k = 2, 3, 4; base-3 and remap packing) builds correct tables and correct sums, at full
   activation range and with input widths that leave a partial group;
 - int8 with MAC accumulate gives exact 24-bit sums, including the worst case (128 terms of -128 x -128);
-- requant shifts and saturates;
+- requant shifts and saturates, in software and through ACC_SAT (decision 31);
+- a multiplier up to 3 cycles slow is invisible to software (decision 32);
 - the row loops cost what the README says (ternary 18 + 3 per page per group, int8 14 per MAC), independent of data.
 """
 
@@ -76,8 +77,10 @@ reset:
     stz r6, $23
     ld r6, [p2+7]
     stz r6, $24
-    ld r6, [p2+8]
+    ld r6, [p2+9]
     stz r6, $25             ; reserved reads 0
+    ld r6, [p2+8]
+    stz r6, $26             ; ACC_SAT of $80000B, S = 0: -128
     hlt
 .org $FFFE
 .word reset
@@ -88,7 +91,8 @@ reset:
     check(e.mem[0x20] == 3, "multiplier: ACC_CLR reads back 0")
     check(e.mem[0x21] == 12, "multiplier: accumulate two products after clear")
     check(bytes(e.mem[0x22:0x25]) == bytes((0x0B, 0x00, 0x80)), "multiplier: written ACC plus products wraps at 24 bits")
-    check(e.mem[0x25] == 0, "multiplier: reserved register reads 0")
+    check(e.mem[0x25] == 0, "multiplier: reserved register $80A9 reads 0")
+    check(e.mem[0x26] == 0x80, "multiplier: ACC_SAT saturates a large negative sum to -128")
 
 
 def ternary() -> None:
@@ -120,6 +124,19 @@ def requant() -> None:
         check(ok, f"requant shift {s}: values and both clamps exact")
 
 
+def mul_rev3_additions() -> None:
+    for lat in (0, 1, 2, 3):
+        check(K.probe_latency(lat) and K.run_int8acc(48, 5, latency=lat, seed=lat).ok,
+              f"multiplier latency {lat}: the tightest read-after-write and back-to-back sequences still see every product")
+    check(not K.probe_latency(4), "multiplier latency 4: software can tell (so the limit is 3; decision 32 specifies 2)")
+    for sh in (0, 3, 6):
+        cyc, ok = K.run_requant_sat(32, sh, seed=sh)
+        check(ok, f"ACC_SAT requant shift {sh}: values and both clamps exact")
+    check(K.run_int8acc(48, 20, seed=4, sat_shift=6).ok, "int8 + accumulate with the ACC_SAT read per row: saturated int8 outputs exact")
+    cyc, _ = K.run_requant_sat(64, 3)
+    check(cyc / 64 < 27, f"ACC_SAT requant: {cyc / 64:.1f} cycles per value")
+
+
 def costs() -> None:
     a, b = K.run_ternary(48, 10, seed=1), K.run_ternary(48, 10, seed=9)
     c = K.run_ternary(48, 11, seed=1)
@@ -140,6 +157,7 @@ def main() -> None:
     ternary()
     int8acc()
     requant()
+    mul_rev3_additions()
     costs()
     print()
     print("ALL PASS" if not FAILS else f"FAILED: {len(FAILS)}")

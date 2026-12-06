@@ -10,6 +10,7 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 ## Changes since this list was written (all LOCKED, see `DECISIONS.md`)
 - **R3-4 SPI cancelled.** The real-time clock is a bus-attached chip (MC146818 style) behind the board mapper. `SYS_CAPS` bit 4 and `SYS_IRQ_CAUSE` bit 5 are reserved (the spec JSON no longer lists them; `oq_sys.sv` keeps the 6-bit latch with bit 5 unused).
 - **R3-3 gains MAC accumulate** (24-bit accumulator; `MUL_CTRL` bits ACC_EN and ACC_CLR; ACC_L/M/H at $80A5-$80A7; `SYS_CAPS` bit 5). Full register table in `DECISIONS.md` section 2.
+- **R3-3 gains ACC_SAT (2026-12-06, decision 31):** `MUL_CTRL` bits 7:3 = shift S, `ACC_SAT` $80A8 RO = accumulator >> S saturated to a signed byte. Results may take up to 2 cycles (decision 32).
 - **New: `PAD_STATE2` ($8041)** (16-bit pad scan: bit 0 OWL button, bits 1 to 4 L, R, X, Y) and **`PAD_STATE3` ($8042)** (second controller, read in the same scan, on one of the freed SPI pins as a second pad data line).
 - Sprite palettes stay shared (decision 3); no second tile layer and no extra sprites in REV3 (decisions 9 and 10).
 - Pin count after REV3: 52 + 1 = 53 of 56 (the RTL's `oq_top` has exactly 52 today).
@@ -59,8 +60,8 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 - Note (Review F8): a timer-driven music player would jitter LYC raster effects (one maskable IRQ); drive music from a VBlank tick.
 
 ## R3-3 Multiplier ($80A0-$80AF)
-- `MUL_A` $80A0, `MUL_B` $80A1 RW. `MUL_CTRL` $80A2 bit0 signed, bit1 ACC_EN, bit2 ACC_CLR. `MUL_RES_L/H` $80A3/A4 RO. `ACC_L/M/H` $80A5-$80A7 RW.
-- Result is registered and valid one system cycle after the last write. Every instruction takes at least 3 cycles, so a read is always ready.
+- `MUL_A` $80A0, `MUL_B` $80A1 RW. `MUL_CTRL` $80A2 bit0 signed, bit1 ACC_EN, bit2 ACC_CLR, bits 7:3 ACC_SAT shift. `MUL_RES_L/H` $80A3/A4 RO. `ACC_L/M/H` $80A5-$80A7 RW. `ACC_SAT` $80A8 RO.
+- Results are valid no later than 2 system cycles after the `MUL_B` write (decision 32). The CPU's earliest read or next operand write is 3 cycles after the store, measured with the PopPol kernels, so the block may be pipelined.
 - Full rules: `DECISIONS.md` section 2.
 
 ## ~~R3-4 SPI storage port ($80B0-$80BF)~~ CANCELLED
