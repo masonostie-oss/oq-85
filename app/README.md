@@ -1,0 +1,51 @@
+# OQ 85 for Windows
+
+OQ85.exe is a Station 85 / Pocket 85 on your computer. It runs the same cycle-exact emulator the project tests
+against the chip design, so what you see is what the real chip would do.
+
+## Start it
+1. Unzip `OQ85-windows.zip` anywhere (Desktop is fine).
+2. Double-click **OQ85.exe**.
+   * Windows may say "Windows protected your PC" because the program isn't signed. Click **More info**, then
+     **Run anyway**. It only asks the first time.
+3. Pick **Station 85** or **Pocket 85**, then click **Power on**. You get the OQ System self-test, the OWL logo
+   and chime, then OWL. The first time, OWL asks you to press A (first-run setup comes in a later version).
+
+## Put in what we send you
+| We send you | What to do |
+|---|---|
+| a game cart (`.owp`) | **Game cart: Choose...**, pick it, then **Power on**. Or drag the file onto OQ85.exe. |
+| a board ROM with OWL (`board_rom.bin`) | **Board ROM (OWL): Choose...**, pick it. **Built-in** goes back to the one inside the app. |
+| a system ROM (`sysrom.bin`) | **System ROM: Choose...**, pick it. **Built-in** goes back to the one inside the app. |
+| a program image (`.img`) | **Open a program file...** It runs straight on the chip, no OS (like Ten 85 and the hardware demo). |
+| a new OQ85.exe | Replace the old one. Your memory card and saves stay where they are. |
+
+The app remembers what you picked last time. **Station 85** has two slots (memory card on the side, cart on top).
+**Pocket 85** has one: if you choose a cart, it goes in that slot and the memory card stays out.
+
+## Keys
+| Pad | Keyboard |
+|---|---|
+| D-pad | Arrow keys or W A S D |
+| A / B | Z / X (or J / K) |
+| Start / Select | Enter (or Space) / Shift |
+| L / R | Q / E |
+| X / Y | C / V |
+| OWL button | O |
+| Fast forward | Tab |
+| Sound on / off | M |
+| Reset switch | R |
+| Save a picture | F12 |
+| Stop | Esc, or close the window |
+
+## Where your things go
+`Documents\OQ 85\`: the memory card (`memory_card.owc`), cart saves (`saves\`), the clock's settings and device RAM
+(like the battery in the machine), pictures (`pictures\`), recorded sound (`sound\`).
+
+## Good to know
+* **Speed and sound.** It runs at the chip's real speed, 60 frames a second, with live sound. The fast core is a C
+  copy of the reference emulator, checked against it cycle for cycle (every instruction, bus write, frame and the
+  sound). Tab fast-forwards, M mutes.
+* Tick "Also record the sound to a .wav file" to save the sound to `Documents\OQ 85\sound\` when you stop.
+* The clock starts from your computer's time.
+* If something goes wrong, the details are in `Documents\OQ 85\last_error.txt`.
