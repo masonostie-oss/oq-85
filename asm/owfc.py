@@ -3,6 +3,7 @@
 
 Directives: .org  .byte  .word  .equ NAME value  .include "file"  .incbin "file"
             .asciz "TEXT"  (the text's bytes then a 0; \" and \\ inside the quotes)
+            .assert_le A, B, "message"  (stop with the message unless A <= B; takes no space; used for placement)
 Pseudo-instruction: jra target  (short branch if in range, else a 6-byte long jump through r2:r3)
 All opcode, branch, SYS and MMIO numbers come from spec/oq85_spec.json (via tools/oq85_spec_gen.py).
 """
@@ -424,6 +425,8 @@ def _size_of_line(mnem: str, ops: list[str], line_no: int, long_jra: set[int], b
         return len(_asciz(ops, line_no))
     if mnem == "jra":
         return 6 if line_no in long_jra else 2
+    if mnem == ".assert_le":
+        return 0
     return 2
 
 
@@ -493,7 +496,7 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None,
                 if name.lower() in labels:
                     raise AssemblyError(f"Line {line_no}: '{name}' defined twice")
                 labels[name.lower()] = parse_number(expr, labels, line_no)
-            elif mnem.startswith(".") and mnem not in (".byte", ".word", ".incbin", ".asciz"):
+            elif mnem.startswith(".") and mnem not in (".byte", ".word", ".incbin", ".asciz", ".assert_le"):
                 raise AssemblyError(f"Line {line_no}: unknown directive '{mnem}'")
             else:
                 pc += _size_of_line(mnem, ops, line_no, long_jra, base_dir)
@@ -546,6 +549,13 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None,
                 put(pc, w & 0xFF, line_no)
                 put(pc + 1, w >> 8, line_no)
                 pc += 2
+        elif mnem == ".assert_le":
+            if len(ops) < 2:
+                raise AssemblyError(f"Line {line_no}: .assert_le expects A, B and an optional message")
+            a, b = parse_number(ops[0], labels, line_no), parse_number(ops[1], labels, line_no)
+            if a > b:
+                msg = ", ".join(ops[2:]).strip().strip('"') or f"{ops[0]} <= {ops[1]}"
+                raise AssemblyError(f"Line {line_no}: {msg} (${a:04X} > ${b:04X})")
         elif mnem == ".asciz":
             for b in _asciz(ops, line_no):
                 put(pc, b, line_no)

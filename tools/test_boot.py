@@ -66,15 +66,7 @@ def owl_rom(code: bytes | None = None, ptype: int = 2, pages: int = 16) -> bytea
 
 def settings(flags=0x01, good=True) -> bytes:
     """The clock chip's 64 registers with valid device settings in $0E-$2D."""
-    r = bytearray(OB.rtc_regs())
-    s = bytearray(32)
-    s[0], s[1], s[2], s[3], s[5] = ord("O"), 0, flags, 5, 0x3D
-    c = owp.fletcher16(s, 0, 30)
-    s[30], s[31] = c & 0xFF, c >> 8
-    if not good:
-        s[7] ^= 1
-    r[0x0E:0x2E] = s
-    return bytes(r)
+    return OB.rtc_with_settings(flags, good)
 
 
 def board(kind="station", brom=None, side="card", pins=None, rtc=None):
@@ -160,10 +152,10 @@ def test_image():
     check("font.inc is what tools/gen_sysfont.py writes", r.returncode == 0, r.stdout.strip())
     check("the image is 16 KB and $FFF0 holds the Fletcher-16 of $C000-$FFDF",
           len(ROM) == 0x4000 and struct.unpack_from("<H", ROM, 0x3FF0)[0] == owp.fletcher16(ROM, 0, 0x3FE0))
-    check("$C000 is a long jump to boot, $C006 the version 0.1",
+    check("$C000 is a long jump to boot, $C006 the version 0.2",
           ROM[0:6] == bytes(owfc.assemble(f".org $C000\nldi r2, #{LABELS['boot'] >> 8}\nldi r3, #{LABELS['boot'] & 255}\njmp p1"))
-          and ROM[6:8] == b"\x00\x01")
-    want = {0: None, 1: "fletch", 2: "puts", 3: "font_load", 4: "sys_error", 5: "card_check"}
+          and ROM[6:8] == b"\x00\x02")
+    want = {0: None, 1: "fletch", 2: "puts", 3: "font_load", 4: "sys_error", 5: "card_check", 6: "sys_launch"}
     bad = []
     for n in range(64):
         a = 8 * n + 8
@@ -173,7 +165,7 @@ def test_image():
         exp = bytes(owfc.assemble(f".org $C000\nldi r2, #{tgt >> 8}\nldi r3, #{tgt & 255}\njmp p1\nnop"))
         if ROM[a:a + 8] != exp:
             bad.append(n)
-    check("jump table: 64 entries of 8 bytes from $C008; 1-5 reach their routines, 6-63 reach E9", not bad, str(bad))
+    check("jump table: 64 entries of 8 bytes from $C008; 1-6 reach their routines, 7-63 reach E9", not bad, str(bad))
     check("the interrupt vector at $FFFE points at irq_stub",
           struct.unpack_from("<H", ROM, 0x3FFE)[0] == LABELS["irq_stub"])
     check("$FFE0-$FFEF (the mapper's registers) are 0 in the ROM, so MAP_ID reads 0 with no mapper",
@@ -199,8 +191,8 @@ def test_good_boot():
     check("station: flags = cold boot, board ROM good, side and top present; settings invalid (the test clock's RAM "
           "is a pattern), no option, OWL sees the same flags",
           r.bi(1) == 0x1D and r.bi(4) == 0 and r.m[0x33] == 0x1D, f"{r.bi(1):02X}")
-    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.1",
-          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x01")
+    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.2",
+          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x02")
     check("station: board ROM record: present, both headers, bank 0 checksum; kind 1, entry $8100, slot B page 1, "
           "type 2, 8 banks", card(r, 0) == [0x0F, 1, 0x00, 0x81, 1, 2, 8, 0], str(card(r, 0)))
     check("station: side card record: a memory card (kind 2, 4 banks), no program",
@@ -296,7 +288,7 @@ def beeps_match(got: list[int], want: list[int]) -> bool:
 def err_checks(r: Run, code: int, line1: str, beeps: list[int], label: str, stops: bool = True):
     check(f"{label}: error screen 'OQ SYSTEM', 'ERROR E{code}', '{line1}', the footer; dark red background",
           r.text(2, 2, 9) == "OQ SYSTEM" and r.text(5, 2) == f"ERROR E{code}" and r.text(7, 2) == line1 and
-          r.text(23, 2) == "OQ SYSTEM ROM V0.1" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
+          r.text(23, 2) == "OQ SYSTEM ROM V0.2" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
           f"{r.text(5, 2)!r} {r.text(7, 2)!r}")
     check(f"{label}: beep code {beeps} (frames), then the ROM " + ("stops" if stops else "waits"),
           beeps_match(r.beeps(), beeps) and r.e.halted == stops, str(r.beeps()))

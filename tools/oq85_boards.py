@@ -47,6 +47,21 @@ def rtc_regs(sec=0, minute=30, hour=9, dow=1, date=6, month=12, year=26) -> byte
     return bytes(r)
 
 
+def rtc_with_settings(flags: int = 0x01, good: bool = True, **time) -> bytes:
+    """The clock chip's 64 registers with valid device settings in battery RAM $0E-$2D (layout in
+    owl/sysrom/sysram.inc): 'O', version 0, flags ([0] setup done [1] logo off [2] chime off [3] 12-hour clock),
+    volume 5, accent $3D, the Fletcher-16.  good=False spoils the checksum."""
+    r = bytearray(rtc_regs(**time))
+    s = bytearray(32)
+    s[0], s[1], s[2], s[3], s[5] = ord("O"), 0, flags, 5, 0x3D
+    c = owp.fletcher16(s, 0, 30)
+    s[30], s[31] = c & 0xFF, c >> 8
+    if not good:
+        s[7] ^= 1
+    r[0x0E:0x2E] = s
+    return bytes(r)
+
+
 @dataclass
 class BoardSpec:
     brom: bytearray

@@ -52,3 +52,7 @@ echo "--- Link with two chips: slave mode on RTL and emulator, the contract's li
 python3 tools/test_link.py | grep -E "FAIL|ALL PASS|FAILED|info:"
 echo "--- OWOS 85 boot ROM: every boot path and every error (E1-E4, E9) on the emulator; the good boot, E2, E3 and E4 on the RTL"
 python3 tools/test_boot.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- OWL in board ROM (thin slice): logo and chime, every boot decision, the launcher, Ten 85 and a cart started; RTL = emulator"
+python3 tools/test_owl.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- OWSC 1.0 language (every operator at every width vs Python, pointers, structs, modules, port check of every program, last so that the generated files exist)"
+python3 tools/test_owsc.py | grep -E "FAIL|ALL PASS|failure"

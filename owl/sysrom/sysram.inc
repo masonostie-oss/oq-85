@@ -10,6 +10,11 @@
 .equ Z_CART     $04     ; a source holding a good game program (2 top, 1 side), 0 = none (E4 offers it)
 .equ Z_T0       $05
 .equ Z_T1       $06
+.equ Z_BASE     $07     ; card_check: base bank of the program being checked (0 for a card's own header)
+.equ Z_RECI     $08     ; card_check: which BI_CARD record to fill (0-2 = the source, 3 = sys_launch)
+.equ Z_ENTL     $09     ; sys_launch: entry address and slot B page of the program being started
+.equ Z_ENTH     $0A
+.equ Z_BPG      $0B
 
 ; ---- the boot info block, $0200-$025F: what the boot ROM found, for OWL (board ROM) to act on -------------------
 .equ BI         $0200
@@ -27,7 +32,8 @@
 .equ BI_CYC     $020D   ; reserved
 .equ BI_SET     $0210   ; 32 bytes: copy of the clock chip's settings (registers $0E-$2D), valid when BI_FLAGS bit 1
 .equ BI_WARM    $0230   ; 4 bytes: "OWL" + $85, written just before the hand-off; found at reset = warm boot
-.equ BI_CARD    $0240   ; 3 records of 8 bytes: source 0 board ROM ($0240), 1 side card ($0248), 2 top card ($0250)
+.equ BI_CARD    $0240   ; 4 records of 8 bytes: source 0 board ROM ($0240), 1 side card ($0248), 2 top card ($0250),
+                        ; 3 the program sys_launch checked last ($0258)
                         ;   +0 result: [0] present [1] card header good (OWCD, chip $85, checksum)
                         ;              [2] program header good (OWP, chip $85, checksum)  [3] bank 0 checksum good
                         ;   +1 kind (card header $05)  +2 entry low  +3 entry high  +4 slot B page at start

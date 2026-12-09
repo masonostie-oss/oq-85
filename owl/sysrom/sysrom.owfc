@@ -1,4 +1,4 @@
-; OWOS 85 system ROM, version 0.1: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; OWOS 85 system ROM, version 0.2: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
@@ -14,7 +14,7 @@
 .include "../../asm/oq85_mmio.inc"
 .include "sysram.inc"
 .equ ROM_MAJOR 0
-.equ ROM_MINOR 1
+.equ ROM_MINOR 2
 
 .org $C000
 reset:
@@ -55,9 +55,9 @@ reset:
     ldi r3, #(card_check & $FF)
     jmp p1
     nop
-;  6 $C038 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
+;  6 $C038 sys_launch
+    ldi r2, #(sys_launch >> 8)
+    ldi r3, #(sys_launch & $FF)
     jmp p1
     nop
 ;  7 $C040 (not in this ROM: error E9)
@@ -838,6 +838,41 @@ owl_start:
 ; Z_CART = its source.  The contract's launch sequence: both slots on the source, base 0, slot A page 0, slot B the
 ; header's page; program RAM cleared; the stack reset; the entry called.  A program that returns ends here.
 cart_start:
+    ldz r4, Z_CART
+    ldi r5, #0
+    ldi r2, #(sys_launch >> 8)
+    ldi r3, #(sys_launch & $FF)
+    call p1
+    hlt                             ; refused (cannot happen: the card was checked at boot)
+
+; sys_launch (jump table 6): r4 = source (0 board ROM, 1 side, 2 top, 3 device RAM), r5 = the program's first bank
+; there.  Checks its card and program headers (BI_CARD record 3), then the contract's launch sequence: program RAM
+; ($0030-$00EF, $0E00-$7FFF) cleared, both slots on the source at that base, slot A page 0, slot B the header's page,
+; a fresh stack, and a call to the entry address.  Refused: returns r4 = the result bits ([2] program header good is
+; missing) with slot A back on board ROM page 0.  A program that returns goes back to OWL if board ROM is good, else
+; the ROM stops.
+sys_launch:
+    stz r5, Z_BASE
+    ldi r6, #3
+    stz r6, Z_RECI
+    ldi r2, #(cc_core >> 8)
+    ldi r3, #(cc_core & $FF)
+    call p1
+    mov r6, r4
+    andi r6, #$06
+    cmpi r6, #$06
+    beq sl_ok
+    ret
+sl_ok:
+    ldi r2, #(rec_p0 >> 8)
+    ldi r3, #(rec_p0 & $FF)
+    call p1
+    ld r6, [p0 + 2]
+    stz r6, Z_ENTL
+    ld r6, [p0 + 3]
+    stz r6, Z_ENTH
+    ld r6, [p0 + 4]
+    stz r6, Z_BPG
     ldi r0, #$80
     ldi r1, #$00
     ldi r6, #0
@@ -866,27 +901,30 @@ cart_start:
     st r6, [p1 + 5]                 ; $0E00-$7FFF
     ldi r6, #$82
     st r6, [p1 + 6]
-    ldz r4, Z_CART
-    stz r4, Z_SRC
-    ldi r2, #(rec_p0 >> 8)
-    ldi r3, #(rec_p0 & $FF)
-    call p1
     ldi r2, #$FF
     ldi r3, #$E0
-    ldz r6, Z_CART
+    ldz r6, Z_SRC
     st r6, [p1 + 0]
     st r6, [p1 + 3]
-    ldi r6, #0
+    ldz r6, Z_BASE
     st r6, [p1 + 1]
-    st r6, [p1 + 2]
     st r6, [p1 + 4]
+    ldi r6, #0
+    st r6, [p1 + 2]
     st r6, [p1 + 6]
-    ld r6, [p0 + 4]
+    ldz r6, Z_BPG
     st r6, [p1 + 5]
-    ld r5, [p0 + 2]
-    ld r4, [p0 + 3]
+    ldz r5, Z_ENTL
+    ldz r4, Z_ENTH
     ldi r7, #$FF
     call p2
+    ldi r0, #(BI_FLAGS >> 8)        ; the program returned
+    ldi r1, #(BI_FLAGS & $FF)
+    ld r6, [p0 + 0]
+    andi r6, #$04
+    beq sl_halt
+    jra owl_start
+sl_halt:
     hlt
 
 ; ==== errors ==========================================================================================================
@@ -1232,6 +1270,10 @@ fo_z2:
 ; Fills its 8-byte record in BI_CARD; returns the result bits in r4 ([0] present [1] card header [2] program
 ; header).  Leaves slot A on board ROM page 0, SHADOW off.
 card_check:
+    stz r4, Z_RECI
+    ldi r6, #0
+    stz r6, Z_BASE
+cc_core:                            ; Z_RECI and Z_BASE already set (sys_launch)
     stz r4, Z_SRC
     ldi r6, #0
     stz r6, Z_RES
@@ -1266,8 +1308,9 @@ cc_here:
     stz r6, Z_RES
     ldz r6, Z_SRC
     st r6, [p1 + 0]
-    ldi r6, #0
+    ldz r6, Z_BASE
     st r6, [p1 + 1]
+    ldi r6, #0
     st r6, [p1 + 2]
     ldi r6, #$04
     st r6, [p1 + 6]                 ; SHADOW: $8100-$81FF = the page tag
@@ -1391,9 +1434,9 @@ cc_done:
     st r4, [p0 + 0]
     ret
 
-; rec_p0: p0 = the BI_CARD record of source Z_SRC (8 bytes each)
+; rec_p0: p0 = BI_CARD record number Z_RECI (8 bytes each)
 rec_p0:
-    ldz r6, Z_SRC
+    ldz r6, Z_RECI
     shl r6
     shl r6
     shl r6
@@ -1433,7 +1476,7 @@ irq_stub:
 
 ; ==== text ==========================================================================================================
 s_oqsys:    .asciz "OQ SYSTEM"
-s_foot:     .asciz "OQ SYSTEM ROM V0.1"
+s_foot:     .asciz "OQ SYSTEM ROM V0.2"
 s_e1a:      .asciz "RAM TEST FAILED"
 s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
 s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"

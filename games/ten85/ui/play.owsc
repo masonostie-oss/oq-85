@@ -605,7 +605,7 @@ fn run_match() {
 }
 
 // ---- boot ----------------------------------------------------------------------------------
-mmio_write(R_TILE, TILE_HI);
+mmio_write(R_TILE, TILE_AT);      // TILE_AT (_play_cfg.owsc): $A0, the cart window; $40, RAM, in the OWL build
 mmio_write(R_MAP, MAP_HI);
 mmio_write(R_OAM, OAM_HI);
 load_palette();

@@ -50,3 +50,6 @@ demos/hwdemo/tiles.bin
 demos/hwdemo/map.bin
 demos/hwdemo/_hwdemo_art.owsc
 demos/hwdemo/tilesheet.png
+
+# ---- OWL in board ROM: made by tools/gen_owl_art.py and tools/build_owl.py ----
+owl/gen/

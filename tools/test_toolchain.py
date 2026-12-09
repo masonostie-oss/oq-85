@@ -139,11 +139,11 @@ def compile_error(prog):
     return None
 
 
-# expressions are left to right (they were right to left before)
+# subtraction chains are left to right; OWSC 1.0 has operator precedence (+ binds tighter than <<)
 e = orun("let a: u8 = 10 - 3 - 2;\nmem_write($10, a);\nconst K = 20 - 3 - 2;\nmem_write($11, K);\nlet b: u8 = 1;\nmem_write($12, b + 2 << 1 - 1);")
 check("owsc: 10 - 3 - 2 == 5", e.mem[0x10] == 5)
 check("owsc: constant chains are left to right too", e.mem[0x11] == 15)
-check("owsc: 1 + 2 << 1 - 1 == 5 (no precedence: ((1 + 2) << 1) - 1)", e.mem[0x12] == 5)
+check("owsc 1.0: 1 + 2 << 1 - 1 == 3 (precedence: (1 + 2) << (1 - 1))", e.mem[0x12] == 3)
 
 # comments
 e = orun("/* block\ncomment */ let a: u8 = 7; // line\nmem_write($10, a); /* x */\nasm { nop ; } here }\n ldi r4, #9\n stz r4, $11\n };")
@@ -191,7 +191,7 @@ check("owsc: arrays without an address are placed from $0200 and do not overlap"
 check("owsc: array over the stack page is rejected", compile_error("let a: u8[16] @ $01F8;") is not None)
 check("owsc: array into MMIO is rejected", compile_error("let a: u8[16] @ $7FF8;") is not None)
 check("owsc: overlapping arrays are rejected", compile_error("let a: u8[16] @ $0300;\nlet b: u8[16] @ $0308;") is not None)
-check("owsc: array longer than 256 is rejected", compile_error("let a: u8[257];") is not None)
+check("owsc: array longer than 32768 is rejected (1.0 allows up to 32768, with a 16-bit index)", compile_error("let a: u8[32769];") is not None and compile_error("let a: u8[300];") is None)
 
 # ROM data tables and strings
 e = orun('data tbl = [10, 20, 30, $FF];\ndata msg = "AB\\n";\nmem_write($10, tbl[2]);\nmem_write($11, tbl[3]);\nmem_write($12, msg[0] + msg_len);\nmem_write($13, msg[2]);\nlet i: u8 = 3;\nmem_write($14, tbl[i - 3] + tbl_len);')
@@ -317,6 +317,18 @@ with tempfile.TemporaryDirectory() as _d:
                         "--map", str(d / "m.json")], capture_output=True, text=True)
     mp = json.loads((d / "m.json").read_text()) if (d / "m.json").exists() else {}
     check("owsc cli: --map writes the symbol map next to the binary", r.returncode == 0 and "r" in mp.get("vars", {}) and "fa" in mp.get("funcs", []))
+    # ram_base: where automatic arrays start (OWL and programs it starts keep them out of $0200-$0DFF, the OS's RAM)
+    src = 'let ra: u8[4];\nlet rb: u8[300 - 200];\nlet rf: u8[2] @ $0300;\nra[1] = 7;\nrb[0] = 9;\nmem_write($10, ra[1] + rb[0]);\n'
+    t, comp = owsc.compile_program_ex(src, ram_base=0x0E00)
+    e = run(owfc.assemble(t), 30000, pad=0)
+    check("owsc ram_base: automatic arrays start there ($0E00, then $0E04), fixed ones stay put, and the program runs",
+          comp.arrays["ra"].base == 0x0E00 and comp.arrays["rb"].base == 0x0E04 and comp.arrays["rf"].base == 0x0300 and
+          e.mem[0x10] == 16 and e.mem[0x0E01] == 7)
+    t, comp = owsc.compile_program_ex(src)
+    check("owsc ram_base: the default is still $0200", comp.arrays["ra"].base == 0x0200)
+    r = subprocess.run([sys.executable, str(ROOT / "lang" / "owsc.py"), str(d / "main.owsc"), "--ram-base", "0x0E00",
+                        "--bin", "-o", str(d / "m2.bin")], capture_output=True, text=True)
+    check("owsc cli: --ram-base is accepted", r.returncode == 0, )
 check("owsc include: from a plain string it asks for a file on disk",
       compile_error('include "x.owsc";\nlet a: u8 = 1;') is not None)
 

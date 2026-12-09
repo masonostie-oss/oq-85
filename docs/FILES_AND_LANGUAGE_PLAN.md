@@ -15,6 +15,8 @@
 All software on the device is machine code produced by OWFC or OWSC. Data formats are separate: Studio's event blocks compile to small bytecode run by an interpreter inside the engine (a maker-level tool; levels 3 and 4 use OWSC directly), and PopPol's model weights are data. Tools (assembler, compiler, emulator, tests, host engines) are Python and the chip is SystemVerilog; none of that ships on the device.
 
 ## OWSC: from "works for Ten 85" to a proper language (goal: a real language and an eventual "how to code OWSC for dummies" book)
+**2026-12-09: done as OWSC 1.0, grammar frozen (decision 44, `docs/OWSC_REFERENCE.md`).** Precedence, `u16`, multiply/divide, `for`, forward calls, modules and the zero-page options are in; recursion is still out (fixed frames), and error messages got clearer but have no "did you mean" yet. The list below is the history. Next: the guidebooks.
+
 Today: works and is tested, but small. Known gaps, in the order they will probably matter:
 1. ~~**`include`**~~ **done 2026-12-04** (`include "file";`, textual, once-only). Modules with their own names do not exist; every name is global. The **zero-page locals overlay** is done too (locals share bytes by call graph; engine 67 -> 50 of 80). Still to come: operator precedence, `u16` arithmetic, multiply and divide, `for`, forward calls.
 2. **Operator precedence:** today expressions are left to right with no precedence (`a + b << 1` is `(a + b) << 1`). That surprises every newcomer and a book would have to apologise for it. Changing it later breaks existing programs, so decide before the grammar freeze while only Ten 85 and the kit use OWSC.

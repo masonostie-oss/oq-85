@@ -1613,6 +1613,12 @@ def main() -> None:
     ap.add_argument("--window", action="store_true", help="interactive Tk window")
     ap.add_argument("--board", choices=("station", "pocket"), default=None,
                     help="run on the Platform Contract board (mapper, cards, device RAM, clock chip; tools/oq85_boards.py)")
+    ap.add_argument("--brom", type=Path, default=None,
+                    help="with --board (station if not given): this board ROM image instead of the test pattern, e.g. "
+                         "build/owl/board_rom.bin from tools/build_owl.py, run with the system ROM build/owl/sysrom.bin")
+    ap.add_argument("--setup-done", action="store_true",
+                    help="with --board: the clock chip holds valid device settings with setup done (OWL skips its "
+                         "setup notice)")
     ap.add_argument("--trace", type=Path, default=None, help="write an RTL-comparable trace here")
     ap.add_argument("--trace-level", type=int, default=1, help="1 = F/Q/W/P/E lines, 2 = add per-cycle C lines")
     args = ap.parse_args()
@@ -1622,9 +1628,16 @@ def main() -> None:
     emu.pad_in = args.pad & 0xFF
     emu.pad_in2, emu.pad_in3, emu.pad_in4 = args.pad2 & 0xFF, args.pad3 & 0xFF, args.pad4 & 0xFF
     emu.load_rom(rom_bytes, base_addr=args.base)
+    if args.brom and not args.board:
+        args.board = "station"
     if args.board:
         import oq85_boards
-        oq85_boards.build(args.board, rom_bytes, args.base).make().attach(emu)
+        spec = oq85_boards.build(args.board, rom_bytes, args.base)
+        if args.brom:
+            spec.brom = bytearray(args.brom.read_bytes())
+        if args.setup_done:
+            spec.rtc = oq85_boards.rtc_with_settings(0x01)
+        spec.make().attach(emu)
 
     tf = None
     if args.trace:
