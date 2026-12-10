@@ -37,6 +37,9 @@ let lvl: u8[4];                   // setup: each bot's level, 0 easy, 1 medium, 
 data lv_thr = [102, 38, 0];       // the engine's error chance out of 256 for easy, medium, hard
 
 // ---- input ------------------------------------------------------------------------------------
+extern fn sys_exit() @ $C060;    // system ROM 0.4, jump table 11: back to OWL (only in the build OWL starts)
+let owl_hold: u8 = 0;             // frames the OWL button has been held
+
 fn wait_frame() {
     mmio_write(1, 2);
     let wf: u8 = 0;
@@ -45,6 +48,16 @@ fn wait_frame() {
         wf = mmio_read(1) & 2;
     }
     tick += 1;
+    if OWL_EXIT != 0 {            // the contract (decision 49): holding the OWL button leaves the game
+        if (mmio_read(PAD_STATE2) & 1) != 0 {
+            owl_hold += 1;
+            if owl_hold >= 20 {
+                sys_exit();
+            }
+        } else {
+            owl_hold = 0;
+        }
+    }
 }
 
 // wait for a button that was not down when the wait began (a button still held from the last choice does not count, and

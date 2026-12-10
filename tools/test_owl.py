@@ -420,8 +420,8 @@ def test_decisions():
 
     b = Box(board(side=profile_card()), pad=0x10)
     b.until(lambda b: b.ow(1) == 0xA5 or b.in_launcher(), 100)
-    check("A held with a cart: it starts at once, no logo (the top cart's marks)", b.ow(0) == D_CART_NOW and
-          b.ow(5) == 0 and b.ow(4) == 3)
+    check("A held with a cart: it starts at once, no logo (the top cart's marks)", b.ow(0) in (D_CART_NOW, D_BACK) and
+          b.ow(5) == 0 and b.ow(4) == 3 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
 
     b = Box(board("pocket", side="cart"))
     b.until(lambda b: b.ow(1) == 0xA5, 100)
@@ -501,6 +501,20 @@ def test_launcher():
           "Arcade, and the diary says played then back", b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100)
           and b.ow(2) == 5 and b.ow(1) == 0 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E] and
           [x[0] for x in b.diary()[:2]] == [4, 3])
+
+    spec = board(side=profile_card())
+    spec.top = bytearray((OUT / "ten85.owp").read_bytes())
+    spec.top_ram = len(spec.top)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("A")
+    started = b.until(lambda b: b.ow(1) == 0xA5 and 0x8100 <= b.e.pc < 0xC000, 60)
+    b.frames(60)
+    b.e.pad_in2 = 1                                  # hold the OWL button
+    b.frames(30)
+    b.e.pad_in2 = 0
+    check("the Ten 85 cart from Arcade; holding the OWL button leaves it (sys_exit): back in the launcher, no logo",
+          started and b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100) and b.ow(2) == 5)
 
     spec = board(side=profile_card())
     spec.top = bytearray(spec.top)

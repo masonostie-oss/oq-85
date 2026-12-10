@@ -112,6 +112,7 @@ def play_config(seed, timed, pace, levels, players=4, setup=None, sound=True, ow
     lines += [f"const SND = {1 if (pace > 0 and sound) else 0};", f"const J_NOTE = {beat(8, pace)};"]
     lines += [f"const LV{i + 1} = {lv[i]};" for i in range(3)]
     lines.append(f"const TILE_AT = {'$40' if owl else '$A0'};")
+    lines.append(f"const OWL_EXIT = {1 if owl else 0};      // hold the OWL button 20 frames: back to OWL (sys_exit)")
     return "\n".join(lines) + "\n" + (OWL_TILE_COPY if owl else "")
 
 
