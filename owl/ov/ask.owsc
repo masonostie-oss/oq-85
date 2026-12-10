@@ -15,7 +15,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if os.pp_on == 0 {
         print(4, 5, "PopPol is off.");
         print(4, 6, "You can turn PopPol on in Settings.");
-        print(1, 23, "B: back");
+        hint_bar("B back");
         wait_press(P_B);
         mmio_write(PPU_CTRL, 0);
         return ACT_LAUNCHER;
@@ -25,7 +25,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     print(8, 11, "What's in my Tray?");
     print(8, 12, "How much have I used it?");
     print(8, 13, "Give me a tip.");
-    print(1, 23, "A: ask  B: back");
+    hint_bar("A ask  B back");
     loop {
         guide("What would you like to know?", "");
         k = choose(6, 9, 5, k);
@@ -148,7 +148,7 @@ fn played() {
 fn tray_answer() {
     let n: u8 = tray_count();
     if n == 0 {
-        say_at(0, "Your Tray is empty. Press R on an icon");
+        say_at(0, "Your Tray is empty. Press Y on an icon");
         say_at(1, "in the launcher to put it there.");
         return;
     }

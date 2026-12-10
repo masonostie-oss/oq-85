@@ -25,7 +25,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
 }
 
 fn back() {
-    print(1, 23, "Press B to go back.");
+    hint_bar("B back");
     wait_press(P_B);
 }
 
@@ -114,7 +114,7 @@ fn sound_test() {
     print(4, 6, "then the noise channel.");
     let ch: u8 = 0;
     let k: u8 = 0;
-    print(1, 23, "A: play  B: back");
+    hint_bar("A play  B back");
     loop {
         k = wait_press(P_A | P_B);
         if (k & P_B) != 0 {

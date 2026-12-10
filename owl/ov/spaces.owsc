@@ -1,6 +1,7 @@
 // OWL page 7: Spaces, the 8th launcher icon (picks of 2026-12-09: the diary and saved bundles on OWL 85).
-//   command 1  two lists, Left and Right switch: the diary (newest first; A goes back to that thing, R puts it in the
-//              Tray) and the saved bundles (A puts a bundle in the Tray, X deletes it).  B or OWL: the launcher.
+//   command 1  two tabs, L and R (or left and right) switch: the diary (newest first; A goes back to that thing, Y puts
+//              it in the Tray) and the saved bundles (A puts a bundle in the Tray, X deletes it after asking).
+//              Select: the help line.  B or OWL: the launcher.
 // Its place (list, line, scroll) is kept in its own resume record (KEY_SPACES), so it opens where you left it.
 
 include "../abi/owl.owsc";
@@ -21,7 +22,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if ctx.ok == 0 {
         guide("Spaces keeps your diary and your saved", "bundles on a memory card.");
         print(6, 8, "Put one in and turn the OQ 85 off and on.");
-        print(1, 23, "B: back");
+        hint_bar("B back");
         wait_press(P_B);
         mmio_write(PPU_CTRL, 0);
         return ACT_LAUNCHER;
@@ -73,7 +74,7 @@ fn draw() {
                 print_event(17, 6 + r);
             }
         }
-        print(1, 23, "A: go back there  R: to Tray  B: done");
+        hint_bar("A go back there  Y to Tray  L/R tabs  B done");
     } else {
         print(2, 4, " Diary   [Bundles]");
         total = BUNDLE_MAX;
@@ -93,7 +94,7 @@ fn draw() {
                 }
             }
         }
-        print(1, 23, "A: put in the Tray  X: delete  B: done");
+        hint_bar("A put in the Tray  X delete  L/R tabs  B done");
     }
 }
 
@@ -121,7 +122,23 @@ fn run() -> u8 {
         if (k & P_B) != 0 || (k2 & P2_OWL) != 0 {
             return ACT_LAUNCHER;
         }
-        if (k & (P_LEFT | P_RIGHT)) != 0 {
+        if (k & P_SELECT) != 0 {
+            let ask: u8 = 0;
+            if tab == 0 {
+                ask = help("Your diary: A goes back to a thing.");
+            } else {
+                ask = help("Bundles: A puts one in your Tray.");
+            }
+            if ask != 0 {
+                os.ov_arg = PG_ASK;
+                os.ov_cmd = 1;
+                return ACT_PAGE;
+            }
+            draw();
+            settle_pad();
+            continue;
+        }
+        if (k & (P_LEFT | P_RIGHT)) != 0 || (k2 & (P2_L | P2_R)) != 0 {
             tab ^= 1;
             sel = 0;
             top = 0;
@@ -152,7 +169,7 @@ fn run() -> u8 {
                 return open_entry(T_PROGRAM, ev[1]);
             }
         }
-        if tab == 0 && total != 0 && (k2 & P2_R) != 0 {
+        if tab == 0 && total != 0 && (k2 & P2_Y) != 0 {
             diary_event(sel);
             if ev[0] == V_OPEN {
                 tray_add(T_ICON, ev[1] & 7, 0);
@@ -174,10 +191,13 @@ fn run() -> u8 {
                 return ACT_LAUNCHER;
             }
         }
-        if tab == 1 && (k2 & P2_X) != 0 {
-            mem_fill(&buf[0] as u16, BUNDLE_LEN, 0);
-            prof_write(PF_BUNDLES + (sel as u16) * BUNDLE_LEN, &buf[0] as u16, BUNDLE_LEN);
+        if tab == 1 && (k2 & P2_X) != 0 && buf[(sel as u16) * BUNDLE_LEN + 12] != 0 {
+            if confirm("Delete this bundle?", "Yes, delete it") != 0 {
+                mem_fill(&buf[0] as u16, BUNDLE_LEN, 0);
+                prof_write(PF_BUNDLES + (sel as u16) * BUNDLE_LEN, &buf[0] as u16, BUNDLE_LEN);
+            }
             draw();
+            settle_pad();
         }
     }
     return ACT_LAUNCHER;

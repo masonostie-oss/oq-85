@@ -36,6 +36,7 @@ KIT = {n + 12: name for n, name in enumerate([
     "page_frame", "choose", "poppol_at", "guide", "chirp", "go_on", "done_words", "mem_fill", "print_hex",
     "icon_name", "prog_name", "entry_name", "tray_count", "tray_add", "tray_remove", "open_entry",
     "diary_count", "diary_event", "print_when", "step",
+    "hint_bar", "box", "menu", "confirm", "help",
 ])}
 
 SIG = re.compile(r"^fn\s+(\w+)\s*\(([^)]*)\)\s*(?:->\s*([^{\s]+))?", re.M)

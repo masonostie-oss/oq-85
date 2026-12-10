@@ -20,7 +20,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
         sel = 0;
     }
     loop {
-        menu();
+        draw_menu();
         k = choose(6, 5, 9, sel);
         if k == 254 || k == 255 || k == 8 {
             break;
@@ -51,7 +51,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     return ACT_LAUNCHER;
 }
 
-fn menu() {
+fn draw_menu() {
     page_frame("System");
     print(8, 5, "About this OQ 85");
     print(8, 6, "Button test");
@@ -62,11 +62,11 @@ fn menu() {
     print(8, 11, "Power-on options");
     print(8, 12, "Reset settings");
     print(8, 13, "Exit");
-    print(1, 23, "A: open  B: exit");
+    hint_bar("A open  B exit");
 }
 
 fn back() {
-    print(1, 23, "Press B to go back.");
+    hint_bar("B back");
     wait_press(P_B);
 }
 
