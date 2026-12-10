@@ -1,0 +1,296 @@
+// The Files box (decision 53): where the things you make live on the memory card, beside the profile box.
+// Page-local for now (Drives and Notebook include it); needs owl/lib/ui.owsc first.
+//
+// The box is a run of whole banks from the box table (type OWL_BOX_FILES).  Inside it, counted from its first byte:
+//   $0000 the directory: 64 entries of 32 bytes (FileEnt; a name starting with 0 is a free entry)
+//   $0800 the block table: one byte per 512-byte block: 0 free, $FF the last block of a file, $FE not usable,
+//         else the next block of the file
+//   blocks 5 and up hold the files ($0A00 on); a box of n banks has n x 32 blocks (at most 255)
+// A write puts the data blocks first and the directory and block table last, so a power cut leaves the old file or
+// the new one, never half of one.  The directory and block table are kept in app RAM while a page runs.
+
+struct FileEnt { name: u8[16], ty: u8, flags: u8, size: u16, first: u8, mon: u8, day: u8, hour: u8, min: u8,
+                 key: u16, _r: u8[5] }
+
+const OWL_BOX_FILES = 3;            // box table type (1 is the profile box, 2 a program box)
+const F_NOTE = 1;
+const F_SONG = 2;
+const F_SAVE = 3;
+const F_PICTURE = 4;
+const FS_ENTRIES = 64;
+const FS_FIRST = 5;              // the first block for files
+const B_FREE = 0;
+const B_END = $FF;
+const B_NONE = $FE;
+
+let fs_dir: FileEnt[64] @ $3000;
+let fs_fat: u8[256] @ $3800;
+let fs_bank: u8;                 // the box's first bank (0: no Files box)
+let fs_blocks: u8;               // blocks in the box
+
+// where block k is: its bank and the offset in that bank
+fn fs_at(k: u8) -> u16 {
+    return ((k & 31) as u16) << 9;
+}
+
+fn fs_bank_of(k: u8) -> u8 {
+    return fs_bank + (k >> 5);
+}
+
+// finds the Files box (and makes one on a card that has none yet, in the banks after the profile box).
+// Reads the directory and block table into app RAM.  1 when there is one.
+fn fs_mount() -> u8 {
+    fs_bank = 0;
+    if ctx.ok == 0 || os.card != C_PROFILE {
+        return 0;
+    }
+    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
+    let free_e: u8 = 255;
+    let used_end: u8 = 2;
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        let len: u8 = buf2[b + 2];
+        if buf2[b + 15] == OWL_BOX_FILES && len != 0 {
+            fs_bank = buf2[b];
+            let n: u16 = (len as u16) << 5;
+            fs_blocks = 255;
+            if n < 255 {
+                fs_blocks = n as u8;
+            }
+        } else if len == 0 && buf2[b + 15] == 0 && free_e == 255 {
+            free_e = b;
+        } else if len != 0 && buf2[b] + len > used_end {
+            used_end = buf2[b] + len;
+        }
+    }
+    if fs_bank == 0 {
+        if free_e == 255 || used_end >= os.banks {
+            return 0;
+        }
+        fs_make(free_e, used_end, os.banks - used_end);
+    }
+    card_xfer(0, 1, fs_bank, 0, $3000, 2048);
+    card_xfer(0, 1, fs_bank, $0800, $3800, 256);
+    return 1;
+}
+
+// a new Files box: the box table entry, an empty directory, a block table with the first five blocks taken
+fn fs_make(e: u8, bank: u8, banks: u8) {
+    buf2[e] = bank;
+    buf2[e + 1] = 0;
+    buf2[e + 2] = banks;
+    buf2[e + 3] = 0;
+    let s: *u8 = "FILES   ";
+    for i in 0..8 {
+        buf2[e + 4 + i] = s[i];
+    }
+    buf2[e + 12] = os.hdr[$0C];
+    buf2[e + 13] = os.hdr[$0D];
+    buf2[e + 14] = 2;
+    buf2[e + 15] = OWL_BOX_FILES;
+    fs_bank = bank;
+    let n: u16 = (banks as u16) << 5;
+    fs_blocks = 255;
+    if n < 255 {
+        fs_blocks = n as u8;
+    }
+    mem_fill($3000, 2048, 0);
+    mem_fill($3800, 256, B_NONE);
+    for k in FS_FIRST..fs_blocks {
+        fs_fat[k] = B_FREE;
+    }
+    fs_flush();
+    card_xfer(1, 1, 0, $40, &buf2[0] as u16, 128);
+}
+
+// the directory and block table back to the card (the last step of every change)
+fn fs_flush() {
+    card_xfer(1, 1, fs_bank, 0, $3000, 2048);
+    card_xfer(1, 1, fs_bank, $0800, $3800, 256);
+}
+
+fn fs_used(i: u8) -> u8 {
+    return fs_dir[i].name[0] != 0;
+}
+
+fn fs_count(ty: u8) -> u8 {
+    let n: u8 = 0;
+    for i in 0..FS_ENTRIES {
+        if fs_used(i) != 0 && (ty == 0 || fs_dir[i].ty == ty) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// the n-th file of type ty (0: any), or 255
+fn fs_nth(ty: u8, n: u8) -> u8 {
+    let k: u8 = 0;
+    for i in 0..FS_ENTRIES {
+        if fs_used(i) != 0 && (ty == 0 || fs_dir[i].ty == ty) {
+            if k == n {
+                return i;
+            }
+            k += 1;
+        }
+    }
+    return 255;
+}
+
+fn fs_free_blocks() -> u8 {
+    let n: u8 = 0;
+    for k in FS_FIRST..fs_blocks {
+        if fs_fat[k] == B_FREE {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// reads file i into RAM at ram (at most max bytes); returns its size
+fn fs_read(i: u8, ram: u16, max: u16) -> u16 {
+    let left: u16 = fs_dir[i].size;
+    if left > max {
+        left = max;
+    }
+    let got: u16 = left;
+    let k: u8 = fs_dir[i].first;
+    let at: u16 = ram;
+    while left != 0 && k >= FS_FIRST && k < fs_blocks {
+        let n: u16 = 512;
+        if left < 512 {
+            n = left;
+        }
+        card_xfer(0, 1, fs_bank_of(k), fs_at(k), at, n);
+        at += n;
+        left -= n;
+        k = fs_fat[k];
+    }
+    return got;
+}
+
+fn fs_free_chain(k0: u8) {
+    let k: u8 = k0;
+    let guard: u8 = 0;
+    while k >= FS_FIRST && k < fs_blocks && guard < 255 {
+        let nx: u8 = fs_fat[k];
+        fs_fat[k] = B_FREE;
+        k = nx;
+        guard += 1;
+    }
+}
+
+// writes len bytes from ram as file i (i = 255: a new entry), with this name, type and owner key.  The old blocks
+// are freed only once the new ones are written.  Returns the entry, or 255 if the card is full.
+fn fs_write(i: u8, name: *u8, ty: u8, key: u16, ram: u16, len: u16) -> u8 {
+    let e: u8 = i;
+    if e == 255 {
+        for j in 0..FS_ENTRIES {
+            if e == 255 && fs_used(j) == 0 {
+                e = j;
+            }
+        }
+        if e == 255 {
+            return 255;
+        }
+    }
+    let need: u16 = (len + 511) >> 9;
+    if need == 0 {
+        need = 1;
+    }
+    let old: u8 = 0;
+    if fs_used(e) != 0 {
+        old = fs_dir[e].first;
+    }
+
+    // take blocks that are free now (the old chain stays until the end)
+    let first: u8 = 0;
+    let prev: u8 = 0;
+    let got: u16 = 0;
+    for k in FS_FIRST..fs_blocks {
+        if got < need && fs_fat[k] == B_FREE {
+            if got == 0 {
+                first = k;
+            } else {
+                fs_fat[prev] = k;
+            }
+            fs_fat[k] = B_END;
+            prev = k;
+            got += 1;
+        }
+    }
+    if got < need {
+        if first != 0 {
+            fs_free_chain(first);
+        }
+        return 255;
+    }
+    let b: u8 = first;
+    let at: u16 = ram;
+    let left: u16 = len;
+    while b != B_END && b >= FS_FIRST {
+        let n: u16 = 512;
+        if left < 512 {
+            n = left;
+        }
+        if n != 0 {
+            card_xfer(1, 1, fs_bank_of(b), fs_at(b), at, n);
+        }
+        at += n;
+        left -= n;
+        b = fs_fat[b];
+    }
+    if old != 0 {
+        fs_free_chain(old);
+    }
+    let d: *FileEnt = &fs_dir[e];
+    for q in 0..16 {
+        d.name[q] = ' ';
+    }
+    let w: u8 = 0;
+    while w < 16 && name[w] != 0 {
+        d.name[w] = name[w];
+        w += 1;
+    }
+    d.ty = ty;
+    d.flags = 0;
+    d.size = len;
+    d.first = first;
+    d.mon = rtc(8);
+    d.day = rtc(7);
+    d.hour = rtc(4);
+    d.min = rtc(2);
+    d.key = key;
+    fs_flush();
+    return e;
+}
+
+fn fs_delete(i: u8) {
+    if fs_used(i) == 0 {
+        return;
+    }
+    fs_free_chain(fs_dir[i].first);
+    mem_fill(&fs_dir[i].name[0] as u16, 32, 0);
+    fs_flush();
+}
+
+// the file's name at col, row (trailing spaces left out); returns the column after it
+fn fs_name(col: u8, row: u8, i: u8) -> u8 {
+    let n: u8 = 16;
+    while n > 0 && fs_dir[i].name[n - 1] == ' ' {
+        n -= 1;
+    }
+    for j in 0..n {
+        put_char(col + j, row, fs_dir[i].name[j]);
+    }
+    return col + n;
+}
+
+data ftype_t: *u8 = ["file", "note", "song", "save", "picture"];
+
+fn fs_type_name(ty: u8) -> *u8 {
+    if ty > 4 {
+        return ftype_t[0];
+    }
+    return ftype_t[ty];
+}

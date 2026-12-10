@@ -62,11 +62,11 @@ fn draw_menu() {
     print(8, 11, "Power-on options");
     print(8, 12, "Reset settings");
     print(8, 13, "Exit");
-    hint_bar("A open  B exit");
+    hint_bar("{A} Open  {B} Exit");
 }
 
 fn back() {
-    hint_bar("B back");
+    hint_bar("{B} Back");
     wait_press(P_B);
 }
 

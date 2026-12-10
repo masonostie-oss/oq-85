@@ -109,7 +109,7 @@ fn keyboard() {
     }
     print(14, 20, "Del");
     print(29, 20, "OK");
-    hint_bar("A type  B delete  Start done");
+    hint_bar("{A} Type  {B} Delete  {Start} Done");
     name_draw(0);
     settle_pad();
     loop {
