@@ -65,7 +65,7 @@ def main():
     for dev in A.DEVICES:
         card = tmp / f"{dev}.owc"
         m = A.Machine(dev, sysrom=sysrom, owl=owl, card=card, now=now, folder=tmp / dev)
-        brom = bytearray(owl or b"") + b"\xFF" * max(0, 0x20000 - len(owl or b""))
+        brom = bytearray(owl or b"") + b"\xFF" * max(0, 0x40000 - len(owl or b""))
         side = B.Card(card.read_bytes(), ram_from=0)
         regs = A.rtc_now(None, now)
         bd = B.Board(bytes(brom), side, None, has_top=dev == "station", dram_size=0x8000, rtc=B.Rtc(regs))

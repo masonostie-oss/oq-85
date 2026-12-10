@@ -243,7 +243,7 @@ class Machine:
 
     def _make_board(self, owl: bytes | None) -> B.Board:
         brom = bytearray(owl or b"")
-        brom += b"\xFF" * max(0, 8 * BANK - len(brom))              # 128 KB board ROM, unused space erased
+        brom += b"\xFF" * max(0, 16 * BANK - len(brom))             # 256 KB board ROM (decision 48), unused space erased
         side = top = None
         card = None
         if self.card_path:
