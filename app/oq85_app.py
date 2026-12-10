@@ -692,7 +692,7 @@ class Game:
         self.count += 1
         e = self.m.emu
         if self.where.parts:
-            self.where.frame(e.pc, self._mapper())
+            self.where.frame(e, self._mapper())
             if self.stopped_note is None and (e.halted or self.where.on_error_screen(e.pc)):
                 self.debug_report(auto=True)
 

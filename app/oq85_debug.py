@@ -82,12 +82,24 @@ class Where:
         return f": {hit[0]}" + (f"+{hit[1]}" if hit[1] else "") if hit else ""
 
     # ---- watching
-    def frame(self, pc: int, regs: list[int]) -> None:
+    def caller(self, emu, regs: list[int]) -> tuple[int, str] | None:
+        """While the chip is in the system ROM (the OWL kit, an error): the newest return address on the stack that
+        is in OWL's code.  CALL pushes the high byte, then the low byte, at $0100 + r7 going down."""
+        sp, mem = emu.r[7], emu.mem
+        for i in range(sp + 1, 0xFF):
+            a = mem[0x100 + i] | (mem[0x101 + i] << 8)
+            if 0x8100 <= a < 0xC000:
+                here = self.name(a - 2, regs)
+                if ": " in here:
+                    return a - 2, here
+        return None
+
+    def frame(self, emu, regs: list[int]) -> None:
         """Called once a frame: keeps the last places outside the system ROM."""
-        if pc < 0xC000:
-            here = self.name(pc, regs)
-            if not self.recent or self.recent[-1][1] != here:
-                self.recent.append((pc, here))
+        pc = emu.pc
+        hit = (pc, self.name(pc, regs)) if pc < 0xC000 else self.caller(emu, regs)
+        if hit and (not self.recent or self.recent[-1][1] != hit[1]):
+            self.recent.append(hit)
 
     def on_error_screen(self, pc: int) -> bool:
         return self.error_lo is not None and self.error_hi is not None and self.error_lo <= pc < self.error_hi
@@ -100,6 +112,10 @@ class Where:
                  "mapper    " + " ".join(f"{n}={v}" for n, v in zip(("SRC_A", "BASE_A", "PAGE_A", "SRC_B", "BASE_B",
                                                                          "PAGE_B"), regs[:6])),
                  f"halted    {emu.halted}"]
+        if pc >= 0xC000:
+            c = self.caller(emu, regs)
+            if c:
+                lines.append(f"called from ${c[0]:04X}  {c[1]} (from the stack)")
         if self.on_error_screen(pc) or emu.halted:
             code = emu.mem[0]
             if code in ERRORS:
