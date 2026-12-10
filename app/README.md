@@ -32,12 +32,12 @@ The app remembers what you picked last time. **Station 85** has two slots (memor
 | D-pad | Arrow keys or W A S D |
 | A / B | Z / X (or J / K) |
 | Start / Select | Enter (or Space) / Shift |
-| L / R | Q / E |
+| L / R | Q / E (or L / R) |
 | X / Y | C / V |
 | OWL button (hold it in a game to go back to OWL) | O |
 | Fast forward | Tab |
 | Sound on / off | M |
-| Reset switch | R |
+| Reset switch | F5 |
 | Where is it? (debug help: names the OWL function it is in, writes `debug.txt`) | F9 |
 | Save a picture | F12 |
 | Stop | Esc, or close the window |

@@ -84,6 +84,7 @@ KEYS = {
     "Shift_L": E.PAD_BIT_SELECT, "Shift_R": E.PAD_BIT_SELECT,
     "Return": E.PAD_BIT_START, "space": E.PAD_BIT_START,
     "q": E.PAD2_BIT_L << 8, "Q": E.PAD2_BIT_L << 8, "e": E.PAD2_BIT_R << 8, "E": E.PAD2_BIT_R << 8,
+    "l": E.PAD2_BIT_L << 8, "L": E.PAD2_BIT_L << 8, "r": E.PAD2_BIT_R << 8, "R": E.PAD2_BIT_R << 8,
     "c": E.PAD2_BIT_X << 8, "C": E.PAD2_BIT_X << 8, "v": E.PAD2_BIT_Y << 8, "V": E.PAD2_BIT_Y << 8,
     "o": E.PAD2_BIT_OWL << 8, "O": E.PAD2_BIT_OWL << 8,
 }
@@ -602,7 +603,7 @@ class Game:
         self.status = tk.StringVar(value="starting...")
         tk.Label(self.win, textvariable=self.status, anchor="w", padx=6, font=("Consolas", 9)).pack(fill="x")
         tk.Label(self.win, anchor="w", padx=6, fg="#555",
-                 text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E=L/R  C/V=X/Y  O=OWL  Tab=fast forward  M=mute  R=reset  F9=where  F12=picture  Esc=stop"
+                 text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E or L/R=L/R  C/V=X/Y  O=OWL  Tab=fast forward  M=mute  F5=reset  F9=where  F12=picture  Esc=stop"
                  ).pack(fill="x")
         self.photo = None
         self.item = self.canvas.create_image(0, 0, anchor="nw")
@@ -624,7 +625,7 @@ class Game:
 
     def on_press(self, ev) -> None:
         k = getattr(ev, "keysym", "")
-        if k in ("r", "R"):
+        if k == "F5":                       # the reset switch (R is the R shoulder button)
             self.pad.clear()
             self.stopped_note = None
             self.where.recent.clear()
