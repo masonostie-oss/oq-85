@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -144,6 +145,19 @@ def main():
     check("after a power-off OWL starts with that profile: no setup or profile page, the launcher",
           not pages & {3, 4, 5} and m2.emu.mem[0x0303] == 3 and m2.emu.mem[0x0300 + 12] == 1,
           f"pages {sorted(pages)}, state {m2.emu.mem[0x0303]}, profile {m2.emu.mem[0x030C]}")
+
+    check("a new memory card is 128 KB with one PROFILE box (OWL makes the Files box in the rest)",
+          len(c) == 8 * owp.BANK and c[8] == 8 and c[0x40:0x43] == bytes([1, 0, 1]) and c[0x44:0x4B] == b"PROFILE")
+    old = tmp / "old" / "memory_card.owc"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    o = owp.memory_card(4, "MEMORY CARD", 0x1234)
+    old.write_bytes(o)
+    A.Machine("station", sysrom=sysrom, owl=owl, card=old, now=now, folder=old.parent)
+    g = old.read_bytes()
+    check("an older 64 KB memory card grows to 128 KB: header size 8 banks with a good checksum, the box table and "
+          "the first 64 KB as they were, the new banks empty",
+          len(g) == 8 * owp.BANK and g[8] == 8 and g[0x10:0x3E] == o[0x10:0x3E] and g[0x40:0x10000] == o[0x40:]
+          and struct.unpack_from("<H", g, 0x3E)[0] == owp.fletcher16(g, 0, 0x3E) and not any(g[0x10000:]))
 
     # debug help (F9 and the error screen): names from the shipped map
     from oq85_debug import Where

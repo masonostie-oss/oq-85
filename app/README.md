@@ -43,7 +43,7 @@ The app remembers what you picked last time. **Station 85** has two slots (memor
 | Stop | Esc, or close the window |
 
 ## Where your things go
-`Documents\OQ 85\`: the memory card (`memory_card.owc`), cart saves (`saves\`), the clock's settings and device RAM
+`Documents\OQ 85\`: the memory card (`memory_card.owc`, 128 KB; an older 64 KB one grows to 128 KB and keeps everything on it), cart saves (`saves\`), the clock's settings and device RAM
 (like the battery in the machine), pictures (`pictures\`), recorded sound (`sound\`), and `debug.txt` (F9, or by
 itself when an error screen such as E9 comes up: where the chip was and what OWL was doing).
 

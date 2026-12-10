@@ -52,12 +52,12 @@ BANK = 0x4000
 PAGE = 0x2000
 FRAMES_PER_SECOND = 60          # the clock chip ticks once per 60 emulated frames (one emulated second)
 CHIP_FPS = 8_000_000 / 133_200  # the chip's real frame rate (60.06)
-CARD_BANKS = 4                  # a 64 KB memory card, as on the test boards
+CARD_BANKS = 8                  # a 128 KB memory card (the OWL 85 plan's standard); older 64 KB cards grow to it
 DRAM_SIZE = 0x8000
 
 DEVICES = {"station": "Station 85", "pocket": "Pocket 85"}
 
-# The window's keys (same as emu/oq85_emu.py --window, plus F12 picture, R reset, Esc back to the start window)
+# The window's keys (same as emu/oq85_emu.py --window, plus F5 reset, F9 where, F12 picture, Esc back to the start window)
 CONTROLS = [
     ("D-pad", "Arrow keys or W A S D"),
     ("A", "Z or J"),
@@ -69,7 +69,8 @@ CONTROLS = [
     ("OWL button", "O"),
     ("Fast forward", "Tab"),
     ("Sound on / off", "M"),
-    ("Reset switch", "R"),
+    ("Reset switch", "F5"),
+    ("Where is the chip? (debug help)", "F9"),
     ("Save a picture", "F12"),
     ("Stop", "Esc or close the window"),
 ]
@@ -186,6 +187,21 @@ def rtc_now(saved: bytes | None, now: datetime.datetime | None = None) -> bytes:
     return bytes(r)
 
 
+def grow_card(img: bytes) -> bytes | None:
+    """An older, smaller memory card (OWCD, kind 2) grown to CARD_BANKS banks: the same header (new size, checksum
+    redone), box table and contents, the new banks empty.  OWL gives the new banks to the Files box.  None if it is
+    already that big or is not a memory card."""
+    if len(img) < 64 or img[0:4] != b"OWCD" or img[5] != 2:
+        return None
+    banks = struct.unpack_from("<H", img, 8)[0]
+    if banks >= CARD_BANKS or len(img) > CARD_BANKS * BANK:
+        return None
+    out = bytearray(img) + bytes(CARD_BANKS * BANK - len(img))
+    struct.pack_into("<H", out, 8, CARD_BANKS)
+    struct.pack_into("<H", out, 0x3E, owp.fletcher16(out, 0, 0x3E))
+    return bytes(out)
+
+
 def cart_card(data: bytes, save: bytes | None) -> tuple[B.Card, int, int]:
     """A game cart in a slot: (card, ROM bytes, save RAM bytes).  Kind 3 save RAM follows the ROM banks."""
     img = bytearray(data)
@@ -252,7 +268,10 @@ class Machine:
         if self.card_path:
             if not self.card_path.exists():
                 self.card_path.parent.mkdir(parents=True, exist_ok=True)
-                self.card_path.write_bytes(owp.memory_card(CARD_BANKS, "MEMORY CARD", int(((self.now or datetime.datetime.now()) - datetime.datetime(2000, 1, 1)).total_seconds()) & 0xFFFFFFFF))
+                self.card_path.write_bytes(owp.memory_card(CARD_BANKS, "MEMORY CARD", int(((self.now or datetime.datetime.now()) - datetime.datetime(2000, 1, 1)).total_seconds()) & 0xFFFFFFFF, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)]))
+            img = grow_card(self.card_path.read_bytes())
+            if img is not None:
+                self.card_path.write_bytes(img)
             card = B.Card(self.card_path.read_bytes(), ram_from=0)       # a memory card is battery RAM throughout
         cart = None
         if self.cart_path:
