@@ -1,0 +1,147 @@
+// OWL page 6: the System screen (owl/BOOT.md: Start + Select held at power-on; also Utilities in the launcher).
+//   command 1  at power-on: Exit goes on with the boot (ACT_RESTART)
+//   command 2  from the launcher: Exit goes back to it
+// About this OQ 85, the tests (page 10: buttons, colour bars, sound, memory card), the clock, the power-on options,
+// and Reset settings (the device settings are cleared, so first-run setup comes next).  os.notice keeps the menu line
+// while a test runs.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../lib/ui.owsc";
+include "../lib/clock.owsc";
+include "../gen/owl_cfg.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    let sel: u8 = os.notice;
+    let k: u8 = 0;
+    os.screen = S_SYSTEM;
+    os.notice = 0;
+    if sel > 8 {
+        sel = 0;
+    }
+    loop {
+        menu();
+        k = choose(6, 5, 9, sel);
+        if k == 254 || k == 255 || k == 8 {
+            break;
+        }
+        sel = k;
+        if k == 0 {
+            about();
+        } else if k >= 1 && k <= 4 {
+            os.notice = k;
+            os.ov_arg = PG_TESTS;
+            os.ov_cmd = (k << 4) | os.ov_cmd;
+            mmio_write(PPU_CTRL, 0);
+            return ACT_PAGE;
+        } else if k == 5 {
+            page_frame("System: clock");
+            clock_picker(8);
+        } else if k == 6 {
+            options();
+        } else if k == 7 && reset_settings() != 0 {
+            mmio_write(PPU_CTRL, 0);
+            return ACT_RESTART;
+        }
+    }
+    mmio_write(PPU_CTRL, 0);
+    if os.ov_cmd == 1 {
+        return ACT_RESTART;
+    }
+    return ACT_LAUNCHER;
+}
+
+fn menu() {
+    page_frame("System");
+    print(8, 5, "About this OQ 85");
+    print(8, 6, "Button test");
+    print(8, 7, "Colour bars");
+    print(8, 8, "Sound test");
+    print(8, 9, "Memory card check");
+    print(8, 10, "Set the clock");
+    print(8, 11, "Power-on options");
+    print(8, 12, "Reset settings");
+    print(8, 13, "Exit");
+    print(1, 23, "A: open  B: exit");
+}
+
+fn back() {
+    print(1, 23, "Press B to go back.");
+    wait_press(P_B);
+}
+
+fn yes_no(r: u8) -> *u8 {
+    if r != 0 {
+        return "yes";
+    }
+    return "no";
+}
+
+// what the boot found: the system ROM, the chip, the mapper, the cards
+fn about() {
+    page_frame("System: about");
+    let c: u8 = print(4, 4, "OWL ");
+    c = print_num(c, 4, OWL_MAJOR, 1);
+    put_tile(c, 4, '.' - 32);
+    print_num(c + 1, 4, OWL_MINOR, 1);
+    c = print(4, 5, "OQ System ROM ");
+    c = print_num(c, 5, bi.rom_ver[0], 1);
+    put_tile(c, 5, '.' - 32);
+    print_num(c + 1, 5, bi.rom_ver[1], 1);
+    c = print(4, 7, "Chip ID $");
+    c = print_hex(c, 7, bi.sys[0]);
+    c = print(c + 2, 7, "rev $");
+    print_hex(c, 7, bi.sys[1]);
+    c = print(4, 8, "Caps $");
+    c = print_hex(c, 8, bi.sys[2]);
+    print_hex(c, 8, bi.sys[3]);
+    c = print(4, 9, "Mapper ID $");
+    print_hex(c, 9, bi.mapper[0]);
+    c = print(4, 11, "Side card: present ");
+    c = print(c, 11, yes_no(bi.side.result & 1));
+    c = print(c + 2, 11, "OWL card ");
+    print(c, 11, yes_no(bi.side.result & 2));
+    c = print(4, 12, "Top card: present ");
+    c = print(c, 12, yes_no(bi.top.result & 1));
+    c = print(c + 2, 12, "a game ");
+    print(c, 12, yes_no(bi.top.result & 4));
+    c = print(4, 14, "Boots with this card: ");
+    print_num(c, 14, os.boots, 1);
+    c = print(4, 15, "Cold boot: ");
+    print(c, 15, yes_no(bi.flags & 1));
+    back();
+}
+
+
+
+
+
+
+fn options() {
+    page_frame("System: power-on options");
+    print(4, 4, "Hold these while turning the OQ 85 on:");
+    print(4, 6, "Start + Select   this System screen");
+    print(4, 7, "B                don't reopen your place");
+    print(4, 8, "A                start the cart at once");
+    print(4, 9, "OWL              safe start");
+    back();
+}
+
+// asks first; then the clock chip's settings are cleared (their checksum fails, so setup runs at the next boot)
+fn reset_settings() -> u8 {
+    page_frame("System: reset settings");
+    print(4, 4, "Forget the date style, logo, chime and");
+    print(4, 5, "volume settings and run setup again?");
+    print(4, 6, "Your memory card is not touched.");
+    print(8, 9, "No, keep them");
+    print(8, 10, "Yes, reset");
+    if choose(6, 9, 2, 0) != 1 {
+        return 0;
+    }
+    for i in 0..32 {
+        os.set[i] = 0;
+        rtc_set($0E + i, 0);
+    }
+    os.set_ok = 0;
+    return 1;
+}

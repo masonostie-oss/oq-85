@@ -1,0 +1,17 @@
+// my first OWSC program: the screen slowly changes colour
+fn wait_frame() {
+    mmio_write(PPU_STAT, 2);                    // clear the "a frame ended" flag
+    while (mmio_read(PPU_STAT) & 2) == 0 {      // and wait until it is set again
+    }
+}
+
+fn main() {
+    let colour: u8 = 0;
+    mmio_write(PPU_CTRL, $80);                  // turn the display on
+    loop {
+        poke($8010, colour);                    // palette colour 0 = the backdrop
+        colour += 1;
+        wait_frame();
+        wait_frame();
+    }
+}

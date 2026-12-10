@@ -1,0 +1,196 @@
+// OWL page 10: the System screen's tests (owl/ov/system.owsc runs them).
+//   command (test << 4) | where:  test 1 buttons, 2 colour bars, 3 sound, 4 memory card check; where is the System
+//   screen's own command (1 power-on, 2 launcher), handed back with ACT_PAGE when the test is done.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../lib/ui.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    let t: u8 = os.ov_cmd >> 4;
+    os.screen = S_SYSTEM;
+    if t == 1 {
+        button_test();
+    } else if t == 2 {
+        colour_bars();
+    } else if t == 3 {
+        sound_test();
+    } else {
+        card_check();
+    }
+    mmio_write(PPU_CTRL, 0);
+    os.ov_arg = PG_SYSTEM;
+    os.ov_cmd = os.ov_cmd & 15;
+    return ACT_PAGE;
+}
+
+fn back() {
+    print(1, 23, "Press B to go back.");
+    wait_press(P_B);
+}
+
+fn yes_no(r: u8) -> *u8 {
+    if r != 0 {
+        return "yes";
+    }
+    return "no";
+}
+
+fn btn_name(i: u8) -> *u8 {
+    if i == 0 {
+        return "Up";
+    } else if i == 1 {
+        return "Down";
+    } else if i == 2 {
+        return "Left";
+    } else if i == 3 {
+        return "Right";
+    } else if i == 4 {
+        return "A";
+    } else if i == 5 {
+        return "B";
+    } else if i == 6 {
+        return "Select";
+    } else if i == 7 {
+        return "Start";
+    } else if i == 8 {
+        return "OWL";
+    } else if i == 9 {
+        return "L";
+    } else if i == 10 {
+        return "R";
+    } else if i == 11 {
+        return "X";
+    }
+    return "Y";
+}
+
+// every button lit while held; Start and Select together go back
+fn button_test() {
+    page_frame("System: buttons");
+    print(4, 4, "Hold buttons to see them light up.");
+    print(4, 5, "Start and Select together go back.");
+    for i in 0..13 {
+        print(8 + (i / 7) * 16, 8 + (i % 7) * 2, btn_name(i));
+    }
+    let p: u16 = 0;
+    loop {
+        wait_vblank();
+        p = mmio_read(R_PAD) as u16 | ((mmio_read(R_PAD2) as u16) << 8);
+        for i in 0..13 {
+            let t: u8 = 0;
+            if ((p >> i) & 1) != 0 {
+                t = '*' - 32;
+            }
+            put_tile(6 + (i / 7) * 16, 8 + (i % 7) * 2, t);
+        }
+        if (p & (P_START | P_SELECT)) == (P_START | P_SELECT) {
+            break;
+        }
+    }
+    while mmio_read(R_PAD) != 0 {
+        wait_vblank();
+    }
+}
+
+// the eight profile colours and the font's grey ramp, any button goes back
+fn colour_bars() {
+    page_frame("System: colour bars");
+    for r in 4..18 {
+        for i in 0..8 {
+            for x in 0..6 {
+                put_tile(1 + i * 6 + x, r, swatch_t[i]);
+            }
+        }
+    }
+    print(4, 20, "Every bar should be one clean colour.");
+    back();
+}
+
+// A plays a note on each channel in turn, B goes back
+fn sound_test() {
+    page_frame("System: sound");
+    print(4, 5, "A: a note on pulse 1, then pulse 2,");
+    print(4, 6, "then the noise channel.");
+    let ch: u8 = 0;
+    let k: u8 = 0;
+    print(1, 23, "A: play  B: back");
+    loop {
+        k = wait_press(P_A | P_B);
+        if (k & P_B) != 0 {
+            break;
+        }
+        mmio_write(PSG_MASTER, $F7);
+        fill_row(9, 0);
+        if ch == 0 {
+            print(4, 9, "Pulse 1");
+            chirp();
+        } else if ch == 1 {
+            print(4, 9, "Pulse 2");
+            mmio_write(PSG_P2_ENV, $A3);
+            mmio_write(PSG_P2_LO, $00);
+            mmio_write(PSG_P2_HI, $C5);
+        } else {
+            print(4, 9, "Noise");
+            mmio_write(PSG_NOI_ENV, $A3);
+            mmio_write(PSG_NOI_RATE, $24);
+            mmio_write(PSG_NOI_TRIG, $80);
+        }
+        ch += 1;
+        if ch == 3 {
+            ch = 0;
+        }
+    }
+}
+
+// the side card's header and boxes, read now
+fn card_check() {
+    page_frame("System: memory card");
+    if (bi.side.result & 1) == 0 {
+        print(4, 5, "No card in the side slot.");
+        back();
+        return;
+    }
+    card_xfer(0, 1, 0, 0, &buf[0] as u16, 256);
+    let c: u8 = print(4, 4, "Header: ");
+    if buf[0] != 'O' || buf[1] != 'W' || buf[2] != 'C' || buf[3] != 'D' {
+        print(c, 4, "none (blank or not an OWL card)");
+        back();
+        return;
+    }
+    let f: u16 = fl16(&buf[0], $3E);
+    if f == (buf[$3E] as u16 | ((buf[$3F] as u16) << 8)) {
+        print(c, 4, "good");
+    } else {
+        print(c, 4, "DAMAGED (checksum)");
+    }
+    c = print(4, 5, "Name: ");
+    for i in 0..16 {
+        put_tile(c + i, 5, buf[$10 + i] - 32);
+    }
+    c = print(4, 6, "Size: ");
+    c = print_num(c, 6, buf[8] as u16 * 16, 1);
+    c = print(c, 6, " KB  kind ");
+    print_num(c, 6, buf[5], 1);
+    print(4, 8, "Boxes:");
+    let r: u8 = 9;
+    for i in 0..8 {
+        let e: u8 = $40 + (i << 4);
+        if (buf[e + 14] & 2) != 0 {
+            for j in 0..8 {
+                put_tile(6 + j, r, buf[e + 4 + j] - 32);
+            }
+            c = print(16, r, "bank ");
+            c = print_num(c, r, buf[e], 1);
+            c = print(c, r, "  banks ");
+            c = print_num(c, r, buf[e + 2], 1);
+            c = print(c, r, "  type ");
+            print_num(c, r, buf[e + 15], 1);
+            r += 1;
+        }
+    }
+    if r == 9 {
+        print(6, 9, "none");
+    }
+    back();
+}

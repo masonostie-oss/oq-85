@@ -1,0 +1,478 @@
+// OWL's screen and input helpers, included by the core and by every page (each page gets its own copy, so a page
+// never calls into the core).  Needs owl/abi/owl.owsc and owl/gen/owl_art.owsc included first.
+//
+// The screen: tiles at $4000 (0-63 the system font, ASCII $20-$5F; 64 the bar; 65 on OWL's art), the 64 x 32 map at
+// $7000 (50 x 25 tiles show), sprites at $7800.  Text is ASCII $20-$5F; lower case letters show as capitals.
+
+const SHOW_BG = $84;             // display on, background
+const SHOW_ALL = $8C;            // and sprites
+const MAP_PAGE = $70;
+const T_BAR = 64;
+let oam: u8[128] @ $7800;
+
+fn wait_vblank() {
+    mmio_write(PPU_STAT, 2);
+    while (mmio_read(PPU_STAT) & 2) == 0 {
+    }
+}
+
+fn wait_frames(n: u8) {
+    for i in 0..n {
+        wait_vblank();
+    }
+}
+
+// the buttons pressed since the last look (pad 1)
+fn pressed() -> u8 {
+    let pp: u8 = mmio_read(R_PAD);
+    let pn: u8 = pp & ~os.pad_prev;
+    os.pad_prev = pp;
+    return pn;
+}
+
+// the same for PAD_STATE2 (bit 0 OWL, 1 L, 2 R)
+fn pressed2() -> u8 {
+    let pp: u8 = mmio_read(R_PAD2);
+    let pn: u8 = pp & ~os.pad2_prev;
+    os.pad2_prev = pp;
+    return pn;
+}
+
+// forget what is held now, so only a new press counts
+fn settle_pad() {
+    os.pad_prev = mmio_read(R_PAD);
+    os.pad2_prev = mmio_read(R_PAD2);
+}
+
+// wait for a new press of any of `mask`; returns the buttons pressed
+fn wait_press(mask: u8) -> u8 {
+    let k: u8 = 0;
+    settle_pad();
+    loop {
+        wait_vblank();
+        k = pressed();
+        if (k & mask) != 0 {
+            return k;
+        }
+    }
+    return 0;
+}
+
+// ---- the map --------------------------------------------------------------------------------------------------------
+fn put_tile(col: u8, row: u8, tile: u8) {
+    poke($7000 + ((row as u16) << 6) + col, tile);
+}
+
+fn fill_row(row: u8, tile: u8) {
+    for c in 0..50 {
+        put_tile(c, row, tile);
+    }
+}
+
+fn clear_rows(from: u8, to: u8) {
+    for r in from..to {
+        fill_row(r, 0);
+    }
+}
+
+fn clear_map() {
+    mmio_write(DMA_SRC_L, 0);
+    mmio_write(DMA_DST_L, 0);
+    mmio_write(DMA_DST_H, MAP_PAGE);
+    mmio_write(DMA_LEN_L, 0);
+    mmio_write(DMA_LEN_H, 8);
+    mmio_write(DMA_CTRL, $82);       // DMA fill 2 KB with tile 0 (the space)
+}
+
+fn hide_sprites() {
+    mmio_write(DMA_SRC_L, $F0);
+    mmio_write(DMA_DST_L, 0);
+    mmio_write(DMA_DST_H, $78);
+    mmio_write(DMA_LEN_L, 128);
+    mmio_write(DMA_LEN_H, 0);
+    mmio_write(DMA_CTRL, $82);       // every sprite at line 240: off the screen
+}
+
+fn sprite(n: u8, x: u16, y: u8, tile: u8, attr: u8) {
+    let sn: u8 = n << 2;
+    oam[sn] = y;
+    oam[sn + 1] = x as u8;
+    oam[sn + 2] = tile;
+    oam[sn + 3] = attr | (((x >> 8) as u8 & 1) << 4);
+}
+
+// ---- text -----------------------------------------------------------------------------------------------------------
+fn text_len(s: *u8) -> u8 {
+    let n: u8 = 0;
+    while s[n] != 0 {
+        n += 1;
+    }
+    return n;
+}
+
+// s at col, row; returns the column after it
+fn print(col: u8, row: u8, s: *u8) -> u8 {
+    let c: u8 = col;
+    let i: u8 = 0;
+    let ch: u8 = s[0];
+    while ch != 0 {
+        if ch >= 'a' && ch <= 'z' {
+            ch -= 32;
+        }
+        put_tile(c, row, ch - 32);
+        c += 1;
+        i += 1;
+        ch = s[i];
+    }
+    return c;
+}
+
+fn print_mid(row: u8, s: *u8) {
+    print(25 - ((text_len(s) + 1) >> 1), row, s);
+}
+
+// a number, at least `width` digits with leading zeros; returns the column after it
+let numbuf: u8[6] @ $0BF8;
+
+fn print_num(col: u8, row: u8, v: u16, width: u8) -> u8 {
+    let n: u8 = 0;
+    let x: u16 = v;
+    loop {
+        numbuf[n] = (x % 10) as u8;
+        x = x / 10;
+        n += 1;
+        if x == 0 && n >= width {
+            break;
+        }
+    }
+    let c: u8 = col;
+    while n != 0 {
+        n -= 1;
+        put_tile(c, row, numbuf[n] + 16);
+        c += 1;
+    }
+    return c;
+}
+
+// a 1-row box frame of bar tiles under a heading, used by plain screens
+fn rule(row: u8) {
+    fill_row(row, T_BAR);
+}
+
+// ---- art --------------------------------------------------------------------------------------------------------------
+// w x h tiles from a layout table
+fn draw_block(col: u8, row: u8, w: u8, h: u8, t: *u8) {
+    let k: u8 = 0;
+    for y in 0..h {
+        for x in 0..w {
+            put_tile(col + x, row + y, t[k]);
+            k += 1;
+        }
+    }
+}
+
+fn draw_mark(col: u8, row: u8) {
+    draw_block(col, row, 6, 5, &logo_t[0]);
+}
+
+fn draw_icon(col: u8, row: u8, i: u8) {
+    draw_block(col, row, 4, 4, &icon_t[(i as u16) << 4]);
+}
+
+// palette: fade step 0 (black) to 3 (full); navy = colour 0 the launcher's navy instead of black
+fn set_pal(k: u8, navy: u8) {
+    let base: u8 = k << 4;
+    for i in 0..16 {
+        let c: u8 = pal_fade[base + i];
+        if i == 0 && navy != 0 {
+            c = bg_fade[k];
+        }
+        poke($8010 + i, c);
+    }
+}
+
+fn fade_in(navy: u8) {
+    for k in 0..4 {
+        set_pal(k, navy);
+        wait_frames(2);
+    }
+}
+
+fn screen_setup() {
+    mmio_write(PPU_CTRL, 0);
+    mmio_write($06, $40);            // tiles at $4000
+    mmio_write($07, MAP_PAGE);       // map at $7000
+    mmio_write($08, $78);            // sprites at $7800
+    mmio_write($02, 0);
+    mmio_write($03, 0);
+    mmio_write($09, 0);
+    mmio_write($0A, 0);              // palette bank 0
+    mmio_write($0C, 0);              // no attribute map, LYC at the start of the line
+    clear_map();
+    hide_sprites();
+}
+
+// ---- the slide: a new screen settles in from one side in 3 frames, under a pinned status bar ----------------------------
+// The status bar (rows 0-2) never moves: each frame the scroll is 0 down to line 23, then the slide's offset (a raster
+// split on the LYC flag, at the start of line 24's blank).  dir 0 from the right, 1 from the left.
+fn split_scroll(x: u16) {
+    mmio_write($02, 0);
+    mmio_write($09, 0);
+    mmio_write(PPU_LYC, 23);
+    mmio_write(PPU_STAT, 4);
+    while (mmio_read(PPU_STAT) & 4) == 0 {
+    }
+    while (mmio_read(PPU_STAT) & $40) == 0 {
+    }
+    mmio_write($02, x as u8);
+    mmio_write($09, (x >> 8) as u8 & 1);
+}
+
+data slide_r: u16 = [24, 16, 8];
+data slide_l: u16 = [488, 496, 504];
+
+fn slide_in(dir: u8) {
+    for k in 0..3 {
+        wait_vblank();
+        if dir == 0 {
+            split_scroll(slide_r[k]);
+        } else {
+            split_scroll(slide_l[k]);
+        }
+    }
+    wait_vblank();
+    mmio_write($02, 0);
+    mmio_write($09, 0);
+}
+
+// ---- the clock chip ----------------------------------------------------------------------------------------------------
+fn rtc(reg: u8) -> u8 {
+    poke($FFEC, reg);
+    return peek($FFED);
+}
+
+fn rtc_set(reg: u8, v: u8) {
+    poke($FFEC, reg);
+    poke($FFED, v);
+}
+
+// hh:mm at col, row (12-hour when the settings say so); returns the column after it
+fn print_time(col: u8, row: u8, h: u8, m: u8) -> u8 {
+    let hh: u8 = h;
+    if (os.set[ST_FLAGS] & 8) != 0 {
+        if hh == 0 {
+            hh = 12;
+        } else if hh > 12 {
+            hh -= 12;
+        }
+    }
+    let c: u8 = print_num(col, row, hh as u16, 2);
+    put_tile(c, row, ':' - 32);
+    return print_num(c + 1, row, m as u16, 2);
+}
+
+// ---- the card -----------------------------------------------------------------------------------------------------------
+fn card_xfer(op: u8, src: u8, bank: u8, off: u16, ram: u16, len: u16) {
+    rq.op = op;
+    rq.src = src;
+    rq.bank = bank;
+    rq.off = off;
+    rq.ram = ram;
+    rq.len = len;
+    card_io(&rq as u16);
+}
+
+// the mounted profile box
+fn prof_read(off: u16, ram: u16, len: u16) {
+    card_xfer(0, ctx.src, ctx.bank, off, ram, len);
+}
+
+fn prof_write(off: u16, ram: u16, len: u16) {
+    card_xfer(1, ctx.src, ctx.bank, off, ram, len);
+}
+
+// the profile header copy in os.prof back to the card: the fields OWL owns ($00-$1B); the diary head and count and
+// the place clock after them belong to the system ROM's routines, which keep them on the card
+fn prof_save() {
+    if ctx.ok != 0 {
+        prof_write(0, &os.prof[0] as u16, PF_DHEAD);
+    }
+}
+
+fn tray_save() {
+    if ctx.ok != 0 {
+        prof_write(PF_TRAY, &os.tray[0] as u16, 64);
+    }
+}
+
+// the diary flag in the card context follows the profile's Pause flag
+fn ctx_flags() {
+    ctx.flags = 0;
+    if (os.prof[PF_FLAGS] & 1) == 0 {
+        ctx.flags = CTX_DIARY_ON;
+    }
+}
+
+fn log(verb: u8, app: u8, item: u16) {
+    diary_log(verb, app, item);
+}
+
+// ---- device settings ----------------------------------------------------------------------------------------------------
+// os.set back to the clock chip, with its Fletcher-16 (sum1 at +30, sum2 at +31, both mod 255, over +0..+29)
+// Fletcher-16 of n bytes at p: (sum2 << 8) | sum1, both mod 255 (docs/MAPPER_CARD_LINK.md)
+fn fl16(p: *u8, n: u8) -> u16 {
+    let s1: u16 = 0;
+    let s2: u16 = 0;
+    for i in 0..n {
+        s1 += p[i];
+        if s1 >= 255 {
+            s1 -= 255;
+        }
+        s2 += s1;
+        if s2 >= 255 {
+            s2 -= 255;
+        }
+    }
+    return (s2 << 8) | s1;
+}
+
+fn settings_save() {
+    os.set[0] = 'O';
+    os.set[1] = 0;
+    let f: u16 = fl16(&os.set[0], 30);
+    os.set[30] = f as u8;
+    os.set[31] = (f >> 8) as u8;
+    for i in 0..32 {
+        rtc_set($0E + i, os.set[i]);
+    }
+    os.set_ok = 1;
+}
+
+// the slot of the running app's resume record under key (author KEY_AUTHOR, number n)
+fn set_key(n: u16) {
+    ctx.key[0] = KEY_AUTHOR;
+    ctx.key[1] = 0;
+    ctx.key[2] = n as u8;
+    ctx.key[3] = (n >> 8) as u8;
+}
+
+// ---- page screens ---------------------------------------------------------------------------------------------------------
+// a page's own screen: the status bar (OWL, the title, the clock) over a rule; the rest blank; shown at once
+fn page_frame(title: *u8) {
+    screen_setup();
+    print(1, 1, "OWL");
+    print(6, 1, title);
+    let h: u8 = rtc(4);
+    let m: u8 = rtc(2);
+    if h < 24 && m < 60 {
+        print_time(44, 1, h, m);
+    }
+    rule(2);
+    set_pal(3, 1);
+    mmio_write(PPU_CTRL, SHOW_ALL);
+}
+
+// a menu: n lines from row (the caller drew them at col + 2); a '>' at col marks the choice.  Up and down move it.
+// Returns the line picked with A, 255 for B (back), 254 for the OWL button (home).
+fn choose(col: u8, row: u8, n: u8, sel: u8) -> u8 {
+    let c: u8 = sel;
+    let k: u8 = 0;
+    settle_pad();
+    loop {
+        put_tile(col, row + c, '>' - 32);
+        wait_vblank();
+        k = pressed();
+        if (pressed2() & P2_OWL) != 0 {
+            return 254;
+        }
+        if (k & P_UP) != 0 && c > 0 {
+            put_tile(col, row + c, 0);
+            c -= 1;
+        }
+        if (k & P_DOWN) != 0 && c + 1 < n {
+            put_tile(col, row + c, 0);
+            c += 1;
+        }
+        if (k & P_A) != 0 {
+            return c;
+        }
+        if (k & P_B) != 0 {
+            return 255;
+        }
+    }
+    return 255;
+}
+
+// PopPol, standing at pixel x, y (sprites 4-7); blink = eyes shut
+fn poppol_at(x: u16, y: u8, blink: u8) {
+    let t: u8 = 0;
+    if blink != 0 {
+        t = 4;
+    }
+    sprite(4, x, y, poppol_t[t], 0);
+    sprite(5, x + 8, y, poppol_t[t + 1], 0);
+    sprite(6, x, y + 8, poppol_t[t + 2], 0);
+    sprite(7, x + 8, y + 8, poppol_t[t + 3], 0);
+}
+
+// PopPol says two lines (rows 4-5, from column 6), standing at the left; a short chirp unless the profile says quiet
+fn guide(a: *u8, b: *u8) {
+    fill_row(4, 0);
+    fill_row(5, 0);
+    poppol_at(16, 30, 0);
+    print(6, 4, a);
+    print(6, 5, b);
+    if (os.prof[PF_FLAGS] & 4) == 0 {
+        chirp();
+    }
+}
+
+// PopPol's chirp: one short high note on pulse channel 1 (it fades by itself)
+fn chirp() {
+    mmio_write(PSG_MASTER, $F7);
+    mmio_write(PSG_P1_ENV, $A2);
+    mmio_write(PSG_P1_SWP, 0);
+    mmio_write(PSG_P1_LO, $40);
+    mmio_write(PSG_P1_HI, $C6);
+}
+
+// "press A" and wait for it (B also goes on)
+fn go_on(row: u8) {
+    print_mid(row, "Press A to go on.");
+    wait_press(P_A | P_B);
+}
+
+// the two things setup asks you to remember
+fn done_words() {
+    print(6, 13, "Two things to remember:");
+    print(6, 15, "Hold the OWL button any time for your Tray.");
+    print(6, 16, "Press Select in the launcher to ask me.");
+    go_on(20);
+}
+
+// n bytes from `to` set to v (DMA fill; the CPU waits)
+fn mem_fill(to: u16, n: u16, v: u8) {
+    mmio_write(DMA_SRC_L, v);
+    mmio_write(DMA_DST_L, to as u8);
+    mmio_write(DMA_DST_H, (to >> 8) as u8);
+    mmio_write(DMA_LEN_L, n as u8);
+    mmio_write(DMA_LEN_H, (n >> 8) as u8);
+    mmio_write(DMA_CTRL, $82);
+}
+
+// v as two hex digits; returns the column after them
+fn print_hex(col: u8, row: u8, v: u8) -> u8 {
+    let h: u8 = v >> 4;
+    let l: u8 = v & 15;
+    if h < 10 {
+        put_tile(col, row, h + 16);
+    } else {
+        put_tile(col, row, h + 23);
+    }
+    if l < 10 {
+        put_tile(col + 1, row, l + 16);
+    } else {
+        put_tile(col + 1, row, l + 23);
+    }
+    return col + 2;
+}

@@ -17,13 +17,32 @@ import owfc  # noqa: E402
 import owp   # noqa: E402
 
 SRC = ROOT / "owl" / "sysrom" / "sysrom.owfc"
+EXT = ROOT / "owl" / "sysrom" / "sysext.owsc"      # routines in OWSC (v0.3: the card routines, jump table 7-10)
+EXT_AT = 0xE000
+EXT_ZP = (0x0C, 0x2F)                                # the OS part of page 0 (the boot code uses $00-$0B)
+EXT_PARAMS = (0xF0, 0xFF)
 OUT = ROOT / "build" / "sysrom.bin"
 SUM_AT = 0xFFF0 - 0xC000
 CHECKED_END = 0xFFE0 - 0xC000
 
 
+def source() -> str:
+    """The whole system ROM as OWFC: sysrom.owfc, then sysext.owsc compiled as a library at $E000."""
+    sys.path.insert(0, str(ROOT / "lang"))
+    import owsc
+    ext, _ = owsc.compile_program_ex(EXT.read_text(), base_addr=EXT_AT, path=EXT, program="library", zp=EXT_ZP,
+                                     params=EXT_PARAMS)
+    return SRC.read_text() + "\n; ==== owl/sysrom/sysext.owsc, compiled by tools/build_sysrom.py ====\n" + ext
+
+
+def labels() -> dict:
+    out: dict = {}
+    owfc.assemble(source(), base_addr=0xC000, base_dir=SRC.parent, labels_out=out)
+    return out
+
+
 def build() -> bytes:
-    img = bytearray(owfc.assemble(SRC.read_text(), base_addr=0xC000, base_dir=SRC.parent))
+    img = bytearray(owfc.assemble(source(), base_addr=0xC000, base_dir=SRC.parent))
     assert len(img) == 0x4000, len(img)
     s = owp.fletcher16(img, 0, CHECKED_END)
     img[SUM_AT] = s & 0xFF
@@ -32,10 +51,13 @@ def build() -> bytes:
 
 
 def used(img: bytes) -> tuple[int, int]:
-    """(bytes of code and data from $C000 up to the last non-zero byte before the fixed tables, fixed tables)."""
+    """(bytes of code and data in use below the fixed tables: the hand-written part from $C000 plus the OWSC part from
+    $E000, fixed tables)."""
     code_end = 0xFF00 - 0xC000
-    last = max(i for i in range(code_end) if img[i])
-    return last + 1, 0x4000 - code_end
+    ext = EXT_AT - 0xC000
+    last = max(i for i in range(ext) if img[i])
+    last2 = max([i for i in range(ext, code_end) if img[i]] or [ext - 1])
+    return last + 1 + (last2 + 1 - ext), 0x4000 - code_end
 
 
 def main():

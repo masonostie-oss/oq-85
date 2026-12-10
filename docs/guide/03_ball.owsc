@@ -1,0 +1,49 @@
+// a ball that bounces: a struct, a pointer, a sprite
+struct Ball { x: u16, y: u8, dx: i8, dy: i8 }
+
+let ball: Ball;
+let oam: u8[4] @ $7800;                         // sprite 0: y, x low, tile, attributes
+
+data dot = [$00, $11, $11, $00, $01, $11, $11, $10, $11, $11, $11, $11, $11, $11, $11, $11,
+            $11, $11, $11, $11, $11, $11, $11, $11, $01, $11, $11, $10, $00, $11, $11, $00];
+
+fn wait_frame() {
+    mmio_write(PPU_STAT, 2);
+    while (mmio_read(PPU_STAT) & 2) == 0 {
+    }
+}
+
+fn step(b: *Ball) {
+    b.x = b.x + b.dx;                           // u16 plus i8: 16-bit and signed
+    b.y = b.y + b.dy as u8;
+    if b.x < 2 || b.x > 390 {
+        b.dx = -b.dx;
+    }
+    if b.y < 2 || b.y > 190 {
+        b.dy = -b.dy;
+    }
+}
+
+fn main() {
+    mmio_write(PPU_TILE_HI, $40);
+    mmio_write(PPU_MAP_HI, $70);
+    mmio_write(PPU_OAM_HI, $78);
+    for i in 0..32 {
+        poke($4020 + i, dot[i]);
+    }
+    poke($8010, $00);                           // colour 0: black
+    poke($8011, $30);                           // colour 1: red
+    ball.x = 100;
+    ball.y = 50;
+    ball.dx = 2;
+    ball.dy = 1;
+    mmio_write(PPU_CTRL, $8C);                  // display, background and sprites on
+    loop {
+        wait_frame();
+        step(&ball);
+        oam[0] = ball.y;
+        oam[1] = ball.x as u8;
+        oam[2] = 1;
+        oam[3] = ((ball.x >> 8) as u8 & 1) << 4;   // bit 4: x's ninth bit
+    }
+}
