@@ -22,8 +22,13 @@ def check(name, cond):
     fails += 0 if cond else 1
 
 
+OPT = "--opt" in sys.argv          # run every program through the peephole pass too (lang/owsc_opt.py)
+
+
 def run(src, cycles=4_000_000, path=None, **kw):
     """Compile and run until the program's final `wai` (made a `hlt` here so the run stops there)."""
+    if OPT and not kw.get("legacy"):
+        kw["opt"] = True
     if path is not None:
         text = owsc.compile_program_ex(src, path=path, **kw)[0]
     else:

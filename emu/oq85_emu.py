@@ -15,6 +15,10 @@ timing, stalls and interrupts come out the same as the RTL.  tools/trace_diff.py
 compares this emulator's trace against the RTL testbench (sim/tb_trace.sv).
 
 All constants come from spec/oq85_spec.json through tools/oq85_spec_gen.py.
+
+This Python model is the REFERENCE the tests check everything against (the RTL, the fast C core emu/fast/oq85core.c).
+It is not for playing: to run the OQ 85, use OQ85.exe (the fast core).  Rule: change this file first, then port the
+change to the C core and run tools/test_fast.py.
 """
 
 from __future__ import annotations
@@ -1680,6 +1684,9 @@ def main() -> None:
             save_ppm(args.ppm, w, h, fb); print(f"Saved {w}x{h} PPM -> {args.ppm}")
 
     if args.window:
+        print("The Python emulator is the test reference now and is too slow to play: open the file in OQ85.exe "
+              "instead (drag it onto the .exe).")
+        return
         if not try_show_window(emu, rom_bytes, args.base, args.pad & 0xFF, wav_path=args.wav, wav_loud=args.wav_loud):
             print("No GUI display available; use --bmp to inspect the frame.")
 
