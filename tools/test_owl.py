@@ -14,12 +14,14 @@ the master plan, "OWL 85 v1 on the emulator and the RTL".
    style, the profile part (name, colour, PopPol), what lands in the clock chip and on the card, then the launcher
 4. the boot decision: a blank card (Format), a damaged header (Repair), no card (guest), Start+Select (System), OWL
    held (safe start), A held with a cart, a Pocket with only a game
-5. the launcher and its pages with a ready card: the status bar, PopPol, R puts an icon in the Tray, holding OWL opens
-   the Tray, Start there saves a bundle, Select asks PopPol, Spaces lists the diary, Settings changes and saves,
-   Utilities opens the System screen and its tests, Arcade and Start play the cart and its return lands
-   back in the launcher; the place across a power-off (the launcher's cursor, the page that was open, B held skips it)
-6. RTL = emulator cycle for cycle: power-on with a ready card (the boot counted on the card, the diary written, the
-   launcher's place read), the launcher, A on Arcade, the cart starting
+5. the launcher and its pages with a ready card: the status bar, PopPol, Y puts an icon in the Tray, holding OWL opens
+   the Tray, Start there empties it, Select asks PopPol, Settings changes and saves, Cart and Start play the cart and
+   its return lands back in the launcher; the place across a power-off (the launcher's cursor, the page that was
+   open, B held skips it)
+6. the apps: a note typed in Notebook and kept in the Files box, Drives lists and deletes it after a power-off, Time's
+   tabs and alarm (rung by the launcher), Utilities' calculator, dice, monitor and System
+7. RTL = emulator cycle for cycle: power-on with a ready card (the boot counted on the card, the diary written, the
+   launcher's place read), the launcher, A on Cart, the cart starting
 Exit code 0 = all pass."""
 from __future__ import annotations
 
@@ -54,11 +56,12 @@ BROM = (OUT / "board_rom.bin").read_bytes()
 
 OW = 0x300
 D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
-S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_SPACES, S_SETTINGS, S_TRAY = range(1, 10)
-PG = dict(boot=2, setup=3, profile=4, card=5, system=6, spaces=7, settings=8, tray=9, tests=10, ask=11)
+S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_DRIVES, S_SETTINGS, S_TRAY = range(1, 10)
+PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tray=9, tests=10, ask=11, notebook=12,
+          time=13, util=14, noteedit=15, listen=16, arcade=17)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
-LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "SPACES", "SETTINGS"]
+LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
 
@@ -71,12 +74,18 @@ def check(name, ok, detail=""):
 
 
 # ---------------------------------------------------------------- boards and cards
-def profile_card(name="MASON", flags=0, tray=b"", diary=()) -> bytearray:
-    """The test board's memory card (4 banks, PROFILE box at bank 1) with an OWL profile already made."""
-    spec = OB.build("station", b"", 0xC000)
-    card = bytearray(spec.side)
+def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearray:
+    """The test board's memory card (4 banks, PROFILE box at bank 1) with an OWL profile already made.  banks=8: a
+    128 KB card with only the profile box (one bank), so OWL makes a Files box in banks 2-7.  banks=0: the card
+    OQ85.exe made at first (64 KB, the profile box over all three banks)."""
+    if banks == 4:
+        card = bytearray(OB.build("station", b"", 0xC000).side)
+    elif banks == 0:                                 # OQ85.exe's first cards: 64 KB, one profile box over banks 1-3
+        card = owp.memory_card(4, "MEMORY CARD", 0x12345678)
+    else:
+        card = owp.memory_card(banks, "MASON CARD", 0x12345678, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)])
     b = PROFILE_BANK * owp.BANK
-    card[b:b + 0x1000] = bytes(0x1000)
+    card[b:b + 0x1400] = bytes(0x1400)
     h = bytearray(32)
     h[0:4] = b"OWLP"
     h[5], h[6], h[7] = flags, 2, 1
@@ -168,9 +177,19 @@ class Box:
         return self.m[OW + i]
 
     def text(self, row, col=0, n=50) -> str:
+        """The row as text, in capitals (lower-case tiles too); a button key reads [A], [START]."""
         mb = self.m[0x7000:0x7800]
+        ab = self.m[0x6800:0x7000]
         n = min(n, 50 - col)
-        return "".join(chr(t + 0x20) if t < 64 else "#" for t in mb[row * 64 + col:row * 64 + col + n]).rstrip()
+        out = []
+        for i in range(row * 64 + col, row * 64 + col + n):
+            t, a = mb[i], ab[i]
+            if a & 8:
+                out.append(chr(0x41 + t) if t < 26 else chr(0x41 + t - 26) if t < 52 else "[" if t == 52
+                           else "]" if t == 53 else "#")
+            else:
+                out.append(chr(t + 0x20) if t < 64 else "#")
+        return "".join(out).rstrip()
 
     def screen(self) -> str:
         return "\n".join(self.text(r) for r in range(25))
@@ -231,8 +250,8 @@ def test_images():
           ", ".join(f"{n} {s[n]:,} B" for n in build_owl.PAGES.values()),
           not bad and all(g <= 0x2000 for g in grp), str(bad))
     check(f"6 or more OWL ROM pages are free (decision 50): {INFO['free_pages']}", INFO["free_pages"] >= 6)
-    free = BROM[(build_owl.FIRST_PAGE + len(build_owl.GROUPS)) * 0x2000:OWLB * owp.BANK - 2 * OWLB]
-    check("the free OWL ROM pages are erased ($FF)", all(b == 0xFF for b in free))
+    free = BROM[(build_owl.FIRST_PAGE + len(build_owl.GROUPS) + 1) * 0x2000:OWLB * owp.BANK - 2 * OWLB]
+    check("the free OWL ROM pages (after Listen's songs page) are erased ($FF)", all(b == 0xFF for b in free))
     check("page 1 holds the art tiles the core copies at start", BROM[0x2000:0x2000 + 32 * INFO["art_tiles"]] ==
           (ROOT / "owl" / "gen" / "owl_tiles.bin").read_bytes())
     arr = INFO["arrays"]
@@ -251,7 +270,7 @@ def test_card_routines():
     bd.attach(e)
     img = bd.side.data
     B = PROFILE_BANK * owp.BANK
-    img[B + 0x100:B + 0x1000] = bytes(0xF00)
+    img[B + 0x100:B + 0x1400] = bytes(0x1300)
     img[B + 0x1C:B + 0x20] = bytes(4)
 
     def call(n, **regs):
@@ -315,6 +334,28 @@ def test_card_routines():
           all(SYSROM[8 + 8 * n:8 + 8 * n + 8] == bytes(owfc.assemble(
               f".org $C000\nldi r2, #{lab[f] >> 8}\nldi r3, #{lab[f] & 255}\njmp p1\nnop"))
               for n, f in ((7, "x_save_place"), (8, "x_load_place"), (9, "x_diary_log"), (10, "x_card_io"))))
+
+    # score_submit (kit entry 76, decision 54): the best six per game, highest first, in the profile box at $1200
+    def kit(n, args=b""):
+        a = 0xC008 + 8 * n
+        e.mem[0xF0:0xF0 + len(args)] = args
+        code = owfc.assemble(f".org $0400\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x400)
+        e.mem[0x400:0x400 + len(code)] = code
+        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        e.run(max_cycles=3_000_000, max_instr=None)
+        return e.r[4]
+
+    ctx(key=(1, 0, 0x77, 0))
+    ranks = [kit(76, struct.pack("<H", v)) for v in (300, 500, 100, 500, 50, 50, 50)]
+    rec = bytes(img[B + 0x1200:B + 0x1210])
+    check("score_submit: places 1, 1, 3, 2, 5, 6, then 0 (not among the best six); the record holds the key and "
+          "500 500 300 100 50 50", ranks == [1, 1, 3, 2, 5, 6, 0] and
+          rec == bytes([1, 0, 0x77, 0]) + struct.pack("<6H", 500, 500, 300, 100, 50, 50), f"{ranks} {rec.hex()}")
+    ctx(key=(1, 0, 0x78, 0))
+    r = kit(76, struct.pack("<H", 7))
+    check("another game gets the next record", r == 1 and bytes(img[B + 0x1210:B + 0x1216]) == bytes([1, 0, 0x78, 0, 7, 0]))
+    ctx(ok=0)
+    check("no profile mounted: 0", kit(76, struct.pack("<H", 9)) == 0)
 
 
 # ---------------------------------------------------------------- 3. first-run setup
@@ -439,112 +480,76 @@ def test_launcher():
     b = Box(board(side=profile_card(diary=[(9, 0, 7, 0, 12, 6, 9, 0)])))
     ok = b.until(lambda b: b.in_launcher(4), 100)
     check("a ready card: straight to the launcher (logo off), name, card, the clock; the eight icons and names in "
-          "the settled order; the cursor on Arcade (a cart is in)",
+          "the settled order (the Master Bible's OWL '85 set); the cursor on Cart (a cart is in)",
           ok and b.text(1, 0, 11) == " OWL  MASON" and b.text(1, 44) == "09:30" and
-          b.text(10).split() == LABELS[:4] and b.text(18).split() == LABELS[4:] and b.ow(2) == 5 and
-          b.sprite(0)[:2] == [100, 132], b.text(1))
-    check("PopPol stands in the corner (4 sprites) and the hint bar (row 24) says A opens, Y puts in the Tray, Select "
-          "asks, Start plays the cart",
+          b.text(10).split() == LABELS[:4] and b.text(18).split() == LABELS[4:] and b.ow(2) == 6, b.text(18))
+    check("PopPol stands in the corner (4 sprites); the hint bar (row 24) draws each button as a key: A opens, Y puts "
+          "in the Tray, Select asks, Start plays the cart",
           b.sprite(4)[1] == 376 & 255 and b.sprite(4)[3] & 0x10 and
-          b.text(24) == " A OPEN  Y TO TRAY  SELECT ASK  START PLAY CART", b.text(24))
+          b.text(24) == " [A] OPEN  [Y] TRAY  [SELECT] ASK  [START] CART", b.text(24))
+    check("text is in lower case where it is written so (the text tiles from 256, attribute map on)",
+          b.m[0x7000 + 18 * 64 + b.text(18).index("ISTEN")] == ord("i") - ord("a") and
+          b.m[0x6800 + 18 * 64 + b.text(18).index("ISTEN")] == 8)
     check("the boot is counted on the card and in the diary", b.prof(0x1A)[0] == 1 and b.diary()[0][0] == 1)
     b.keys("RB")
     check("R (a tab button) does nothing in the launcher", bytes(b.prof(0x100, 4)) == bytes(4))
     b.keys("Y")
     check("Y puts the icon under the cursor in the Tray, on the card too", bytes(b.prof(0x100, 4)) ==
-          bytes([1, 5, 0, 0]) and b.has("ADDED TO THE TRAY"))
+          bytes([1, 6, 0, 0]) and b.has("ADDED TO THE TRAY"))
     b.keys("L Y R")
     b.hold_owl()
     check("holding OWL opens the Tray: PopPol's strip (the last thing done) and the two entries",
-          b.page() == PG["tray"] and b.has("ARCADE") and b.has("LISTEN") and "LAST:" in b.text(4))
-    b.keys("ST")
-    check("Start in the Tray opens its menu: a box on the right, the hint bar says A picks, B closes",
-          "SAVE AS A BUNDLE" in b.text(4, 29) and "EMPTY THE TRAY" in b.text(5, 29) and
-          b.text(24) == " A PICK  B CLOSE", b.text(4))
-    b.keys("A")
-    check("its Save as a bundle saves the Tray as a bundle (name = date and time, 2 entries) and says so in the launcher",
-          b.until(lambda b: b.in_launcher(), 60) and b.prof(0x400, 13) == b"12-06 09:30 \x02" and
-          b.has("SAVED AS A BUNDLE"))
-    b.keys("SEL")
+          b.page() == PG["tray"] and b.has("CART") and b.has("ARCADE") and "LAST:" in b.text(4))
+    b.keys("B SEL")
     check("Select asks PopPol: five questions", b.page() == PG["ask"] and b.has("WHAT WAS I DOING?") and
           b.has("GIVE ME A TIP."))
     b.keys("D D A")
-    check("'What's in my Tray?': the two things", b.has("YOUR TRAY HOLDS 2:") and b.has("ARCADE, LISTEN"))
+    check("'What's in my Tray?': the two things", b.has("YOUR TRAY HOLDS 2:") and b.has("CART, ARCADE"))
     b.keys("U U A")
     check("'What was I doing?' reads the diary", b.has("AT 12-06 09:30 YOU") and b.has("WORKED ON YOUR TRAY"))
     b.keys("B")
     b.until(lambda b: b.in_launcher(), 60)
-    b.keys("R A")
-    check("Spaces lists the diary, newest first, with dates and words", b.page() == PG["spaces"] and
-          b.has("[DIARY]") and "OPENED SPACES" in b.text(6) and b.has("TURNED ON (BOOT 1)") and
-          b.has("SCORED 7"))
-    b.keys("R")
-    check("right: the saved bundles", b.has("[BUNDLES]") and b.has("12-06 09:30   2 THINGS"))
-    b.keys("A")
-    check("A puts the bundle in the Tray and goes back to the launcher", b.until(lambda b: b.in_launcher(), 60) and
-          b.has("THE BUNDLE IS IN THE TRAY NOW"))
     b.hold_owl()
-    b.keys("ST D A")
-    check("Tray menu, Empty the Tray: the one dialog asks first, No has the cursor",
-          b.has("TAKE EVERYTHING OUT OF THE TRAY?") and b.has("YES, EMPTY IT") and b.text(24) == " A PICK  B NO")
+    b.keys("ST")
+    check("Start in the Tray opens its menu: a box on the right, the hint bar says A picks, B closes",
+          "EMPTY THE TRAY" in b.text(4, 29) and b.text(24) == " [A] PICK  [B] CLOSE", b.text(4))
+    b.keys("A")
+    check("Empty the Tray: the one dialog asks first, No has the cursor",
+          b.has("TAKE EVERYTHING OUT OF THE TRAY?") and b.has("YES, EMPTY IT") and b.text(24) == " [A] PICK  [B] NO")
     b.keys("A")
     check("No keeps the Tray as it was; the Tray's hint bar is back",
-          b.page() == PG["tray"] and bytes(b.prof(0x100, 2)) == bytes([1, 5]) and b.has("ARCADE") and
-          b.text(24) == " A OPEN  X TAKE OUT  START MENU  B BACK", b.text(24))
-    b.keys("ST D A D A")
+          b.page() == PG["tray"] and bytes(b.prof(0x100, 2)) == bytes([1, 6]) and b.has("ARCADE") and
+          b.text(24) == " [A] OPEN  [X] TAKE OUT  [START] MENU  [B] BACK", b.text(24))
+    b.keys("ST A D A")
     check("Yes empties it, on the card too", b.has("THE TRAY IS EMPTY. PRESS Y ON AN ICON") and
           bytes(b.prof(0x100, 64)) == bytes(64))
-    b.keys("B")
-    b.until(lambda b: b.in_launcher(), 60)
-    b.keys("A")
-    check("Spaces opens where it was left: the bundles tab", b.until(lambda b: b.page() == PG["spaces"], 30) and
-          b.has("[BUNDLES]") and b.text(24) == " A PUT IN THE TRAY  X DELETE  L/R TABS  B DONE", b.text(24))
-    b.keys("SEL")
-    check("Select in Spaces: PopPol in the corner with the screen's help line", b.has("BUNDLES: A PUTS ONE") and
-          b.has("SELECT AGAIN: ASK ME MORE.") and b.sprite(4)[0] == 176)
-    b.keys("B")
-    check("any other button puts it away", not b.has("BUNDLES: A PUTS ONE") and b.sprite(4)[0] >= 240 and
-          b.page() == PG["spaces"])
-    b.keys("X")
-    check("X asks before it deletes a bundle", b.has("DELETE THIS BUNDLE?") and b.has("YES, DELETE IT"))
-    b.keys("A")
-    check("No keeps the bundle", b.has("12-06 09:30   2 THINGS") and b.prof(0x400 + 12)[0] == 2)
-    b.keys("X D A")
-    check("Yes deletes it", b.prof(0x400 + 12)[0] == 0 and not b.has("12-06 09:30   2 THINGS"))
-    b.keys("LB")
-    check("L or R: the other tab (the diary)", b.has("[DIARY]") and "Y TO TRAY" in b.text(24))
     b.keys("B")
     b.until(lambda b: b.in_launcher(), 60)
     b.keys("R A")
     check("Settings: this OQ 85, your card (diary), PopPol (on, chirp, how much it talks)", b.page() == PG["settings"]
           and b.has("LOGO AT POWER-ON") and b.has("CLEAR THE DIARY") and b.has("POPPOL TALKS"))
+    b.keys("SEL")
+    check("Select in Settings: PopPol in the corner with the screen's help line", b.has("UP AND DOWN PICK A LINE") and
+          b.has("SELECT AGAIN: ASK ME MORE.") and b.sprite(4)[0] == 176)
+    b.keys("B")
+    check("any other button puts it away", not b.has("UP AND DOWN PICK A LINE") and b.sprite(4)[0] >= 240 and
+          b.page() == PG["settings"])
     b.keys("D D A D D A")
     b.keys("B")
     s = b.rtc()[0x0E:0x2E]
     check("changing the clock style and pausing the diary: the clock chip (checksum good) and the card keep them",
           b.until(lambda b: b.in_launcher(), 60) and s[2] & 8 and struct.unpack_from("<H", s, 30)[0] ==
           owp.fletcher16(s, 0, 30) and b.prof(5)[0] & 1 and b.has("SETTINGS SAVED"))
-    n = len(b.diary())
-    b.keys("U L A")
-    check("Utilities opens the System screen; paused diary: opening it wrote nothing",
-          b.page() == PG["system"] and b.has("MEMORY CARD CHECK") and len(b.diary()) == n)
-    b.keys("D D D D A")
-    check("its memory card check reads the card: header good, the boxes", b.page() == PG["tests"] and
-          b.has("HEADER: GOOD") and b.has("PROFILE") and b.has("GAMES"))
-    b.keys("B")
-    b.until(lambda b: b.page() == PG["system"], 30)
-    b.keys("D D D D A")
-    b.until(lambda b: b.in_launcher(), 60)
-    b.keys("D L A")
-    check("A on Arcade plays the game cart that is in (the top cart); it returns and OWL opens the launcher again",
+    b.keys("L A")
+    check("Cart plays the game cart that is in (the top cart); it returns and OWL opens the launcher again",
           b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100) and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
 
     b = Box(board(side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)
     b.keys("ST")
     check("Start plays the top cart; its program returns, OWL opens the launcher again (no logo), the cursor still on "
-          "Arcade, and the diary says played then back", b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100)
-          and b.ow(2) == 5 and b.ow(1) == 0 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E] and
+          "Cart, and the diary says played then back", b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100)
+          and b.ow(2) == 6 and b.ow(1) == 0 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E] and
           [x[0] for x in b.diary()[:2]] == [4, 3])
 
     spec = board(side=profile_card())
@@ -558,43 +563,189 @@ def test_launcher():
     b.e.pad_in2 = 1                                  # hold the OWL button
     b.frames(30)
     b.e.pad_in2 = 0
-    check("the Ten 85 cart from Arcade; holding the OWL button leaves it (sys_exit): back in the launcher, no logo",
-          started and b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100) and b.ow(2) == 5)
+    check("the Ten 85 cart from Cart; holding the OWL button leaves it (sys_exit): back in the launcher, no logo",
+          started and b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100) and b.ow(2) == 6)
 
     spec = board(side=profile_card())
     spec.top = bytearray(spec.top)
     spec.top[0x90] ^= 0xFF                           # the cart's program header: checksum no longer fits
     b = Box(spec)
     b.until(lambda b: b.in_launcher(4), 100)
-    b.keys("D R A")
-    check("a cart whose program header is damaged counts as no cart: Arcade says to put one in, OWL stays",
-          b.ow(2) == 5 and b.has("PUT IN A GAME CART TO PLAY.") and b.ow(1) == 0)
+    b.keys("D R R A")
+    check("a cart whose program header is damaged counts as no cart: Cart says to put one in, OWL stays",
+          b.ow(2) == 6 and b.has("PUT IN A GAME CART TO PLAY.") and b.ow(1) == 0)
 
     # the place across a power-off
     b = Box(board(side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)
     b.keys("R A")
-    b.until(lambda b: b.page() == PG["spaces"], 30)
-    b.keys("R")
+    b.until(lambda b: b.page() == PG["settings"], 30)
+    b.keys("D D D")
     b2 = power_cycle(b)
-    check("power off inside Spaces (bundles list): the next power-on opens Spaces again where it was",
-          b2.until(lambda b: b.page() == PG["spaces"] and b.has("[BUNDLES]"), 120) and b2.ow(2) == 6)
+    check("power off inside Settings: the next power-on opens Settings again (its place kept)",
+          b2.until(lambda b: b.page() == PG["settings"], 120) and b2.ow(2) == 7)
     b2.keys("B")
     b2.until(lambda b: b.in_launcher(), 60)
     b3 = power_cycle(b2, pad=0x20)
     b3.until(lambda b: b.in_launcher(4), 120)
-    check("B held at power-on: the launcher, not the place (the cursor on Arcade, the cart's icon)",
-          b3.in_launcher() and b3.ow(2) == 5 and b3.page() == PG["boot"])
+    check("B held at power-on: the launcher, not the place (the cursor on Cart, the cart's icon)",
+          b3.in_launcher() and b3.ow(2) == 6 and b3.page() == PG["boot"])
 
     b = Box(board("pocket", side=profile_card()))
     check("Pocket, memory card, no cart: launcher, cursor on Drives, no Start hint",
           b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and "START" not in b.text(24))
-    b.keys("D R A")
-    check("Arcade with no game cart in: OWL says to put one in, and stays", b.has("PUT IN A GAME CART TO PLAY.")
+    b.keys("D R R A")
+    check("Cart with no game cart in: OWL says to put one in, and stays", b.has("PUT IN A GAME CART TO PLAY.")
           and b.in_launcher())
 
 
-# ---------------------------------------------------------------- 6. RTL = emulator
+# ---------------------------------------------------------------- 6. the apps
+def test_apps():
+    # Notebook: a new note typed on the keyboard, kept in the Files box OWL made on a 128 KB card
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L A")
+    check("Notebook opens from the launcher: the list with + New note",
+          b.until(lambda b: b.page() == PG["notebook"] and b.has("+ NEW NOTE"), 60))
+    b.keys("A")
+    b.until(lambda b: b.page() == PG["noteedit"], 60)
+    b.keys("A")
+    b.keys("D R R R R R A U R R A ST")
+    check("the editor: A opens the keyboard, typing puts the letters in the note", b.has("HI"))
+    b.keys("B")
+    check("B keeps the note: back in the list, named from its first line",
+          b.until(lambda b: b.page() == PG["notebook"], 60) and b.has("HI") and b"hi" in b.side())
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    b2 = power_cycle(b)
+    b2.until(lambda b: b.in_launcher(4), 120)
+    b2.keys("L A")                                   # the cursor was kept on Notebook
+    check("Drives after a power-off: the card's size and free space, the note in the file list",
+          b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
+          and b2.has("HI"))
+    b2.keys("X")
+    b2.keys("D A")
+    check("X deletes a file after a yes: the list no longer has it", not b2.has("HI") and b2.page() == PG["drives"])
+    b2.keys("RB")
+    check("R switches to the Cart tab: the cart's name", b2.has("TOP TEST CART"))
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+
+    # Time
+    b2.keys("R R R A")
+    check("Time opens on the Clock tab, the day and the date under big digits",
+          b2.until(lambda b: b.page() == PG["time"], 60) and b2.has("[CLOCK]") and b2.has("2026-"))
+    b2.keys("RB")
+    check("R: the Timer tab", b2.has("[TIMER]") and b2.has("START/STOP"))
+    b2.keys("RB RB")
+    b2.keys("A")
+    check("the Alarm tab: A turns the alarm on, kept in the clock chip ($30 bit 0)",
+          b2.has("[ALARM]") and b2.has("THE ALARM IS ON") and b2.rtc()[0x30] & 1 == 1)
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+
+    # Utilities: the calculator, 7 + 8 = 15, then 100 / 7 = 14 and 2 left over
+    b2.keys("L A")
+    b2.until(lambda b: b.page() == PG["util"], 60)
+    b2.keys("U U U L A D D D R R R A U U U L L A D D D R A")
+    check("Utilities, Calc: 7 + 8 = 15", b2.page() == PG["util"] and b2.text(8).strip() == "15")
+    b2.keys("RB A")
+    check("Dice: A rolls two dice and adds them", b2.has("YOU ROLLED"))
+    b2.keys("RB")
+    check("Monitor: addresses and bytes, looking only", b2.has("[MONITOR]") and b2.text(6).startswith("   0000"))
+    b2.keys("RB A")
+    check("System: A opens the System screen", b2.until(lambda b: b.page() == PG["system"], 60))
+
+    # the exe's first 64 KB cards: the profile box's spare banks become the Files box
+    b = Box(board(side=profile_card(banks=0)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    c = b.side()
+    check("a full 64 KB card whose profile box has 3 banks: Drives gives the 2 spare banks to a Files box",
+          b.until(lambda b: b.page() == PG["drives"], 60) and b.has("64 KB CARD") and b.has("NO FILES YET")
+          and c[0x42] == 1 and c[0x50:0x53] == bytes([2, 0, 2]) and c[0x5F] == 3, c[0x40:0x60].hex())
+
+    # the same card grown to 128 KB (OQ85.exe now grows its old 64 KB cards): the new banks join the Files box
+    c = bytearray(c) + bytes(4 * owp.BANK)
+    c[8:10] = struct.pack("<H", 8)
+    c[0x3E:0x40] = struct.pack("<H", owp.fletcher16(c, 0, 0x3E))
+    b = Box(board(side=c))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    c2 = b.side()
+    check("the card grown to 128 KB: Drives gives banks 4-7 to the Files box too (now 6 banks)",
+          b.until(lambda b: b.page() == PG["drives"], 60) and b.has("128 KB CARD") and c2[0x52] == 6
+          and c2[0x42] == 1, c2[0x40:0x60].hex())
+
+    # Time follows the 12-hour clock setting
+    b = Box(board(setup=0x0F, side=profile_card()))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U R A")
+    check("Time in 12-hour style: am or pm after the date", b.until(lambda b: b.page() == PG["time"], 60)
+          and b.until(lambda b: b.text(18).endswith(" AM") or b.text(18).endswith(" PM"), 120), b.text(18))
+
+    # Listen: a built-in song plays, and goes on playing in the launcher; X stops it
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("L L A")
+    check("Listen opens with the three built-in songs", b.until(lambda b: b.page() == PG["listen"], 60)
+          and b.has("MORNING OWL") and b.has("NIGHT DRIVE") and b.has("POCKET WALTZ"))
+    b.keys("A")
+    b.frames(90)
+    check("A plays the song: the player is on, its name and time in the panel, the PSG on",
+          b.m[0x3F0] == 1 and b.text(5).startswith("    MORNING OWL") and "0:01" in b.text(5)
+          and b.e.psg_ctrl[15] & 0x80 if not FAST else b.m[0x3F0] == 1 and b.text(5).startswith("    MORNING OWL"),
+          b.text(5))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    f0 = b.m[0x3FC] | b.m[0x3FD] << 8
+    b.frames(60)
+    f1 = b.m[0x3FC] | b.m[0x3FD] << 8
+    check("back in the launcher the song plays on (the system ROM's frame wait plays it)",
+          b.m[0x3F0] == 1 and f1 > f0 + 40, f"{f0} {f1}")
+    b.keys("A")                                      # the cursor stays on Listen
+    b.until(lambda b: b.page() == PG["listen"], 60)
+    b.keys("X")
+    check("X in Listen stops it", b.m[0x3F0] == 0 and b.has("NOTHING"))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+
+    # Arcade: the cart, install it on the card, play the installed copy, remove it
+    b.keys("R A")
+    check("Arcade: the cart in the slot on the shelf, its maker, no scores yet",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("TOP TEST CART") and b.has("IN THE CART SLOT")
+          and b.has("BY OSTIE WORKS") and b.has("NO SCORES YET"))
+    b.keys("ST A D A")
+    b.frames(30)
+    box = b.side()[0x40:0x80]
+    check("Start, Install: the Files box gives its last 3 banks to a program box with the cart's game",
+          b.has("INSTALLED") and box[0x12] == 3 and box[0x20:0x23] == bytes([5, 0, 3]) and box[0x2F] == 2
+          and b.side()[5 * owp.BANK:8 * owp.BANK] == bytes(b.bd.top.data[0:3 * owp.BANK]) if not FAST else
+          b.has("INSTALLED") and box[0x12] == 3 and box[0x20:0x23] == bytes([5, 0, 3]), box.hex())
+    b.keys("A")
+    check("the shelf: the cart, then the copy on your card", b.has("ON YOUR CARD"))
+    b.keys("D A")
+    check("A on the installed copy starts it from the memory card (side slot, bank 5); it returns to OWL",
+          b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 200) and b.ow(4) == 2
+          and bytes(b.m[0x70:0x73]) == bytes([0xC8, 0xE0, 0x5E]))
+    b.keys("A")
+    b.until(lambda b: b.page() == PG["arcade"], 60)
+    b.keys("D X D A")
+    box = b.side()[0x40:0x80]
+    check("X removes it (after a yes): the banks go back to the Files box",
+          box[0x12] == 6 and box[0x20:0x30] == bytes(16) and not b.has("ON YOUR CARD"), box.hex())
+
+    # the alarm rings on the launcher in its minute
+    spec = board(side=profile_card())
+    r = bytearray(spec.rtc)
+    r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1
+    spec.rtc = bytes(r)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 200))
+
+
+# ---------------------------------------------------------------- 7. RTL = emulator
 def test_rtl():
     import parity
     spec = board(side=profile_card())
@@ -625,8 +776,10 @@ def main():
     test_decisions()
     print("--- 5. the launcher and its pages")
     test_launcher()
+    print("--- 6. the apps")
+    test_apps()
     if not QUICK:
-        print("--- 6. RTL = emulator")
+        print("--- 7. RTL = emulator")
         test_rtl()
     print(f"\n{'ALL PASS' if fails == 0 else f'{fails} FAILED'}")
     sys.exit(1 if fails else 0)

@@ -2356,15 +2356,21 @@ class Compiler:
             self.pruned = sorted(f for f in chunk_of if f not in keep)
             used = "\n".join(self.lines + body_lines + placed_chunks + fn_chunks)
             words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", used))
-            strings = {d: lb for d, lb in strings.items() if lb in words}
             blocks: list[list[str]] = []
             for ln in self.data_lines:
                 if ln and not ln[0].isspace() and ln.rstrip().endswith(":") or not blocks:
                     blocks.append([])
                 blocks[-1].append(ln)
-            data_lines = [ln for b in blocks
-                          if not (b[0] and not b[0][0].isspace() and b[0].rstrip().endswith(":")) or b[0].rstrip()[:-1] in words
-                          for ln in b]
+            while True:              # a kept table keeps what it points at (strings, other tables)
+                data_lines = [ln for b in blocks
+                              if not (b[0] and not b[0][0].isspace() and b[0].rstrip().endswith(":"))
+                              or b[0].rstrip()[:-1] in words
+                              for ln in b]
+                more = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", "\n".join(data_lines))) - words
+                if not more:
+                    break
+                words |= more
+            strings = {d: lb for d, lb in strings.items() if lb in words}
         self.lines.extend(placed_chunks)
         self.lines.extend(fn_chunks)
         if self.runtime:

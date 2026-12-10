@@ -1,0 +1,315 @@
+// OWL page 13: Time (the Master Bible's OWL '85 Work app: clock, stopwatch, timer, alarm).
+//   command 1  four tabs, L and R switch: Clock (big digits, the day and date), Timer (up and down set the minutes,
+//              A starts and stops, X clears), Stopwatch (A starts and stops, X clears; 1/60 s), Alarm (up and down
+//              the hour, left and right the minutes, A on or off).
+// The alarm lives in the clock chip's battery RAM ($2E hour, $2F minute, $30 bit 0 on), so it belongs to the machine
+// and works as a guest; the launcher rings it.  The timer and stopwatch run while Time is open.  Its place (the tab)
+// is kept.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/clock.owsc";
+
+// big digits: 3 x 5 cells, one row per byte (bits 2..0, left to right); each cell is 2 x 2 block tiles
+data big = [7, 5, 5, 5, 7,  2, 6, 2, 2, 7,  7, 1, 7, 4, 7,  7, 1, 7, 1, 7,  5, 5, 7, 1, 1,
+            7, 4, 7, 1, 7,  7, 4, 7, 5, 7,  7, 1, 1, 2, 2,  7, 5, 7, 5, 7,  7, 5, 7, 1, 7];
+data day_t: *u8 = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+let tab: u8;
+let run_on: u8;                  // the timer or stopwatch is running
+let t_frames: u16;               // stopwatch: frames; timer: frames left
+let t_sec: u16;                  // seconds counted (stopwatch) or left (timer)
+let t_min: u8;                   // the timer's minutes
+let last_s: u8;
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_TIME;
+    tab = 0;
+    set_key(KEY_TIME);
+    if load_place(&place[0] as u16) != 0 {
+        tab = place[0] & 3;
+    }
+    t_min = 5;
+    t_sec = 0;
+    t_frames = 0;
+    run_on = 0;
+    let a: u8 = run();
+    set_key(KEY_TIME);
+    mem_fill(&place[0] as u16, 32, 0);
+    place[0] = tab;
+    save_place(&place[0] as u16);
+    mmio_write(PPU_CTRL, 0);
+    return a;
+}
+
+fn put_block(col: u8, row: u8, on: u8) {
+    if on != 0 {
+        put_ext(col, row, BLOCK);
+    } else {
+        put_tile(col, row, 0);
+    }
+}
+
+// a big digit with its top left at col, row (6 x 10 tiles)
+fn big_digit(col: u8, row: u8, d: u8) {
+    for y in 0..5 {
+        let bits: u8 = big[d * 5 + y];
+        for x in 0..3 {
+            let on: u8 = bits & (4 >> x);
+            put_block(col + x * 2, row + y * 2, on);
+            put_block(col + x * 2 + 1, row + y * 2, on);
+            put_block(col + x * 2, row + y * 2 + 1, on);
+            put_block(col + x * 2 + 1, row + y * 2 + 1, on);
+        }
+    }
+}
+
+// two numbers as big digits, hh:mm, centred (rows 6-15)
+fn big_pair(a: u8, b: u8) {
+    big_digit(8, 6, a / 10);
+    big_digit(15, 6, a % 10);
+    put_ext(24, 8, BLOCK);
+    put_ext(24, 12, BLOCK);
+    big_digit(28, 6, b / 10);
+    big_digit(35, 6, b % 10);
+}
+
+fn tabs() {
+    fill_row(4, 0);
+    print(3, 4, " Clock    Timer    Stopwatch    Alarm");
+    let at: u8 = 3;
+    if tab == 1 {
+        at = 12;
+    } else if tab == 2 {
+        at = 21;
+    } else if tab == 3 {
+        at = 34;
+    }
+    put_char(at, 4, '[');
+    let w: u8 = 6;
+    if tab == 1 {
+        w = 6;
+    } else if tab == 2 {
+        w = 10;
+    } else if tab == 3 {
+        w = 6;
+    }
+    put_char(at + w, 4, ']');
+}
+
+fn draw() {
+    page_frame("Time");
+    tabs();
+    last_s = 255;
+    if tab == 0 {
+        hint_bar("{L}{R} Tabs  {Select} Help  {B} Back");
+    } else if tab == 3 {
+        hint_bar("{A} On/off  D-pad set  {L}{R} Tabs  {B} Back");
+    } else {
+        hint_bar("{A} Start/stop  {X} Clear  {L}{R} Tabs  {B} Back");
+    }
+    show();
+}
+
+fn show() {
+    if tab == 0 {
+        let s: u8 = rtc(0);
+        if s == last_s {
+            return;
+        }
+        last_s = s;
+        let h: u8 = rtc(4);
+        let h12: u8 = (os.set[ST_FLAGS] & 8) != 0;
+        if h12 != 0 {
+            h = h % 12;
+            if h == 0 {
+                h = 12;
+            }
+        }
+        big_pair(h, rtc(2));
+        fill_row(18, 0);
+        let c: u8 = print(10, 18, day_t[(rtc(6) + 6) % 7]);
+        c = print(c + 2, 18, "20");
+        c = print_num(c, 18, rtc(9), 2);
+        put_char(c, 18, '-');
+        c = print_num(c + 1, 18, rtc(8), 2);
+        put_char(c, 18, '-');
+        c = print_num(c + 1, 18, rtc(7), 2);
+        c = print(c + 3, 18, ":");
+        c = print_num(c, 18, s, 2);
+        if h12 != 0 {
+            if rtc(4) >= 12 {
+                print(c + 1, 18, "pm");
+            } else {
+                print(c + 1, 18, "am");
+            }
+        }
+    } else if tab == 1 {
+        let m: u8 = t_min;
+        let sx: u8 = 0;
+        if run_on != 0 || t_sec != 0 {
+            m = (t_sec / 60) as u8;
+            sx = (t_sec % 60) as u8;
+        }
+        big_pair(m, sx);
+        fill_row(18, 0);
+        if run_on == 0 && t_sec == 0 {
+            print(10, 18, "Up and down set the minutes.");
+        } else if run_on == 0 {
+            print(10, 18, "Stopped.");
+        }
+    } else if tab == 2 {
+        big_pair((t_sec / 60) as u8 % 100, (t_sec % 60) as u8);
+        fill_row(18, 0);
+        let c2: u8 = print(20, 18, "and ");
+        print_num(c2, 18, t_frames * 100 / 60, 2);
+    } else {
+        big_pair(rtc(R_AL_H) % 24, rtc(R_AL_M) % 60);
+        fill_row(18, 0);
+        if (rtc(R_AL_ON) & 1) != 0 {
+            print(10, 18, "The alarm is on.");
+        } else {
+            print(10, 18, "The alarm is off.");
+        }
+    }
+}
+
+fn ring() {
+    fill_row(18, 0);
+    print(10, 18, "Time's up!");
+    for i in 0..3 {
+        chirp();
+        wait_frames(20);
+    }
+}
+
+// one frame of the running timer or stopwatch
+fn tick() {
+    if run_on == 0 {
+        return;
+    }
+    t_frames += 1;
+    if tab == 2 || run_on == 2 {
+        if t_frames >= 60 {
+            t_frames = 0;
+            t_sec += 1;
+        }
+        if tab == 2 {
+            show();
+        }
+        return;
+    }
+    if t_frames >= 60 {
+        t_frames = 0;
+        if t_sec > 0 {
+            t_sec -= 1;
+        }
+        show();
+        if t_sec == 0 {
+            run_on = 0;
+            ring();
+        }
+    }
+}
+
+fn run() -> u8 {
+    draw();
+    settle_pad();
+    loop {
+        wait_vblank();
+        tick();
+        if tab == 0 {
+            show();
+        }
+        let k: u8 = pressed();
+        let k2: u8 = pressed2();
+        if (k | k2) == 0 {
+            continue;
+        }
+        if (k & P_B) != 0 || (k2 & P2_OWL) != 0 {
+            return ACT_LAUNCHER;
+        }
+        if (k2 & (P2_L | P2_R)) != 0 {
+            run_on = 0;
+            t_sec = 0;
+            t_frames = 0;
+            if (k2 & P2_R) != 0 {
+                tab = (tab + 1) & 3;
+            } else {
+                tab = (tab + 3) & 3;
+            }
+            draw();
+            continue;
+        }
+        if (k & P_SELECT) != 0 {
+            if help("L and R: clock, timer, stopwatch, alarm.") != 0 {
+                os.ov_arg = PG_ASK;
+                os.ov_cmd = 1;
+                return ACT_PAGE;
+            }
+            draw();
+            settle_pad();
+            continue;
+        }
+        if tab == 1 {
+            if run_on == 0 && t_sec == 0 {
+                if (k & P_UP) != 0 && t_min < 99 {
+                    t_min += 1;
+                }
+                if (k & P_DOWN) != 0 && t_min > 1 {
+                    t_min -= 1;
+                }
+            }
+            if (k & P_A) != 0 {
+                if run_on == 0 {
+                    if t_sec == 0 {
+                        t_sec = (t_min as u16) * 60;
+                    }
+                    run_on = 1;
+                    t_frames = 0;
+                } else {
+                    run_on = 0;
+                }
+            }
+            if (k2 & P2_X) != 0 {
+                run_on = 0;
+                t_sec = 0;
+            }
+            show();
+        } else if tab == 2 {
+            if (k & P_A) != 0 {
+                run_on ^= 2;
+            }
+            if (k2 & P2_X) != 0 {
+                run_on = 0;
+                t_sec = 0;
+                t_frames = 0;
+            }
+            show();
+        } else if tab == 3 {
+            let h: u8 = rtc(R_AL_H) % 24;
+            let m: u8 = rtc(R_AL_M) % 60;
+            if (k & P_UP) != 0 {
+                h = (h + 1) % 24;
+            }
+            if (k & P_DOWN) != 0 {
+                h = (h + 23) % 24;
+            }
+            if (k & P_RIGHT) != 0 {
+                m = (m + 1) % 60;
+            }
+            if (k & P_LEFT) != 0 {
+                m = (m + 59) % 60;
+            }
+            rtc_set(R_AL_H, h);
+            rtc_set(R_AL_M, m);
+            if (k & P_A) != 0 {
+                rtc_set(R_AL_ON, (rtc(R_AL_ON) ^ 1) & 1);
+            }
+            show();
+        }
+    }
+    return ACT_LAUNCHER;
+}

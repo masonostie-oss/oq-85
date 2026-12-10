@@ -1,7 +1,7 @@
 // OWL page 9: the Tray (decision 40, owl-vision "OWL keeps your place").  The Tray is one list for the whole system,
 // kept on the card (16 entries): things you put there to come back to.  Hold the OWL button anywhere in OWL for it.
 //   command 1  the quick tray: PopPol's line at the top (the Ask strip: what you were doing; Select asks more), the
-//              entries; A opens one, X takes one out, Start: the menu (save the Tray as a bundle for Spaces, empty it)
+//              entries; A opens one, X takes one out, Start: the menu (empty the Tray)
 //   command 3  add launcher icon ov_arg to the Tray, no screen (Y in the launcher)
 
 include "../abi/owl.owsc";
@@ -52,7 +52,7 @@ fn draw() {
     for i in 0..cnt {
         entry_name(8, 8 + i, os.tray[i << 2], os.tray[(i << 2) + 1]);
     }
-    hint_bar("A open  X take out  Start menu  B back");
+    hint_bar("{A} Open  {X} Take out  {Start} Menu  {B} Back");
 }
 
 fn tray() -> u8 {
@@ -100,23 +100,11 @@ fn tray() -> u8 {
             draw();
         }
         if (k & P_START) != 0 && n != 0 {
-            let m: u8 = 0;
-            if ctx.ok != 0 {
-                m = menu("Save as a bundle|Empty the Tray");
-            } else {
-                m = menu("Empty the Tray");      // as a guest there are no bundles
-                if m == 0 {
-                    m = 1;
-                }
-            }
+            let m: u8 = menu("Empty the Tray");
             if m == 254 {
                 return ACT_LAUNCHER;
             }
-            if m == 0 {
-                save_bundle();
-                return ACT_LAUNCHER;
-            }
-            if m == 1 && confirm("Take everything out of the Tray?", "Yes, empty it") != 0 {
+            if m == 0 && confirm("Take everything out of the Tray?", "Yes, empty it") != 0 {
                 for i in 0..64 {
                     os.tray[i] = 0;
                 }
@@ -127,41 +115,4 @@ fn tray() -> u8 {
         }
     }
     return ACT_LAUNCHER;
-}
-
-// the Tray as a bundle in the first free of the 8 (all taken: the last one goes), named by the date and time
-fn save_bundle() {
-    let at: u8 = BUNDLE_MAX - 1;
-    for i in 0..BUNDLE_MAX {
-        let b: u8 = BUNDLE_MAX - 1 - i;
-        prof_read(PF_BUNDLES + (b as u16) * BUNDLE_LEN + 12, &buf[0] as u16, 1);
-        if buf[0] == 0 {
-            at = b;
-        }
-    }
-    mem_fill(&buf[0] as u16, BUNDLE_LEN, 0);
-    // the name: "MM-DD HH:MM"
-    let m: u8 = rtc(8);
-    let d: u8 = rtc(7);
-    let h: u8 = rtc(4);
-    let mi: u8 = rtc(2);
-    buf[0] = '0' + m / 10;
-    buf[1] = '0' + m % 10;
-    buf[2] = '-';
-    buf[3] = '0' + d / 10;
-    buf[4] = '0' + d % 10;
-    buf[5] = ' ';
-    buf[6] = '0' + h / 10;
-    buf[7] = '0' + h % 10;
-    buf[8] = ':';
-    buf[9] = '0' + mi / 10;
-    buf[10] = '0' + mi % 10;
-    buf[11] = ' ';
-    buf[12] = tray_count();
-    for i in 0..64 {
-        buf[16 + i] = os.tray[i];
-    }
-    prof_write(PF_BUNDLES + (at as u16) * BUNDLE_LEN, &buf[0] as u16, BUNDLE_LEN);
-    log(V_BUNDLE, 0, at as u16);
-    os.msg = L_BUNDLE_SAVED;
 }

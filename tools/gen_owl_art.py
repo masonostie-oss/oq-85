@@ -208,16 +208,18 @@ def icons() -> list[Canvas]:
     c.disc(25, 15, 2.2, RED)
     c.rect(14, 13, 18, 13, DGREY)
     out.append(c)
-    # 7 Spaces (the diary and saved bundles): three stacked panes, the front one with a title band and a bookmark
+    # 7 Cart: a game cartridge, ridged top, a label, the contacts at the bottom
     c = Canvas(32, 32)
-    c.rect(13, 3, 29, 17, SLATE)
-    c.rect(8, 8, 24, 22, LBLUE)
-    c.rect(3, 13, 19, 28, CREAM)
-    c.rect(3, 13, 19, 16, RED)
-    for y, w in ((19, 12), (22, 9), (25, 11)):
-        c.rect(5, y, 5 + w, y, DGREY)
-    c.rect(15, 19, 17, 28, ACCENT)
-    c.tri([(15, 28), (17, 28), (16, 26)], CREAM)
+    c.rect(5, 3, 26, 26, DGREY)
+    for x in range(8, 24, 3):
+        c.rect(x, 4, x + 1, 6, MGREY)
+    c.rect(8, 9, 23, 20, CREAM)
+    c.rect(8, 9, 23, 11, RED)
+    c.rect(10, 14, 20, 14, DGREY)
+    c.rect(10, 17, 17, 17, DGREY)
+    c.rect(8, 27, 23, 29, ACCENT)
+    for x in range(9, 23, 2):
+        c.rect(x, 27, x, 29, DACC)
     out.append(c)
     # 8 Settings: three sliders
     c = Canvas(32, 32)
@@ -308,6 +310,40 @@ def swatch(col: int) -> Canvas:
     return c
 
 
+# ---- text tiles (decision 53): tiles 256 and up ($6000), reached with the attribute map's tile bit 8 ----------------
+TEXT_FIRST = 256
+LOWER_AT = 0                     # a-z: white on the backdrop, like the system font
+KEY_AT = 26                      # A-Z inverted: navy on a yellow key, for button names in the hint bar
+KEY_LEFT, KEY_RIGHT = 52, 53     # the key's round ends
+BLOCK = 54                       # a solid white block (Time's big digits)
+TEXT_TILES = 55
+
+
+def _px_bytes(px) -> bytes:
+    return bytes((px[i] << 4) | px[i + 1] for i in range(0, 64, 2))
+
+
+def text_tiles() -> bytes:
+    sys.path.insert(0, str(ROOT / "tools"))
+    import gen_sysfont
+    import owl_lower
+    font = gen_sysfont.font_bytes()
+    out = bytearray()
+    for ch in "abcdefghijklmnopqrstuvwxyz":
+        r = owl_lower.rows(ch)
+        out += _px_bytes([WHITE if r[y] & (0x80 >> x) else BG for y in range(8) for x in range(8)])
+    for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        g = font[(ord(ch) - 0x20) * 8:(ord(ch) - 0x20) * 8 + 8]
+        # one pixel in from the left (the glyphs leave column 7 empty), so the letters sit in the middle of the key
+        out += _px_bytes([NAVY if x > 0 and g[y] & (0x80 >> (x - 1)) else ACCENT for y in range(8) for x in range(8)])
+    left = [ACCENT if x >= 6 and not (x == 6 and y in (0, 7)) else BG for y in range(8) for x in range(8)]
+    right = [ACCENT if x <= 1 and not (x == 1 and y in (0, 7)) else BG for y in range(8) for x in range(8)]
+    out += _px_bytes(left) + _px_bytes(right)
+    out += _px_bytes([WHITE] * 64)
+    assert len(out) == TEXT_TILES * 32
+    return bytes(out)
+
+
 def build():
     t = Tiles()
     logo = t.cut(owl_mark())
@@ -330,6 +366,14 @@ def owsc_text(t, logo, word, ic, co, pp, sw) -> str:
              f"const ART_BYTES_HI = {(len(t.t) * 32) >> 8};",
              f"const ART_BYTES_LO = {(len(t.t) * 32) & 255};",
              f"const LAUNCHER_BG = {LAUNCHER_BG};",
+             "// the text tiles (lower case, button keys) follow the art in page 1; the core copies them to $6000",
+             f"const TEXT_BYTES_HI = {(TEXT_TILES * 32) >> 8};",
+             f"const TEXT_BYTES_LO = {(TEXT_TILES * 32) & 255};",
+             f"const TEXT_SRC = ${0xA000 + len(t.t) * 32:04X};",
+             f"const KEY_AT = {KEY_AT};",
+             f"const KEY_LEFT = {KEY_LEFT};",
+             f"const KEY_RIGHT = {KEY_RIGHT};",
+             f"const BLOCK = {BLOCK};",
              data("pal", PAL),
              "// the OWL mark, 6 x 5 tiles, row by row",
              data("logo_t", logo),
@@ -370,7 +414,7 @@ def sheet_png(path, t):
 def main():
     t, logo, word, ic, co, pp, sw = build()
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "owl_tiles.bin").write_bytes(t.bytes())
+    (OUT / "owl_tiles.bin").write_bytes(t.bytes() + text_tiles())
     (OUT / "owl_art.owsc").write_text(owsc_text(t, logo, word, ic, co, pp, sw))
     if "--png" in sys.argv:
         sheet_png(sys.argv[sys.argv.index("--png") + 1], t)

@@ -10,6 +10,211 @@ fn wait_vblank() {
     mmio_write(PPU_STAT, 2);
     while (mmio_read(PPU_STAT) & 2) == 0 {
     }
+    if mu.on != 0 {
+        music_tick();
+    }
+}
+
+// ==== music (decision 54) =============================================================================================
+// A song (.owa, made by tools/owa.py): 32 bytes of header ("OWA", version, the name in 16 bytes at +4), then rows: the
+// row's length in frames (0 ends the song), a count, then that many (PSG register, value) pairs, the register as its
+// offset from $8000 ($20-$3F).  A write to $2F (master) gets the listener's volume.  The level of a channel (for
+// Listen's bars) jumps to 15 when its trigger register is written and falls by one a frame.
+
+fn music_tick() {
+    let n: u8 = 0;
+    let t: u8 = 0;
+    asm {
+        ldi r0, #$03
+        ldi r1, #$F0                ; p0 = mu
+        ld r6, [p0 + 12]
+        addi r6, #1
+        st r6, [p0 + 12]
+        ld r6, [p0 + 13]
+        ldi r5, #0
+        adc r6, r5
+        st r6, [p0 + 13]            ; frames + 1
+        ld r6, [p0 + 8]
+        beq mt_l1
+        subi r6, #1
+        st r6, [p0 + 8]
+mt_l1:
+        ld r6, [p0 + 9]
+        beq mt_l2
+        subi r6, #1
+        st r6, [p0 + 9]
+mt_l2:
+        ld r6, [p0 + 10]
+        beq mt_l3
+        subi r6, #1
+        st r6, [p0 + 10]
+mt_l3:
+        ld r6, [p0 + 11]
+        beq mt_l4
+        subi r6, #1
+        st r6, [p0 + 11]            ; the levels fall
+mt_l4:
+        ld r6, [p0 + 3]
+        subi r6, #1
+        st r6, [p0 + 3]
+        jne mt_end                  ; still waiting
+        ld r3, [p0 + 4]
+        ld r2, [p0 + 5]             ; p1 = pos
+        ld r6, [p1 + 0]
+        bne mt_row
+        ld r6, [p0 + 2]
+        bne mt_loop
+        ldi r6, #0
+        st r6, [p0 + 0]             ; the end, no loop: off
+        ldi r4, #$80
+        ldi r5, #$2F
+        st r6, [p2 + 0]
+        jra mt_end
+mt_loop:
+        ld r3, [p0 + 6]
+        ld r2, [p0 + 7]             ; back to the start
+        ldi r6, #0
+        st r6, [p0 + 12]
+        st r6, [p0 + 13]
+        ld r6, [p1 + 0]
+mt_row:
+        st r6, [p0 + 3]             ; wait = the row's length
+        ld r6, [p1 + 1]
+        stz r6, @n
+        addi r3, #2
+        ldi r6, #0
+        adc r2, r6
+        ldz r6, @n
+        jeq mt_done
+mt_w:
+        ldi_p r5, [p1]+             ; the register
+        ldi_p r6, [p1]+             ; the value
+        ldi r4, #$80                ; p2 = $8000 + the register
+        cmpi r5, #$2F
+        bne mt_nm
+        andi r6, #$8F
+        stz r6, @t
+        ld r6, [p0 + 1]
+        shl r6
+        shl r6
+        shl r6
+        shl r6
+        ldz r4, @t
+        or r6, r4
+        ldi r4, #$80
+        jra mt_st
+mt_nm:
+        mov r4, r5
+        andi r4, #$13
+        cmpi r4, #1
+        bne mt_nl
+        stz r6, @t
+        mov r6, r5
+        shr r6
+        shr r6
+        andi r6, #3
+        addi r6, #$F8
+        ldi r4, #$03
+        mov r1, r6
+        ldi r6, #15
+        st r6, [p0 + 0]             ; the channel's level
+        ldi r1, #$F0
+        ldz r6, @t
+mt_nl:
+        ldi r4, #$80
+mt_st:
+        st r6, [p2 + 0]
+        ldz r6, @n
+        subi r6, #1
+        stz r6, @n
+        jne mt_w
+mt_done:
+        st r3, [p0 + 4]
+        st r2, [p0 + 5]
+mt_end:
+    };
+}
+
+// plays the song at MU_SONG from its start (mu.loop and mu.vol as set)
+fn music_play() {
+    mu.on = 0;
+    mu.start = MU_SONG + 32;
+    mu.pos = mu.start;
+    mu.wait = 1;
+    mu.frames = 0;
+    if mu.vol > 7 {
+        mu.vol = 5;
+    }
+    if peek(mu.start) != 0 {
+        mu.on = 1;
+    }
+}
+
+// ==== scores (decision 54) ============================================================================================
+// A game reports a score: kept in the profile box's score table under the running program's key (best six, highest
+// first), and a diary line.  Returns its place (1-6), 0 when it is not among the best or no profile is mounted.
+fn score_submit(score: u16) -> u8 {
+    if ctx.ok == 0 {
+        return 0;
+    }
+    prof_read(PF_SCORES, &buf2[0] as u16, 512);
+    let at: u16 = score_find();
+    let rank: u8 = score_put(at, score);
+    if rank != 0 {
+        prof_write(PF_SCORES + at, &buf2[at] as u16, 16);
+    }
+    log(V_SCORE, $80 | os.req_src, score);
+    return rank;
+}
+
+// the record in buf2 for the running program: its own, else the first empty one, else the last; made its own
+fn score_find() -> u16 {
+    let q: *u8 = &buf2[0];
+    let n: u8 = 0;
+    while n < 31 && key_is(q) == 0 && (q[0] | q[1] | q[2] | q[3]) != 0 {
+        q += 16;
+        n += 1;
+    }
+    if key_is(q) == 0 {
+        mem_fill(q as u16, 16, 0);
+        for k in 0..4 {
+            q[k] = ctx.key[k];
+        }
+    }
+    return (n as u16) << 4;
+}
+
+fn key_is(q: *u8) -> u8 {
+    for k in 0..4 {
+        if q[k] != ctx.key[k] {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// the score into the record's best six; its place (1-6) or 0
+fn score_put(at: u16, score: u16) -> u8 {
+    let w: *u16 = &buf2[at + 4] as *u16;
+    let rank: u8 = 0;
+    while rank < 6 && score <= w[rank] {
+        rank += 1;
+    }
+    if rank == 6 {
+        return 0;
+    }
+    let j: u8 = 5;
+    while j > rank {
+        w[j] = w[j - 1];
+        j -= 1;
+    }
+    w[rank] = score;
+    return rank + 1;
+}
+
+fn music_stop() {
+    mu.on = 0;
+    mmio_write(PSG_MASTER, 0);
 }
 
 fn wait_frames(n: u8) {
@@ -56,7 +261,25 @@ fn wait_press(mask: u8) -> u8 {
 
 // ---- the map --------------------------------------------------------------------------------------------------------
 fn put_tile(col: u8, row: u8, tile: u8) {
-    poke($7000 + ((row as u16) << 6) + col, tile);
+    let a: u16 = ((row as u16) << 6) + col;
+    poke($7000 + a, tile);
+    poke($6800 + a, 0);
+}
+
+// a text tile from 256 up (lower case, button keys: owl/gen/owl_art.owsc), through the attribute map's tile bit 8
+fn put_ext(col: u8, row: u8, t: u8) {
+    let a: u16 = ((row as u16) << 6) + col;
+    poke($7000 + a, t);
+    poke($6800 + a, 8);
+}
+
+// one character: lower case from the text tiles, the rest from the system font
+fn put_char(col: u8, row: u8, ch: u8) {
+    if ch >= 'a' && ch <= 'z' {
+        put_ext(col, row, ch - 'a');
+    } else {
+        put_tile(col, row, ch - 32);
+    }
 }
 
 fn fill_row(row: u8, tile: u8) {
@@ -78,6 +301,12 @@ fn clear_map() {
     mmio_write(DMA_LEN_L, 0);
     mmio_write(DMA_LEN_H, 8);
     mmio_write(DMA_CTRL, $82);       // DMA fill 2 KB with tile 0 (the space)
+    mmio_write(DMA_SRC_L, 0);
+    mmio_write(DMA_DST_L, 0);
+    mmio_write(DMA_DST_H, $68);
+    mmio_write(DMA_LEN_L, 0);
+    mmio_write(DMA_LEN_H, 8);
+    mmio_write(DMA_CTRL, $82);       // and the attribute map: bank 0, tiles 0-255
 }
 
 fn hide_sprites() {
@@ -112,10 +341,7 @@ fn print(col: u8, row: u8, s: *u8) -> u8 {
     let i: u8 = 0;
     let ch: u8 = s[0];
     while ch != 0 {
-        if ch >= 'a' && ch <= 'z' {
-            ch -= 32;
-        }
-        put_tile(c, row, ch - 32);
+        put_char(c, row, ch);
         c += 1;
         i += 1;
         ch = s[i];
@@ -201,7 +427,8 @@ fn screen_setup() {
     mmio_write($03, 0);
     mmio_write($09, 0);
     mmio_write($0A, 0);              // palette bank 0
-    mmio_write($0C, 0);              // no attribute map, LYC at the start of the line
+    mmio_write($0B, $68);            // the attribute map at $6800 (text tiles 256+ at $6000, decision 53)
+    mmio_write($0C, 1);              // attribute map on, LYC at the start of the line
     clear_map();
     hide_sprites();
 }
@@ -418,7 +645,9 @@ fn guide(a: *u8, b: *u8) {
 
 // PopPol's chirp: one short high note on pulse channel 1 (it fades by itself)
 fn chirp() {
-    mmio_write(PSG_MASTER, $F7);
+    if mu.on == 0 {
+        mmio_write(PSG_MASTER, $F7);
+    }
     mmio_write(PSG_P1_ENV, $A2);
     mmio_write(PSG_P1_SWP, 0);
     mmio_write(PSG_P1_LO, $40);
@@ -480,8 +709,8 @@ fn icon_name(i: u8) -> *u8 {
         return "Listen";
     } else if i == I_ARCADE {
         return "Arcade";
-    } else if i == I_SPACES {
-        return "Spaces";
+    } else if i == I_CART {
+        return "Cart";
     }
     return "Settings";
 }
@@ -561,8 +790,8 @@ fn open_entry(kind: u8, app: u8) -> u8 {
     }
     os.req_src = app & 3;
     os.req_base = 0;
-    if os.req_src == 0 {                // board ROM holds no games now: the cart that is in, through Arcade
-        os.ov_arg = I_ARCADE;
+    if os.req_src == 0 {                // board ROM holds no games now: the cart that is in, through Cart
+        os.ov_arg = I_CART;
         return ACT_OPEN;
     }
     return ACT_LAUNCH;
@@ -597,10 +826,32 @@ fn step(title: *u8) {
 
 
 // ---- shared conventions (decision 52) -----------------------------------------------------------------------------------
-// the hint bar, row 24: the buttons that do something here, at most four ("A open  B back  Y Tray  Start menu")
+// the hint bar, row 24: the buttons that do something here, at most four.  A button's name in braces is drawn as a
+// yellow key: "{A} Open  {B} Back  {Start} Menu".
 fn hint_bar(s: *u8) {
     fill_row(24, 0);
-    print(1, 24, s);
+    let c: u8 = 1;
+    let i: u8 = 0;
+    let key: u8 = 0;
+    while s[i] != 0 && c < 50 {
+        let ch: u8 = s[i];
+        if ch == '{' {
+            put_ext(c, 24, KEY_LEFT);
+            key = 1;
+        } else if ch == '}' {
+            put_ext(c, 24, KEY_RIGHT);
+            key = 0;
+        } else if key != 0 {
+            if ch >= 'a' && ch <= 'z' {
+                ch -= 32;
+            }
+            put_ext(c, 24, KEY_AT + ch - 'A');
+        } else {
+            put_char(c, 24, ch);
+        }
+        c += 1;
+        i += 1;
+    }
 }
 
 // a box of bar tiles at the top and bottom, blank inside: cols c..c+w-1, rows r..r+h-1
@@ -617,7 +868,7 @@ fn box(c: u8, r: u8, w: u8, h: u8) {
 }
 
 // a Start menu: a box on the right side with one line per item, the items in one string split by '|'
-// ("Save as a bundle|Empty the Tray"), at most 8.  Returns the item picked with A, 255 for B (closed), 254 for the
+// ("Empty the Tray|Take it out"), at most 8.  Returns the item picked with A, 255 for B (closed), 254 for the
 // OWL button.  The caller draws its screen again afterwards.
 fn menu(items: *u8) -> u8 {
     let n: u8 = 1;
@@ -637,16 +888,12 @@ fn menu(items: *u8) -> u8 {
             row += 1;
             col = 32;
         } else {
-            let ch: u8 = items[i];
-            if ch >= 'a' && ch <= 'z' {
-                ch -= 32;
-            }
-            put_tile(col, row, ch - 32);
+            put_char(col, row, items[i]);
             col += 1;
         }
         i += 1;
     }
-    hint_bar("A pick  B close");
+    hint_bar("{A} Pick  {B} Close");
     return choose(30, 4, n, 0);
 }
 
@@ -657,7 +904,7 @@ fn confirm(q: *u8, yes: *u8) -> u8 {
     print(11, 10, q);
     print(13, 12, "No");
     print(13, 13, yes);
-    hint_bar("A pick  B no");
+    hint_bar("{A} Pick  {B} No");
     if choose(11, 12, 2, 0) == 1 {
         return 1;
     }

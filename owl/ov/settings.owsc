@@ -79,7 +79,7 @@ fn draw_all() {
     print(4, 4, "This OQ 85");
     print(4, 10, "Your card");
     print(4, 16, "PopPol");
-    hint_bar("A change  B save and go back  Select help");
+    hint_bar("{A} Change  {B} Save, back  {Select} Help");
     for i in 0..N {
         line(i);
     }

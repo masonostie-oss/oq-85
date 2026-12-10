@@ -1,0 +1,233 @@
+// OWL page 7: Drives, what is on your cards (the Master Bible's OWL '85 Work app; OWL 85 design "Drives").
+//   command 1  two tabs, L and R switch: Card (the memory card in the side slot: its name, size, free space and the
+//              files in its Files box) and Cart (the game cart in the top slot).
+// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (card info).
+// Cart: A plays it.  Its place (the tab) is kept.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/files.owsc";
+
+const ROWS = 13;
+let tab: u8;
+let sel: u8;
+let has_fs: u8;
+let nfiles: u8;
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_DRIVES;
+    tab = 0;
+    sel = 0;
+    set_key(KEY_DRIVES);
+    if load_place(&place[0] as u16) != 0 {
+        tab = place[0] & 1;
+    }
+    has_fs = fs_mount();
+    let a: u8 = run();
+    set_key(KEY_DRIVES);
+    mem_fill(&place[0] as u16, 32, 0);
+    place[0] = tab;
+    save_place(&place[0] as u16);
+    mmio_write(PPU_CTRL, 0);
+    return a;
+}
+
+fn tabs() {
+    if tab == 0 {
+        print(2, 4, "[Card]   Cart");
+    } else {
+        print(2, 4, " Card   [Cart]");
+    }
+}
+
+fn kb(col: u8, row: u8, blocks: u16) -> u8 {
+    let c: u8 = print_num(col, row, blocks >> 1, 1);
+    return print(c, row, " KB");
+}
+
+fn draw() {
+    page_frame("Drives");
+    tabs();
+    nfiles = 0;
+    if tab == 0 {
+        draw_card();
+    } else {
+        draw_cart();
+    }
+}
+
+fn draw_card() {
+    if os.card == C_NONE || os.card == C_GAME {
+        print(4, 7, "No memory card in the side slot.");
+        hint_bar("{L}{R} Tabs  {B} Back");
+        return;
+    }
+    if os.card != C_PROFILE {
+        print(4, 7, "This card is not set up for OWL yet.");
+        print(4, 8, "Turn the OQ 85 off and on to set it up.");
+        hint_bar("{L}{R} Tabs  {B} Back");
+        return;
+    }
+    for q in 0..16 {
+        put_char(20 + q, 4, os.hdr[$10 + q]);
+    }
+    let c: u8 = kb(2, 6, (os.banks as u16) << 5);
+    c = print(c, 6, " card");
+    if has_fs == 0 {
+        print(2, 8, "No room for files on this card.");
+        hint_bar("{L}{R} Tabs  {B} Back");
+        return;
+    }
+    c = print(c, 6, ", ");
+    c = kb(c, 6, fs_free_blocks() as u16);
+    print(c, 6, " free");
+    nfiles = fs_count(0);
+    if nfiles == 0 {
+        print(4, 9, "No files yet. Notes you write go here.");
+    }
+    for k in 0..nfiles {
+        if k < ROWS {
+            let f: u8 = fs_nth(0, k);
+            fs_name(4, 8 + k, f);
+            print(21, 8 + k, fs_type_name(fs_dir[f].ty));
+            print(print_num(30, 8 + k, fs_dir[f].size, 1), 8 + k, " B");
+            print_num(39, 8 + k, fs_dir[f].mon, 2);
+            put_char(41, 8 + k, '-');
+            print_num(42, 8 + k, fs_dir[f].day, 2);
+        }
+    }
+    if nfiles > ROWS {
+        nfiles = ROWS;
+    }
+    hint_bar("{A} Open  {X} Delete  {L}{R} Tabs  {B} Back");
+}
+
+fn draw_cart() {
+    if os.cart_src != 2 {
+        print(4, 7, "No game cart in the top slot.");
+        hint_bar("{L}{R} Tabs  {B} Back");
+        return;
+    }
+    card_xfer(0, 2, 0, $80, &buf[0] as u16, 128);
+    print(4, 7, "In the top slot:");
+    for q in 0..16 {
+        put_char(6 + q, 9, buf[$18 + q]);
+    }
+    let c: u8 = print(6, 10, "by ");
+    for j in 0..16 {
+        put_char(c + j, 10, buf[$28 + j]);
+    }
+    c = kb(6, 11, (buf[8] as u16) << 5);
+    print(c, 11, " cart");
+    hint_bar("{A} Play  {L}{R} Tabs  {B} Back");
+}
+
+fn card_info() {
+    clear_rows(3, 24);
+    print(4, 6, "Card info");
+    let c: u8 = print(4, 8, "Serial  ");
+    for j in 0..4 {
+        c = print_hex(c, 8, os.hdr[$0F - j]);
+    }
+    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
+    print(4, 10, "Boxes:");
+    let r: u8 = 11;
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        if buf2[b + 2] != 0 {
+            for q in 0..8 {
+                put_char(6 + q, r, buf2[b + 4 + q]);
+            }
+            c = print(16, r, "banks ");
+            c = print_num(c, r, buf2[b], 1);
+            put_char(c, r, '+');
+            print_num(c + 1, r, buf2[b + 2], 1);
+            r += 1;
+        }
+    }
+    hint_bar("{A} OK");
+    wait_press(P_A | P_B);
+}
+
+fn run() -> u8 {
+    draw();
+    settle_pad();
+    loop {
+        if sel >= nfiles && nfiles != 0 {
+            sel = nfiles - 1;
+        }
+        if nfiles != 0 {
+            put_tile(2, 8 + sel, '>' - 32);
+        }
+        wait_vblank();
+        let k: u8 = pressed();
+        let k2: u8 = pressed2();
+        if (k | k2) == 0 {
+            continue;
+        }
+        if nfiles != 0 {
+            put_tile(2, 8 + sel, 0);
+        }
+        if (k & P_B) != 0 || (k2 & P2_OWL) != 0 {
+            return ACT_LAUNCHER;
+        }
+        if (k2 & (P2_L | P2_R)) != 0 {
+            tab ^= 1;
+            sel = 0;
+            draw();
+            settle_pad();
+            continue;
+        }
+        if (k & P_UP) != 0 && sel > 0 {
+            sel -= 1;
+        }
+        if (k & P_DOWN) != 0 && sel + 1 < nfiles {
+            sel += 1;
+        }
+        if (k & P_SELECT) != 0 {
+            if help("L and R switch between the card and the cart.") != 0 {
+                os.ov_arg = PG_ASK;
+                os.ov_cmd = 1;
+                return ACT_PAGE;
+            }
+            settle_pad();
+        }
+        if tab == 1 {
+            if (k & P_A) != 0 && os.cart_src == 2 {
+                os.req_src = 2;
+                os.req_base = 0;
+                return ACT_LAUNCH;
+            }
+            continue;
+        }
+        if (k & P_A) != 0 && nfiles != 0 {
+            let i: u8 = fs_nth(0, sel);
+            if fs_dir[i].ty == F_NOTE {
+                os.ov_arg = PG_NOTE_ED;
+                os.ov_cmd = i;
+                return ACT_PAGE;
+            }
+        }
+        if (k2 & P2_X) != 0 && nfiles != 0 {
+            if confirm("Delete this file?", "Yes, delete it") != 0 {
+                fs_delete(fs_nth(0, sel));
+            }
+            draw();
+            settle_pad();
+        }
+        if (k & P_START) != 0 && os.card == C_PROFILE {
+            let m: u8 = menu("Card info");
+            if m == 0 {
+                card_info();
+            }
+            if m == 254 {
+                return ACT_LAUNCHER;
+            }
+            draw();
+            settle_pad();
+        }
+    }
+    return ACT_LAUNCHER;
+}

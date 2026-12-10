@@ -2,14 +2,14 @@
 // The system ROM tests the machine and hands off here (owl/BOOT.md).  The core mounts the memory card, makes the boot
 // decision, runs the launcher and starts programs; everything else is a page (owl/ov/<page>.owsc) it swaps into slot B:
 //   page 1 the art tiles     2 the boot (logo, chime, the card, the boot decision)   3 first-run setup
-//   page 4 the profile part   5 the card dialogs   6 the System screen   7 Spaces   8 Settings   9 the Tray
-//   page 10 the System screen's tests   11 Ask (PopPol)
+//   page 4 the profile part   5 the card dialogs   6 the System screen   7 Drives   8 Settings   9 the Tray
+//   page 10 the System screen's tests   11 Ask (PopPol)   12 Notebook   13 Time   14 Utilities
 // Launcher order (picks of 2026-12-09, Bible A1-A3): top row Work = Drives, Notebook, Utilities, Time; bottom row
-// Play/System = Listen, Arcade, Spaces, Settings.  It never reorders; the cursor comes back to the icon last opened,
+// Play/System = Listen, Arcade, Cart, Settings (the Master Bible's OWL '85 set; Spaces is for later tiers).  It never reorders; the cursor comes back to the icon last opened,
 // across power-offs too (the launcher's resume record on the card).
 //
 // Build: python3 tools/build_owl.py      (writes build/owl/board_rom.bin and build/owl/sysrom.bin)
-// Run:   python3 emu/oq85_emu.py build/owl/sysrom.bin --board station --brom build/owl/board_rom.bin --window
+// Run:   OQ85.exe (Board ROM: build/owl/board_rom.bin)
 //
 // The core is compiled for $8100 and runs in place from board ROM bank 0, slot A page 0 ($8100-$9FFF): it must fit
 // there, as slot B is where the pages come and go.  A page is a library compiled for $A000 whose first function is
@@ -48,6 +48,20 @@ asm {
     st r6, [p0 + 5]
     ldi r6, #$81
     st r6, [p0 + 6]             ; DMA copy; the CPU waits
+    ldi r6, #(@TEXT_SRC & $FF)
+    st r6, [p0 + 0]
+    ldi r6, #(@TEXT_SRC >> 8)
+    st r6, [p0 + 1]             ; the text tiles (lower case, button keys), after the art
+    ldi r6, #$00
+    st r6, [p0 + 2]
+    ldi r6, #$60
+    st r6, [p0 + 3]             ; to tile 256 at $6000 (tile bit 8 in the attribute map)
+    ldi r6, #@TEXT_BYTES_LO
+    st r6, [p0 + 4]
+    ldi r6, #@TEXT_BYTES_HI
+    st r6, [p0 + 5]
+    ldi r6, #$81
+    st r6, [p0 + 6]
 owl_art_in_ram:
 };
 
@@ -142,25 +156,6 @@ data cur_by = [68, 132];
 const PP_X = 376;
 const PP_Y = 150;
 
-fn label(i: u8) -> *u8 {
-    if i == I_DRIVES {
-        return "Drives";
-    } else if i == I_NOTEBOOK {
-        return "Notebook";
-    } else if i == I_UTILITIES {
-        return "Utilities";
-    } else if i == I_TIME {
-        return "Time";
-    } else if i == I_LISTEN {
-        return "Listen";
-    } else if i == I_ARCADE {
-        return "Arcade";
-    } else if i == I_SPACES {
-        return "Spaces";
-    }
-    return "Settings";
-}
-
 fn place_cursor(c: u8) {
     let qc: u8 = c & 3;
     let qr: u8 = c >> 2;
@@ -197,6 +192,21 @@ fn draw_clock() {
     }
 }
 
+// the alarm set in Time: rings once in its minute while the launcher is up
+let rang: u8;
+fn alarm() {
+    let m: u8 = rtc(2);
+    if (rtc(R_AL_ON) & 1) == 0 || rtc(4) != rtc(R_AL_H) || m != rtc(R_AL_M) || rang == m + 1 {
+        return;
+    }
+    rang = m + 1;
+    message(L_ALARM);
+    for n in 0..3 {
+        chirp();
+        wait_frames(15);
+    }
+}
+
 fn status_bar() {
     fill_row(1, 0);
     print(1, 1, "OWL");
@@ -219,16 +229,12 @@ fn message(id: u8) {
     os.said = id != L_NONE;
     os.msg = L_NONE;
     if id == L_LATER {
-        let c: u8 = print(10, 19, label(os.cursor));
+        let c: u8 = print(10, 19, icon_name(os.cursor));
         print(c + 1, 19, "comes in a later stage.");
     } else if id == L_REFUSED {
         print_mid(19, "That program cannot start.");
     } else if id == L_TRAY_ADD {
         print_mid(19, "Added to the Tray. Hold OWL to see it.");
-    } else if id == L_BUNDLE_SAVED {
-        print_mid(19, "The Tray is saved as a bundle in Spaces.");
-    } else if id == L_BUNDLE_OPEN {
-        print_mid(19, "The bundle is in the Tray now.");
     } else if id == L_GUEST {
         print_mid(19, "No card: nothing will be kept.");
     } else if id == L_SAVED {
@@ -237,6 +243,8 @@ fn message(id: u8) {
         print_mid(19, "The Tray is full: the oldest made room.");
     } else if id == L_SAFE {
         print_mid(19, "Safe start: your card is left alone.");
+    } else if id == L_ALARM {
+        print_time(print(17, 19, "Alarm! It is "), 19, rtc(4), rtc(2));
     } else if id == L_NO_CART {
         print_mid(19, "Put in a game cart to play.");
     }
@@ -250,14 +258,14 @@ fn draw_launcher() {
     for i in 0..8 {
         let dc: u8 = icon_col[i & 3];
         let dr: u8 = icon_row[i >> 2];
-        let s: *u8 = label(i);
+        let s: *u8 = icon_name(i);
         draw_icon(dc, dr, i);
         print(dc + 2 - (text_len(s) >> 1), dr + 5, s);
     }
     if os.cart_src != 0 {
-        hint_bar("A open  Y to Tray  Select ask  Start play cart");
+        hint_bar("{A} Open  {Y} Tray  {Select} Ask  {Start} Cart");
     } else {
-        hint_bar("A open  Y to Tray  Select ask  hold OWL Tray");
+        hint_bar("{A} Open  {Y} Tray  {Select} Ask  hold {OWL} Tray");
     }
     place_cursor(os.cursor);
     poppol(0);
@@ -266,15 +274,26 @@ fn draw_launcher() {
 // the page behind an icon (0 = none yet); its command goes in os.ov_cmd
 fn icon_page(i: u8) -> u8 {
     os.ov_cmd = 1;
-    if i == I_SPACES {
-        return PG_SPACES;
+    if i == I_DRIVES {
+        return PG_DRIVES;
+    }
+    if i == I_NOTEBOOK {
+        return PG_NOTEBOOK;
+    }
+    if i == I_UTILITIES {
+        return PG_UTIL;
+    }
+    if i == I_TIME {
+        return PG_TIME;
+    }
+    if i == I_LISTEN {
+        return PG_LISTEN;
+    }
+    if i == I_ARCADE {
+        return PG_ARCADE;
     }
     if i == I_SETTINGS {
         return PG_SETTINGS;
-    }
-    if i == I_UTILITIES {
-        os.ov_cmd = 2;
-        return PG_SYSTEM;
     }
     return 0;
 }
@@ -284,7 +303,7 @@ fn open_icon(i: u8) -> u8 {
     os.cursor = i;
     place_cursor(i);
     log(V_OPEN, i, 0);
-    if i == I_ARCADE {                  // Arcade plays the game cart that is in (games are not built in)
+    if i == I_CART {                    // Cart plays the game cart that is in (games are not built in)
         if os.cart_src == 0 {
             os.msg = L_NO_CART;
             return 0;
@@ -305,7 +324,7 @@ fn pages(first: u8, cmd: u8) {
     let pg: u8 = first;
     let c: u8 = cmd;
     while pg != 0 {
-        if pg >= PG_SPACES && pg <= PG_SETTINGS {
+        if is_app_page(pg) != 0 {
             keep_place(pg, c);
         }
         let act: u8 = run_page(pg, c);
@@ -355,6 +374,7 @@ fn launcher() {
             poppol(os.frames);
             if (os.frames & 63) == 0 {
                 draw_clock();
+                alarm();
             }
             lp = pressed();
             l2 = pressed2();
@@ -423,6 +443,7 @@ fn launcher() {
 // boot: the logo and chime, mounting the card, the boot decision, setup and the card dialogs, the launcher's place.
 fn main() {
     font_load($40);
+    mu.on = 0;                   // the song's RAM is not kept across a power-on or a program
     os.cart_src = 0;
     if (bi.top.result & 6) == 6 {
         os.cart_src = 2;

@@ -1,0 +1,107 @@
+// OWL page 12: Notebook, short writing (the Master Bible's OWL '85 Work app; OWL 85 design "Notebook").
+//   command 1  the list of notes (from the memory card's Files box); A opens one in the editor (page 15)
+// List: A opens (or makes a new note), X deletes (asks first).  Editor: 48 columns, the lines wrap; D-pad moves the
+// cursor, A opens the keyboard (owl/lib/keyboard.owsc), B leaves and keeps the note.  Start: the menu (word count,
+// delete).  Notes are plain text up to 8 KB, kept when you leave them.  With no card it still works, but nothing is
+// kept (the hint bar says so).
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/files.owsc";
+
+let has_fs: u8;
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_NOTEBOOK;
+    has_fs = fs_mount();
+    let a: u8 = notes();
+    mmio_write(PPU_CTRL, 0);
+    return a;
+}
+
+// ---- the list ------------------------------------------------------------------------------------------------------
+fn list_draw(sel: u8) {
+    page_frame("Notebook");
+    print(4, 4, "+ New note");
+    let n: u8 = 0;
+    if has_fs != 0 {
+        n = fs_count(F_NOTE);
+        for k in 0..n {
+            if k < 16 {
+                let i: u8 = fs_nth(F_NOTE, k);
+                fs_name(4, 5 + k, i);
+                print_num(30, 5 + k, fs_dir[i].mon, 2);
+                put_char(32, 5 + k, '-');
+                print_num(33, 5 + k, fs_dir[i].day, 2);
+                print_time(36, 5 + k, fs_dir[i].hour, fs_dir[i].min);
+            }
+        }
+        hint_bar("{A} Open  {X} Delete  {Select} Help  {B} Back");
+    } else {
+        print(4, 6, "No memory card: notes are not kept.");
+        hint_bar("{A} Open  {B} Back");
+    }
+}
+
+fn notes() -> u8 {
+    let sel: u8 = 0;
+    list_draw(sel);
+    settle_pad();
+    loop {
+        let n: u8 = 0;
+        if has_fs != 0 {
+            n = fs_count(F_NOTE);
+            if n > 16 {
+                n = 16;
+            }
+        }
+        if sel > n {
+            sel = n;
+        }
+        put_tile(2, 4 + sel, '>' - 32);
+        wait_vblank();
+        let k: u8 = pressed();
+        let k2: u8 = pressed2();
+        if (k | k2) == 0 {
+            continue;
+        }
+        put_tile(2, 4 + sel, 0);
+        if (k & P_B) != 0 || (k2 & P2_OWL) != 0 {
+            return ACT_LAUNCHER;
+        }
+        if (k & P_UP) != 0 && sel > 0 {
+            sel -= 1;
+        }
+        if (k & P_DOWN) != 0 && sel < n {
+            sel += 1;
+        }
+        if (k & P_SELECT) != 0 {
+            if help("A opens a note. B leaves it and keeps it.") != 0 {
+                os.ov_arg = PG_ASK;
+                os.ov_cmd = 1;
+                return ACT_PAGE;
+            }
+            settle_pad();
+        }
+        if (k2 & P2_X) != 0 && sel != 0 {
+            if confirm("Delete this note?", "Yes, delete it") != 0 {
+                fs_delete(fs_nth(F_NOTE, sel - 1));
+                sel -= 1;
+            }
+            list_draw(sel);
+            settle_pad();
+        }
+        if (k & P_A) != 0 {
+            os.ov_arg = PG_NOTE_ED;
+            os.ov_cmd = 255;
+            if sel != 0 {
+                os.ov_cmd = fs_nth(F_NOTE, sel - 1);
+            }
+            return ACT_PAGE;
+        }
+    }
+    return ACT_LAUNCHER;
+}
+

@@ -1,0 +1,164 @@
+// The on-screen keyboard (OWL 85 design, typing): five rows over the bottom of the screen (rows 18-22, a rule on 17).
+// D-pad moves on the keys, A types the key, X is backspace, Y is a space, L and R move the text cursor, Start is done,
+// B closes.  The Shift key switches capitals.  Page-local; needs owl/lib/ui.owsc first.
+
+const KB_TOP = 18;
+const KB_COLS = 13;
+const KB_NONE = 0;
+const KB_DONE = 1;
+const KB_CLOSE = 2;
+const KB_LEFT = 3;
+const KB_RIGHT = 4;
+const KB_BACK = 8;
+const KB_ENTER = 10;
+
+data kb_keys = "1234567890-+=qwertyuiop()?asdfghjkl:;'!zxcvbnm,./#@&";
+data kb_wide: *u8 = ["Shift", "Space", "Enter", "Done"];
+
+let kb_r: u8;
+let kb_c: u8;
+let kb_shift: u8;
+
+fn kb_char(r: u8, c: u8) -> u8 {
+    let ch: u8 = kb_keys[r * KB_COLS + c];
+    if kb_shift != 0 && ch >= 'a' && ch <= 'z' {
+        ch -= 32;
+    }
+    return ch;
+}
+
+fn kb_col(c: u8) -> u8 {
+    return 6 + c * 3;
+}
+
+fn kb_draw() {
+    rule(KB_TOP - 1);
+    clear_rows(KB_TOP, KB_TOP + 5);
+    for r in 0..4 {
+        for c in 0..KB_COLS {
+            put_char(kb_col(c), KB_TOP + r, kb_char(r, c));
+        }
+    }
+    for k in 0..4 {
+        print(kb_col(k * 3) + 1, KB_TOP + 4, kb_wide[k]);
+    }
+    hint_bar("{A} Type  {X} Del  {Y} Space  {Start} Done");
+}
+
+fn kb_mark(on: u8) {
+    let l: u8 = '[';
+    let rr: u8 = ']';
+    if on == 0 {
+        l = ' ';
+        rr = ' ';
+    }
+    if kb_r == 4 {
+        put_char(kb_col(kb_c * 3), KB_TOP + 4, l);
+        put_char(kb_col(kb_c * 3) + 7, KB_TOP + 4, rr);
+    } else {
+        put_char(kb_col(kb_c) - 1, KB_TOP + kb_r, l);
+        put_char(kb_col(kb_c) + 1, KB_TOP + kb_r, rr);
+    }
+}
+
+fn kb_open() {
+    kb_shift = 0;
+    kb_r = 1;
+    kb_c = 0;
+    kb_draw();
+    kb_mark(1);
+    settle_pad();
+}
+
+// one frame of the keyboard: the key typed (a character, KB_BACK, KB_ENTER) or KB_DONE, KB_CLOSE, KB_LEFT, KB_RIGHT,
+// or KB_NONE
+fn kb_poll() -> u8 {
+    wait_vblank();
+    let k: u8 = pressed();
+    let k2: u8 = pressed2();
+    if (k | k2) == 0 {
+        return KB_NONE;
+    }
+    kb_mark(0);
+    let out: u8 = KB_NONE;
+    if (k & P_UP) != 0 {
+        if kb_r == 4 {
+            kb_c = kb_c * 3;
+        }
+        if kb_r == 0 {
+            kb_r = 4;
+            kb_c = kb_c / 3;
+            if kb_c > 3 {
+                kb_c = 3;
+            }
+        } else {
+            kb_r -= 1;
+        }
+    }
+    if (k & P_DOWN) != 0 {
+        if kb_r == 3 {
+            kb_r = 4;
+            kb_c = kb_c / 3;
+            if kb_c > 3 {
+                kb_c = 3;
+            }
+        } else if kb_r == 4 {
+            kb_r = 0;
+            kb_c = kb_c * 3;
+        } else {
+            kb_r += 1;
+        }
+    }
+    let last: u8 = KB_COLS - 1;
+    if kb_r == 4 {
+        last = 3;
+    }
+    if (k & P_LEFT) != 0 {
+        if kb_c == 0 {
+            kb_c = last;
+        } else {
+            kb_c -= 1;
+        }
+    }
+    if (k & P_RIGHT) != 0 {
+        if kb_c == last {
+            kb_c = 0;
+        } else {
+            kb_c += 1;
+        }
+    }
+    if (k & P_A) != 0 {
+        if kb_r < 4 {
+            out = kb_char(kb_r, kb_c);
+        } else if kb_c == 0 {
+            kb_shift ^= 1;
+            kb_draw();
+        } else if kb_c == 1 {
+            out = ' ';
+        } else if kb_c == 2 {
+            out = KB_ENTER;
+        } else {
+            out = KB_DONE;
+        }
+    }
+    if (k2 & P2_X) != 0 {
+        out = KB_BACK;
+    }
+    if (k2 & P2_Y) != 0 {
+        out = ' ';
+    }
+    if (k2 & P2_L) != 0 {
+        out = KB_LEFT;
+    }
+    if (k2 & P2_R) != 0 {
+        out = KB_RIGHT;
+    }
+    if (k & P_START) != 0 {
+        out = KB_DONE;
+    }
+    if (k & P_B) != 0 {
+        out = KB_CLOSE;
+    }
+    kb_mark(1);
+    return out;
+}
