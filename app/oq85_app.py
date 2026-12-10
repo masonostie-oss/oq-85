@@ -37,6 +37,7 @@ if not FROZEN:
 import oq85_emu as E      # noqa: E402
 import oq85_board as B    # noqa: E402
 import owp                # noqa: E402
+from oq85_debug import Where  # noqa: E402
 try:
     import oq85_fast as F  # noqa: E402  (the C core; emu/oq85_emu.py stays the reference and the fallback)
 except Exception:          # pragma: no cover
@@ -544,11 +545,20 @@ class App:
             card = Path(self.card.get()) if self.card.get() else None
             m = Machine(self.device.get(), sysrom=sysrom, owl=owl, cart=cart, card=card, record=self.record.get(),
                         sound=self.sound.get())
+            m.map_path = self.map_path()
         except Exception as exc:
             self.msg.configure(text=f"Could not power on: {exc}")
             return
         title = DEVICES[self.device.get()] + (f"  ·  {cart.name}" if cart else "")
         self.start_game(m, title)
+
+    def map_path(self) -> Path | None:
+        """The symbol map for the board ROM in use: owl.map.json next to a chosen board ROM, else the shipped one."""
+        v = self.owl.get()
+        if v:
+            p = Path(v).with_name("owl.map.json")
+            return p if p.is_file() else None
+        return built_in("owl.map.json")
 
     def run_program(self, path: Path) -> None:
         self.save_settings()
@@ -592,7 +602,7 @@ class Game:
         self.status = tk.StringVar(value="starting...")
         tk.Label(self.win, textvariable=self.status, anchor="w", padx=6, font=("Consolas", 9)).pack(fill="x")
         tk.Label(self.win, anchor="w", padx=6, fg="#555",
-                 text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E=L/R  C/V=X/Y  O=OWL  Tab=fast forward  M=mute  R=reset  F12=picture  Esc=stop"
+                 text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E=L/R  C/V=X/Y  O=OWL  Tab=fast forward  M=mute  R=reset  F9=where  F12=picture  Esc=stop"
                  ).pack(fill="x")
         self.photo = None
         self.item = self.canvas.create_image(0, 0, anchor="nw")
@@ -604,6 +614,8 @@ class Game:
         self.fps_t = time.perf_counter()
         self.t0, self.done = time.perf_counter(), 0
         self.running = True
+        self.where = Where(getattr(m, "map_path", None))
+        self.stopped_note = None                  # set when the error screen comes up or the chip stops
         self.win.bind("<KeyPress>", self.on_press)
         self.win.bind("<KeyRelease>", self.on_release)
         self.win.protocol("WM_DELETE_WINDOW", self.stop)
@@ -614,6 +626,8 @@ class Game:
         k = getattr(ev, "keysym", "")
         if k in ("r", "R"):
             self.pad.clear()
+            self.stopped_note = None
+            self.where.recent.clear()
             self.m.reset()
         elif k == "Escape":
             self.stop()
@@ -623,6 +637,8 @@ class Game:
             self.muted = not self.muted
         elif k == "F12":
             self.picture()
+        elif k == "F9":
+            self.debug_report()
         elif k in KEYS:
             self.pad.press(KEYS[k])
 
@@ -637,6 +653,24 @@ class Game:
         p.parent.mkdir(parents=True, exist_ok=True)
         E.save_png(p, w, h, fb, self.scale)
         self.status.set(f"saved {p}")
+
+    def _mapper(self) -> list[int]:
+        b = self.m.board
+        return b.regs() if b is not None and hasattr(b, "regs") else [0] * 16
+
+    def debug_report(self, auto: bool = False) -> None:
+        """F9 (and the error screen, by itself): where the chip is, by name; the details go to debug.txt."""
+        e, regs = self.m.emu, self._mapper()
+        p = user_dir() / "debug.txt"
+        try:
+            p.write_text(self.where.report(e, regs, e.frames))
+            saved = " (details in debug.txt in the OQ 85 folder)"
+        except OSError:
+            saved = ""
+        note = self.where.summary(e, regs) + saved
+        if auto:
+            self.stopped_note = note
+        self.status.set(note)
 
     def draw(self) -> None:
         e = self.m.emu
@@ -656,6 +690,11 @@ class Game:
         self.m.frame(self.pad.pad())
         self.pad.frame_done()
         self.count += 1
+        e = self.m.emu
+        if self.where.parts:
+            self.where.frame(e.pc, self._mapper())
+            if self.stopped_note is None and (e.halted or self.where.on_error_screen(e.pc)):
+                self.debug_report(auto=True)
 
     def tick(self) -> None:
         """Runs the frames that are due by the clock (60 a second, like the chip), plays their sound, draws once."""
@@ -680,7 +719,7 @@ class Game:
             if self.m.sound:
                 self.m.emu.audio_pump(0 if self.muted else 100)
             self.draw()
-            if now - self.fps_t >= 1.0:
+            if now - self.fps_t >= 1.0 and self.stopped_note is None:
                 self.fps = self.count / (now - self.fps_t)
                 self.count, self.fps_t = 0, now
                 e = self.m.emu

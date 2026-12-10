@@ -145,6 +145,22 @@ def main():
           not pages & {3, 4, 5} and m2.emu.mem[0x0303] == 3 and m2.emu.mem[0x0300 + 12] == 1,
           f"pages {sorted(pages)}, state {m2.emu.mem[0x0303]}, profile {m2.emu.mem[0x030C]}")
 
+    # debug help (F9 and the error screen): names from the shipped map
+    from oq85_debug import Where
+    mp = A.built_in("owl.map.json")
+    w = Where(mp)
+    for _ in range(60):
+        m2.frame(0)
+        w.frame(m2.emu.pc, m2.board.regs())
+    tray = json.loads(mp.read_text())["tray"] if mp else {}
+    regs = [0, 0, 0, 0, 0, tray.get("rom_page", 0)] + [0] * 10
+    check("debug help: the map names OWL's core, a page in slot B and the system ROM's E9 routine",
+          any(n.startswith("OWL core: ") for _, n in w.recent)
+          and w.name(tray.get("entry", 0), regs) == "OWL page tray: ov_main"
+          and w.name(w.sysrom.addr[w.sysrom.name.index("unimpl")], regs) == "system ROM: unimpl"
+          and w.on_error_screen(w.error_lo) and not w.on_error_screen(m2.emu.pc),
+          f"{list(w.recent)[-3:]}")
+
     # 4. hashes for the packaged program's self-test
     hashes = A.selftest_hashes(tmp / "selftest")
     (ROOT / "app" / "roms" / "selftest.json").write_text(json.dumps(hashes, indent=1))
