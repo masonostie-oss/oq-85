@@ -135,7 +135,7 @@ fn played() {
         n += 1;
     }
     if count == 0 {
-        say_at(0, "Nothing yet today. Arcade has Ten 85!");
+        say_at(0, "Nothing yet today. Put in a game cart!");
         return;
     }
     let c: u8 = say_at(0, "You started games ");

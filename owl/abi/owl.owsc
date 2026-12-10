@@ -114,6 +114,7 @@ const L_GUEST = 6;               // no card: nothing is kept
 const L_SAVED = 7;               // settings saved
 const L_TRAY_FULL = 8;
 const L_SAFE = 9;                // safe start: the card is left alone
+const L_NO_CART = 10;            // Arcade with no game cart in
 
 // pages of the OWL .owp (each a library compiled at $A000 that starts with ov_main) and what they can be asked
 const PG_ART = 1;
