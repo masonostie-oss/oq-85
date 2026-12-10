@@ -1,4 +1,4 @@
-; OWOS 85 system ROM, version 0.3: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; OWOS 85 system ROM, version 0.4: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
@@ -14,7 +14,7 @@
 .include "../../asm/oq85_mmio.inc"
 .include "sysram.inc"
 .equ ROM_MAJOR 0
-.equ ROM_MINOR 3
+.equ ROM_MINOR 4
 
 .org $C000
 reset:
@@ -80,9 +80,9 @@ reset:
     ldi r3, #(x_card_io & $FF)
     jmp p1
     nop
-; 11 $C060 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
+; 11 $C060 sys_exit
+    ldi r2, #(sys_exit >> 8)
+    ldi r3, #(sys_exit & $FF)
     jmp p1
     nop
 ; 12 $C068 (not in this ROM: error E9)
@@ -918,7 +918,8 @@ sl_ok:
     ldz r4, Z_ENTH
     ldi r7, #$FF
     call p2
-    ldi r0, #(BI_FLAGS >> 8)        ; the program returned
+sl_back:
+    ldi r0, #(BI_FLAGS >> 8)        ; the program returned (or called sys_exit)
     ldi r1, #(BI_FLAGS & $FF)
     ld r6, [p0 + 0]
     andi r6, #$04
@@ -954,6 +955,16 @@ unimpl:
 e_any:
     stz r6, Z_CODE
     jra err_show
+
+; sys_exit (jump table 11, v0.4): a program started by sys_launch goes back to OWL from anywhere, as if its entry had
+; returned (the stack does not matter: OWL starts on a fresh one).  The contract: hold the OWL button to leave a program
+; (decision 49).  Sound off first, so nothing keeps playing over OWL.
+sys_exit:
+    ldi r0, #$80
+    ldi r1, #$00
+    ldi r6, #0
+    st r6, [p0 + $2F]                ; PSG_MASTER: sound off
+    jra sl_back
 
 ; sys_error (jump table 4): r4 = code; shows the error screen and beeps; never returns
 sys_error:
@@ -1476,7 +1487,7 @@ irq_stub:
 
 ; ==== text ==========================================================================================================
 s_oqsys:    .asciz "OQ SYSTEM"
-s_foot:     .asciz "OQ SYSTEM ROM V0.3"
+s_foot:     .asciz "OQ SYSTEM ROM V0.4"
 s_e1a:      .asciz "RAM TEST FAILED"
 s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
 s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"

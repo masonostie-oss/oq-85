@@ -71,7 +71,8 @@ offers Repair, Format or Start without card.
 | 8 | load_place (v0.3) | p0 where to put the 32 bytes | r4 1 found, 0 none (the destination untouched) |
 | 9 | diary_log (v0.3) | r4 verb, r5 app, p0 item | r4 1 written, 0 diary paused or no profile; the time from the clock chip |
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
-| 11-63 | not in this ROM yet | | E9 |
+| 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
+| 12-63 | not in this ROM yet | | E9 |
 
 Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom.py` as a library at `$E000`, its own
 zero page `$0C-$2F` and parameters `$F0-$FF`); their card layout is `owl/abi/card.owsc` (decision 45). They work on
@@ -81,7 +82,7 @@ These are a start; the Platform Contract's list (bank interface, card driver, in
 rest as OWL needs them. Entry numbers never move once v1 ships.
 
 ## Space
-The system ROM (v0.3) uses 6,102 of its 16,384 bytes (5,846 of code, text, the 512-byte jump table and the 512-byte
+The system ROM (v0.4) uses 6,102 of its 16,384 bytes (5,846 of code, text, the 512-byte jump table and the 512-byte
 font, plus 256 bytes of fixed tables at `$FF00`); 10,282 are free. v0.2 used 3,672, stage 1 (v0.1) 3,604.
 
 ## Files
