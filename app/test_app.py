@@ -66,7 +66,7 @@ def main():
         card = tmp / f"{dev}.owc"
         m = A.Machine(dev, sysrom=sysrom, owl=owl, card=card, now=now, folder=tmp / dev)
         brom = bytearray(owl or b"") + b"\xFF" * max(0, 0x20000 - len(owl or b""))
-        side = B.Card(card.read_bytes())
+        side = B.Card(card.read_bytes(), ram_from=0)
         regs = A.rtc_now(None, now)
         bd = B.Board(bytes(brom), side, None, has_top=dev == "station", dram_size=0x8000, rtc=B.Rtc(regs))
         e = E.OQ85Emulator()
@@ -110,6 +110,40 @@ def main():
         m2 = A.Machine(dev, sysrom=sysrom, owl=owl, cart=cart, card=tmp / f"{dev}.owc", now=now, folder=tmp / dev)
         slot2 = m2.board.top if dev == "station" else m2.board.side
         check(f"{dev}: cart save kept", slot2.data[len(img) + 3] == 0x5A)
+
+    # first-run setup on a new memory card: the profile is written to the card and kept after a power-off
+    K = {"U": E.PAD_BIT_UP, "D": E.PAD_BIT_DOWN, "L": E.PAD_BIT_LEFT, "R": E.PAD_BIT_RIGHT, "A": E.PAD_BIT_A,
+         "B": E.PAD_BIT_B, "SEL": E.PAD_BIT_SELECT, "ST": E.PAD_BIT_START}
+    def keys(m, seq):
+        for k in seq.split():
+            for _ in range(3):
+                m.frame(K[k])
+            for _ in range(12):
+                m.frame(0)
+    sdir = tmp / "setup"
+    card = sdir / "memory_card.owc"
+    m = A.Machine("station", sysrom=sysrom, owl=owl, card=card, now=now, folder=sdir)
+    for _ in range(400):
+        m.frame(0)
+    keys(m, "A U D L R A B SEL ST")
+    for _ in range(40):
+        m.frame(0)
+    keys(m, "A A D R R R R A D L L A U L A ST R R A A A")
+    for _ in range(120):
+        m.frame(0)
+    m.save_batteries()
+    c = card.read_bytes()
+    at = c.find(b"OWLP")
+    check("first-run setup writes the profile to the memory card (name OWL)",
+          at > 0 and c[at + 8:at + 11] == b"OWL", f"OWLP at {at}")
+    m2 = A.Machine("station", sysrom=sysrom, owl=owl, card=card, now=now, folder=sdir)
+    pages = set()
+    for _ in range(500):
+        m2.frame(0)
+        pages.add(m2.emu.mem[0x0300 + 27])
+    check("after a power-off OWL starts with that profile: no setup or profile page, the launcher",
+          not pages & {3, 4, 5} and m2.emu.mem[0x0303] == 3 and m2.emu.mem[0x0300 + 12] == 1,
+          f"pages {sorted(pages)}, state {m2.emu.mem[0x0303]}, profile {m2.emu.mem[0x030C]}")
 
     # 4. hashes for the packaged program's self-test
     hashes = A.selftest_hashes(tmp / "selftest")

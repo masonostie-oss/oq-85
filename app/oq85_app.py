@@ -250,7 +250,7 @@ class Machine:
             if not self.card_path.exists():
                 self.card_path.parent.mkdir(parents=True, exist_ok=True)
                 self.card_path.write_bytes(owp.memory_card(CARD_BANKS, "MEMORY CARD", int(((self.now or datetime.datetime.now()) - datetime.datetime(2000, 1, 1)).total_seconds()) & 0xFFFFFFFF))
-            card = B.Card(self.card_path.read_bytes())                   # a memory card is battery RAM throughout
+            card = B.Card(self.card_path.read_bytes(), ram_from=0)       # a memory card is battery RAM throughout
         cart = None
         if self.cart_path:
             sf = self._save_file()
