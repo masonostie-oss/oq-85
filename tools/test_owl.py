@@ -466,7 +466,7 @@ def test_decisions():
           b.prof(0x1A)[0] == 0 and b.prof(0x1C)[0] == 0)
 
     b = Box(board(side=profile_card()), pad=0x10)
-    b.until(lambda b: b.ow(1) == 0xA5 or b.in_launcher(), 100)
+    b.until(lambda b: b.m[0x72] == 0x5E or b.in_launcher(), 100)
     check("A held with a cart: it starts at once, no logo (the top cart's marks)", b.ow(0) in (D_CART_NOW, D_BACK) and
           b.ow(5) == 0 and b.ow(4) == 3 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
 

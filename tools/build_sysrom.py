@@ -28,7 +28,11 @@ KIT_ARGS = 0xF0                                      # $F0-$FF: a kit entry's ar
 JT_ENTRIES = 128
 
 # The OWL kit's jump table entries (decision 50).  NEVER renumber or reuse a number once it has shipped: add at the end.
-KIT = {n + 12: name for n, name in enumerate([
+RETIRED = {"guide", "go_on", "step", "done_words", "settings_save", "fl16", "prof_save", "ctx_flags", "tray_count",
+           "tray_add", "tray_remove", "tray_save", "diary_count", "diary_event", "open_entry", "print_when", "entry_name",
+           "prog_name", "draw_mark", "draw_icon", "draw_block", "fade_in", "slide_in", "icon_name"}
+# decision 55: these entries left the system ROM (owl/lib/local.owsc); their numbers stay reserved and go to E9
+KIT_ALL = {n + 12: name for n, name in enumerate([
     "wait_vblank", "wait_frames", "pressed", "pressed2", "settle_pad", "wait_press", "put_tile", "fill_row",
     "clear_rows", "sprite", "text_len", "print", "print_mid", "print_num", "rule", "draw_block", "draw_mark",
     "draw_icon", "set_pal", "fade_in", "screen_setup", "slide_in", "rtc", "rtc_set", "print_time", "card_xfer",
@@ -38,6 +42,7 @@ KIT = {n + 12: name for n, name in enumerate([
     "diary_count", "diary_event", "print_when", "step",
     "hint_bar", "box", "menu", "confirm", "help", "put_ext", "put_char", "music_play", "music_stop", "score_submit",
 ])}
+KIT = {n: name for n, name in KIT_ALL.items() if name not in RETIRED}
 
 SIG = re.compile(r"^fn\s+(\w+)\s*\(([^)]*)\)\s*(?:->\s*([^{\s]+))?", re.M)
 
@@ -163,7 +168,10 @@ def abi_lines() -> list[str]:
         if line.startswith("extern fn "):
             decl, n = line.split("//")
             out.append(f"{int(n):3d} {decl.strip()[len('extern fn '):].rsplit(' @ ', 1)[0]}")
-    return out
+    for n, name in KIT_ALL.items():
+        if name in RETIRED:
+            out.append(f"{n:3d} retired (was {name}; decision 55: error E9)")
+    return sorted(out, key=lambda x: int(x.split()[0]))
 
 
 def check_abi() -> list[str]:
@@ -171,7 +179,8 @@ def check_abi() -> list[str]:
     Returns the entries that are new since the file was written."""
     have = {int(x.split()[0]): x for x in abi_lines()}
     old = {int(x.split()[0]): x for x in ABI.read_text().splitlines() if x[:3].strip().isdigit()} if ABI.exists() else {}
-    bad = [f"  was: {old[n]}\n  now: {have.get(n, '(gone)')}" for n in sorted(old) if have.get(n) != old[n]]
+    bad = [f"  was: {old[n]}\n  now: {have.get(n, '(gone)')}" for n in sorted(old)
+           if have.get(n) != old[n] and not (have.get(n, "").split()[1:2] == ["retired"])]
     if bad:
         raise SystemExit("build_sysrom: a shipped OWL kit entry changed (decision 50: never renumber, remove or change "
                          "one; add new ones at the end):\n" + "\n".join(bad))

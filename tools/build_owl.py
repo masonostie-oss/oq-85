@@ -56,7 +56,7 @@ PAGES = {2: "boot", 3: "setup", 4: "profile", 5: "card", 6: "system", 7: "drives
          11: "ask", 12: "notebook", 13: "time", 14: "util", 15: "noteedit", 16: "listen", 17: "arcade"}
 # the logical pages above share 8 KB board ROM pages (decision 50): each group fills one ROM page from 2 on, one after
 # the other from $A000.  The core finds a logical page through pg_phys / pg_entry (owl/gen/owl_pages.owsc).
-GROUPS = [["boot", "settings"], ["setup", "profile"], ["card", "ask"], ["system", "tests"], ["tray"], ["drives"],
+GROUPS = [["boot", "settings"], ["setup"], ["profile"], ["card", "ask"], ["system", "tests"], ["tray"], ["drives"],
           ["notebook"], ["noteedit"], ["time"], ["util"], ["listen"], ["arcade"]]
 FIRST_PAGE = 2
 OWL_BANKS = 13                  # decision 51: OWL and its apps; banks 13-15 are PopPol's Quick brain
