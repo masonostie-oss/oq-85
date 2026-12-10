@@ -76,9 +76,12 @@ def check(name, ok, detail=""):
 # ---------------------------------------------------------------- boards and cards
 def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearray:
     """The test board's memory card (4 banks, PROFILE box at bank 1) with an OWL profile already made.  banks=8: a
-    128 KB card with only the profile box (one bank), so OWL makes a Files box in banks 2-7."""
+    128 KB card with only the profile box (one bank), so OWL makes a Files box in banks 2-7.  banks=0: the card
+    OQ85.exe made at first (64 KB, the profile box over all three banks)."""
     if banks == 4:
         card = bytearray(OB.build("station", b"", 0xC000).side)
+    elif banks == 0:                                 # OQ85.exe's first cards: 64 KB, one profile box over banks 1-3
+        card = owp.memory_card(4, "MEMORY CARD", 0x12345678)
     else:
         card = owp.memory_card(banks, "MASON CARD", 0x12345678, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)])
     b = PROFILE_BANK * owp.BANK
@@ -630,6 +633,22 @@ def test_apps():
     check("Monitor: addresses and bytes, looking only", b2.has("[MONITOR]") and b2.text(6).startswith("   0000"))
     b2.keys("RB A")
     check("System: A opens the System screen", b2.until(lambda b: b.page() == PG["system"], 60))
+
+    # the exe's first 64 KB cards: the profile box's spare banks become the Files box
+    b = Box(board(side=profile_card(banks=0)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    c = b.side()
+    check("a full 64 KB card whose profile box has 3 banks: Drives gives the 2 spare banks to a Files box",
+          b.until(lambda b: b.page() == PG["drives"], 60) and b.has("64 KB CARD") and b.has("NO FILES YET")
+          and c[0x42] == 1 and c[0x50:0x53] == bytes([2, 0, 2]) and c[0x5F] == 3, c[0x40:0x60].hex())
+
+    # Time follows the 12-hour clock setting
+    b = Box(board(setup=0x0F, side=profile_card()))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U R A")
+    check("Time in 12-hour style: am or pm after the date", b.until(lambda b: b.page() == PG["time"], 60)
+          and b.until(lambda b: b.text(18).endswith(" AM") or b.text(18).endswith(" PM"), 120), b.text(18))
 
     # the alarm rings on the launcher in its minute
     spec = board(side=profile_card())

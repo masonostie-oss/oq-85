@@ -46,6 +46,7 @@ fn fs_mount() -> u8 {
     }
     card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
     let free_e: u8 = 255;
+    let prof_e: u8 = 255;
     let used_end: u8 = 2;
     for e in 0..8 {
         let b: u8 = e << 4;
@@ -62,12 +63,25 @@ fn fs_mount() -> u8 {
         } else if len != 0 && buf2[b] + len > used_end {
             used_end = buf2[b] + len;
         }
+        if buf2[b + 15] == OWL_BOX_PROFILE && len > 1 && buf2[b] == ctx.bank {
+            prof_e = b;
+        }
     }
     if fs_bank == 0 {
-        if free_e == 255 || used_end >= os.banks {
+        if free_e == 255 {
             return 0;
         }
-        fs_make(free_e, used_end, os.banks - used_end);
+        if used_end < os.banks {
+            fs_make(free_e, used_end, os.banks - used_end);
+        } else if prof_e != 255 {
+            // a full card whose profile box is longer than the one bank a profile uses (the emulator's first cards
+            // were made that way): the spare banks become the Files box
+            let spare: u8 = buf2[prof_e + 2] - 1;
+            buf2[prof_e + 2] = 1;
+            fs_make(free_e, buf2[prof_e] + 1, spare);
+        } else {
+            return 0;
+        }
     }
     card_xfer(0, 1, fs_bank, 0, $3000, 2048);
     card_xfer(0, 1, fs_bank, $0800, $3800, 256);
