@@ -162,9 +162,15 @@ def build(out: Path | str = ROOT / "build" / "owl") -> dict:
     (out / "board_rom.bin").write_bytes(rom)
     (out / "sysrom.bin").write_bytes(build_sysrom.build())
 
-    (out / "owl.map.json").write_text(json.dumps(
-        {k: {"labels": {a: b for a, b in v["labels"].items() if not a.startswith("_")},
-             "arrays": {a: list(b) for a, b in v["arrays"].items()}} for k, v in maps.items()}, indent=1))
+    # the symbol maps: OQ85.exe's debug help (F9, and the error screen) names the function the chip is in from these
+    mp = {k: {"labels": {a: b for a, b in v["labels"].items() if not a.startswith("_")},
+              "arrays": {a: list(b) for a, b in v["arrays"].items()}} for k, v in maps.items()}
+    mp["core"]["rom_page"], mp["core"]["entry"] = 0, BASE
+    for stem, (n, at) in where.items():
+        mp[stem]["rom_page"], mp[stem]["entry"] = n, at
+    mp["sysrom"] = {"labels": {a: b for a, b in build_sysrom.labels().items()
+                               if not a.startswith("_") and isinstance(b, int) and b >= 0xC000}, "arrays": {}}
+    (out / "owl.map.json").write_text(json.dumps(mp, indent=1))
     return {"code_end": BASE + sizes["core"], "labels": labels, "pages": {k: v["labels"] for k, v in maps.items()},
             "sizes": sizes, "arrays": arrays, "where": where, "free_pages": 2 * OWL_BANKS - FIRST_PAGE - len(GROUPS), "art_tiles": len(tiles) // 32,
             "board_rom": str(out / "board_rom.bin"), "sysrom": str(out / "sysrom.bin")}
