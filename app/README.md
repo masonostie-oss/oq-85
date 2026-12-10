@@ -38,12 +38,14 @@ The app remembers what you picked last time. **Station 85** has two slots (memor
 | Fast forward | Tab |
 | Sound on / off | M |
 | Reset switch | R |
+| Where is it? (debug help: names the OWL function it is in, writes `debug.txt`) | F9 |
 | Save a picture | F12 |
 | Stop | Esc, or close the window |
 
 ## Where your things go
 `Documents\OQ 85\`: the memory card (`memory_card.owc`), cart saves (`saves\`), the clock's settings and device RAM
-(like the battery in the machine), pictures (`pictures\`), recorded sound (`sound\`).
+(like the battery in the machine), pictures (`pictures\`), recorded sound (`sound\`), and `debug.txt` (F9, or by
+itself when an error screen such as E9 comes up: where the chip was and what OWL was doing).
 
 ## Good to know
 * **Speed and sound.** It runs at the chip's real speed, 60 frames a second, with live sound. The fast core is a C
