@@ -47,17 +47,13 @@ fn fs_mount() -> u8 {
     card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
     let free_e: u8 = 255;
     let prof_e: u8 = 255;
+    let fe: u8 = 255;
     let used_end: u8 = 2;
     for e in 0..8 {
         let b: u8 = e << 4;
         let len: u8 = buf2[b + 2];
         if buf2[b + 15] == OWL_BOX_FILES && len != 0 {
-            fs_bank = buf2[b];
-            let n: u16 = (len as u16) << 5;
-            fs_blocks = 255;
-            if n < 255 {
-                fs_blocks = n as u8;
-            }
+            fe = b;
         } else if len == 0 && buf2[b + 15] == 0 && free_e == 255 {
             free_e = b;
         } else if len != 0 && buf2[b] + len > used_end {
@@ -67,25 +63,48 @@ fn fs_mount() -> u8 {
             prof_e = b;
         }
     }
-    if fs_bank == 0 {
-        if free_e == 255 {
-            return 0;
+    if fe != 255 {
+        fs_bank = buf2[fe];
+        fs_set_blocks(buf2[fe + 2]);
+        card_xfer(0, 1, fs_bank, 0, $3000, 2048);
+        card_xfer(0, 1, fs_bank, $0800, $3800, 256);
+        let end: u8 = fs_bank + buf2[fe + 2];
+        if end >= used_end && end < os.banks {
+            // the card grew (OQ85.exe makes its cards 128 KB now): the new banks join the Files box
+            let k: u8 = fs_blocks;
+            buf2[fe + 2] = os.banks - fs_bank;
+            fs_set_blocks(buf2[fe + 2]);
+            while k < fs_blocks {
+                fs_fat[k] = B_FREE;
+                k += 1;
+            }
+            fs_flush();
+            card_xfer(1, 1, 0, $40, &buf2[0] as u16, 128);
         }
-        if used_end < os.banks {
-            fs_make(free_e, used_end, os.banks - used_end);
-        } else if prof_e != 255 {
-            // a full card whose profile box is longer than the one bank a profile uses (the emulator's first cards
-            // were made that way): the spare banks become the Files box
-            let spare: u8 = buf2[prof_e + 2] - 1;
-            buf2[prof_e + 2] = 1;
-            fs_make(free_e, buf2[prof_e] + 1, spare);
-        } else {
-            return 0;
-        }
+        return 1;
     }
-    card_xfer(0, 1, fs_bank, 0, $3000, 2048);
-    card_xfer(0, 1, fs_bank, $0800, $3800, 256);
+    if free_e == 255 {
+        return 0;
+    }
+    // a profile box longer than the one bank a profile uses (the emulator's first cards were made that way), last on
+    // the card: its spare banks go to the Files box
+    if prof_e != 255 && buf2[prof_e] + buf2[prof_e + 2] == used_end {
+        buf2[prof_e + 2] = 1;
+        used_end = buf2[prof_e] + 1;
+    }
+    if used_end >= os.banks {
+        return 0;
+    }
+    fs_make(free_e, used_end, os.banks - used_end);
     return 1;
+}
+
+fn fs_set_blocks(banks: u8) {
+    let n: u16 = (banks as u16) << 5;
+    fs_blocks = 255;
+    if n < 255 {
+        fs_blocks = n as u8;
+    }
 }
 
 // a new Files box: the box table entry, an empty directory, a block table with the first five blocks taken

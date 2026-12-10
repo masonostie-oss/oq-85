@@ -665,6 +665,18 @@ def test_apps():
           b.until(lambda b: b.page() == PG["drives"], 60) and b.has("64 KB CARD") and b.has("NO FILES YET")
           and c[0x42] == 1 and c[0x50:0x53] == bytes([2, 0, 2]) and c[0x5F] == 3, c[0x40:0x60].hex())
 
+    # the same card grown to 128 KB (OQ85.exe now grows its old 64 KB cards): the new banks join the Files box
+    c = bytearray(c) + bytes(4 * owp.BANK)
+    c[8:10] = struct.pack("<H", 8)
+    c[0x3E:0x40] = struct.pack("<H", owp.fletcher16(c, 0, 0x3E))
+    b = Box(board(side=c))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    c2 = b.side()
+    check("the card grown to 128 KB: Drives gives banks 4-7 to the Files box too (now 6 banks)",
+          b.until(lambda b: b.page() == PG["drives"], 60) and b.has("128 KB CARD") and c2[0x52] == 6
+          and c2[0x42] == 1, c2[0x40:0x60].hex())
+
     # Time follows the 12-hour clock setting
     b = Box(board(setup=0x0F, side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)

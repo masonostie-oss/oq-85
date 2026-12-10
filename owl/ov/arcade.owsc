@@ -203,12 +203,12 @@ fn run() -> u8 {
         if (k & P_START) != 0 {
             let m: u8 = 255;
             if installed(sel) != 0 {
-                m = menu("Remove from your card");
+                m = menu("Remove from card");
                 if m == 0 {
                     remove();
                 }
             } else if g_src[sel] == 2 {
-                m = menu("Install on your card");
+                m = menu("Install on card");
                 if m == 0 {
                     install();
                 }
