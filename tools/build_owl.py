@@ -49,11 +49,14 @@ GEN = ROOT / "owl" / "gen"
 BASE = 0x8100
 CORE_RAM = (0x0D40, 0x0E00)  # the core's own arrays
 PAGE_RAM = (0x0A00, 0x0BF0)  # a page's own arrays
+APP_RAM = (0x1000, 0x4000)   # an app page's big arrays, at fixed addresses (text, the Files box's directory and blocks)
 OS_RAM = (0x0200, 0x0E00)
-PAGES = {2: "boot", 3: "setup", 4: "profile", 5: "card", 6: "system", 7: "spaces", 8: "settings", 9: "tray", 10: "tests", 11: "ask"}
+PAGES = {2: "boot", 3: "setup", 4: "profile", 5: "card", 6: "system", 7: "drives", 8: "settings", 9: "tray", 10: "tests",
+         11: "ask", 12: "notebook", 13: "time", 14: "util", 15: "noteedit"}
 # the logical pages above share 8 KB board ROM pages (decision 50): each group fills one ROM page from 2 on, one after
 # the other from $A000.  The core finds a logical page through pg_phys / pg_entry (owl/gen/owl_pages.owsc).
-GROUPS = [["boot", "settings"], ["setup", "profile"], ["card", "ask"], ["system", "tests"], ["spaces", "tray"]]
+GROUPS = [["boot", "settings"], ["setup", "profile"], ["card", "ask"], ["system", "tests"], ["tray"], ["drives"],
+          ["notebook"], ["noteedit"], ["time"], ["util"]]
 FIRST_PAGE = 2
 OWL_BANKS = 13                  # decision 51: OWL and its apps; banks 13-15 are PopPol's Quick brain
 OPT = True                      # the peephole pass (lang/owsc_opt.py): same behaviour, smaller pages
@@ -72,7 +75,10 @@ def _check_ram(name: str, arrays: dict, lo: int, hi: int) -> None:
             continue
         if n == "oam":
             continue
-        assert lo <= a and a + ln <= hi, f"{name}: array {n} at ${a:04X} (+{ln}) is outside ${lo:04X}-${hi - 1:04X}"
+        ok = lo <= a and a + ln <= hi
+        if name.startswith("page"):
+            ok = ok or (APP_RAM[0] <= a and a + ln <= APP_RAM[1])
+        assert ok, f"{name}: array {n} at ${a:04X} (+{ln}) is outside ${lo:04X}-${hi - 1:04X}"
 
 
 def build_page(stem: str, at: int = 0xA000) -> tuple[bytes, dict, dict]:

@@ -45,7 +45,7 @@ fn start() {
         os.tray[i] = 0;
     }
     if os.cart_src != 0 {
-        os.cursor = I_ARCADE;
+        os.cursor = I_CART;
     }
 }
 
@@ -195,7 +195,7 @@ fn next() -> u8 {
     set_key(KEY_LAUNCHER);
     if bi.option != 2 && load_place(&place[0] as u16) != 0 {
         os.cursor = place[0] & 7;
-        if place[1] >= PG_SPACES && place[1] <= PG_SETTINGS {
+        if is_app_page(place[1]) != 0 {
             return go_page(place[1], place[2]);
         }
     }

@@ -1,0 +1,319 @@
+// OWL page 15: Notebook's editor.  Command: the note's directory entry in the Files box (255: a new note).
+// Editor: 48 columns, the lines wrap; D-pad moves the
+// cursor, A opens the keyboard (owl/lib/keyboard.owsc), B leaves and keeps the note.  Start: the menu (word count,
+// delete).  Notes are plain text up to 8 KB, kept when you leave them.  With no card it still works, but nothing is
+// kept (the hint bar says so).
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/files.owsc";
+include "../lib/keyboard.owsc";
+
+const W = 48;
+const MAXLEN = 8000;
+let text: u8[8192] @ $1000;
+let tlen: u16;
+let cur: u16;
+let top: u16;                    // the first row shown
+let rows: u8;                    // rows of text shown (fewer while the keyboard is open)
+let fe: u8;                      // the note's directory entry (255: new)
+let changed: u8;
+let has_fs: u8;
+let lr_row: u16;
+let lr_col: u8;
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_NOTEBOOK;
+    has_fs = fs_mount();
+    fe = os.ov_cmd;
+    tlen = 0;
+    if fe != 255 && has_fs != 0 && fs_used(fe) != 0 {
+        tlen = fs_read(fe, $1000, MAXLEN);
+    } else {
+        fe = 255;
+    }
+    let a: u8 = edit();
+    for n in 0..4 {
+        sprite(n, 0, 240, 0, 0);
+    }
+    mmio_write(PPU_CTRL, 0);
+    if a == 254 {
+        return ACT_LAUNCHER;
+    }
+    os.ov_arg = PG_NOTEBOOK;
+    os.ov_cmd = 1;
+    return ACT_PAGE;
+}
+
+// ---- the editor ------------------------------------------------------------------------------------------------------
+// lr_row, lr_col: where text index idx shows (rows counted from the start of the note)
+fn locate(idx: u16) {
+    lr_row = 0;
+    lr_col = 0;
+    let i: u16 = 0;
+    while i < idx {
+        if text[i] == 10 {
+            lr_row += 1;
+            lr_col = 0;
+        } else {
+            lr_col += 1;
+            if lr_col == W {
+                lr_row += 1;
+                lr_col = 0;
+            }
+        }
+        i += 1;
+    }
+}
+
+// the text index at row r, column c (or the end of that row)
+fn index_at(r: u16, c: u8) -> u16 {
+    let row: u16 = 0;
+    let col: u8 = 0;
+    let i: u16 = 0;
+    while i < tlen {
+        if row == r && (col >= c || text[i] == 10) {
+            return i;
+        }
+        if row > r {
+            return i - 1;
+        }
+        if text[i] == 10 {
+            row += 1;
+            col = 0;
+        } else {
+            col += 1;
+            if col == W {
+                row += 1;
+                col = 0;
+            }
+        }
+        i += 1;
+    }
+    return tlen;
+}
+
+fn draw_text() {
+    clear_rows(3, 3 + rows);
+    let row: u16 = 0;
+    let col: u8 = 0;
+    let i: u16 = 0;
+    let bottom: u16 = top + rows;
+    while i < tlen && row < bottom {
+        let ch: u8 = text[i];
+        if ch == 10 {
+            row += 1;
+            col = 0;
+        } else {
+            if row >= top {
+                put_char(1 + col, 3 + (row - top) as u8, ch);
+            }
+            col += 1;
+            if col == W {
+                row += 1;
+                col = 0;
+            }
+        }
+        i += 1;
+    }
+}
+
+fn show_cursor() {
+    locate(cur);
+    if lr_row < top {
+        top = lr_row;
+        draw_text();
+    }
+    if lr_row >= top + rows {
+        top = lr_row - rows + 1;
+        draw_text();
+    }
+    sprite(0, ((1 + lr_col) as u16) << 3, ((3 + (lr_row - top) as u8) << 3) + 1, '_' - 32, 0);
+}
+
+fn ed_frame() {
+    page_frame("Notebook");
+    if fe != 255 {
+        fs_name(16, 1, fe);
+    }
+    rows = 20;
+    draw_text();
+    if has_fs != 0 {
+        hint_bar("{A} Keyboard  {Start} Menu  {B} Keep, back");
+    } else {
+        hint_bar("{A} Keyboard  {B} Back  (no card: not kept)");
+    }
+}
+
+fn insert(ch: u8) {
+    if tlen >= MAXLEN {
+        return;
+    }
+    let i: u16 = tlen;
+    while i > cur {
+        text[i] = text[i - 1];
+        i -= 1;
+    }
+    text[cur] = ch;
+    tlen += 1;
+    cur += 1;
+    changed = 1;
+}
+
+fn backspace() {
+    if cur == 0 {
+        return;
+    }
+    cur -= 1;
+    let i: u16 = cur;
+    while i + 1 < tlen {
+        text[i] = text[i + 1];
+        i += 1;
+    }
+    tlen -= 1;
+    changed = 1;
+}
+
+fn move_v(down: u8) {
+    locate(cur);
+    if down != 0 {
+        cur = index_at(lr_row + 1, lr_col);
+    } else if lr_row > 0 {
+        cur = index_at(lr_row - 1, lr_col);
+    }
+}
+
+fn words() -> u16 {
+    let n: u16 = 0;
+    let inw: u8 = 0;
+    for i in 0..tlen {
+        let sp: u8 = text[i] == ' ' || text[i] == 10;
+        if sp == 0 && inw == 0 {
+            n += 1;
+        }
+        inw = sp ^ 1;
+    }
+    return n;
+}
+
+// keeps the note on the card when it changed: its name is the start of its first line
+fn keep() {
+    if changed == 0 || has_fs == 0 || tlen == 0 {
+        return;
+    }
+    mem_fill(&buf[0] as u16, 17, 0);
+    let j: u8 = 0;
+    while j < 16 && (j as u16) < tlen && text[j] != 10 {
+        buf[j] = text[j];
+        j += 1;
+    }
+    if j == 0 {
+        let nm: *u8 = "Note";
+        for q in 0..4 {
+            buf[q] = nm[q];
+        }
+    }
+    let e: u8 = fs_write(fe, &buf[0], F_NOTE, KEY_NOTEBOOK, $1000, tlen);
+    if e != 255 {
+        fe = e;
+        log(V_MADE, I_NOTEBOOK, e as u16);
+    }
+    changed = 0;
+}
+
+// the editor; 254 if the OWL button sent it home
+fn edit() -> u8 {
+    cur = tlen;
+    top = 0;
+    changed = 0;
+    let kb: u8 = 0;
+    ed_frame();
+    settle_pad();
+    loop {
+        show_cursor();
+        if kb != 0 {
+            let c: u8 = kb_poll();
+            if c == KB_NONE {
+                continue;
+            }
+            if c == KB_DONE || c == KB_CLOSE {
+                kb = 0;
+                ed_frame();
+                settle_pad();
+            } else if c == KB_LEFT {
+                if cur > 0 {
+                    cur -= 1;
+                }
+            } else if c == KB_RIGHT {
+                if cur < tlen {
+                    cur += 1;
+                }
+            } else if c == KB_BACK {
+                backspace();
+                draw_text();
+            } else {
+                insert(c);
+                draw_text();
+            }
+            continue;
+        }
+        wait_vblank();
+        let k: u8 = pressed();
+        let k2: u8 = pressed2();
+        if (k2 & P2_OWL) != 0 {
+            keep();
+            return 254;
+        }
+        if (k & P_B) != 0 {
+            keep();
+            return 0;
+        }
+        if (k & P_LEFT) != 0 && cur > 0 {
+            cur -= 1;
+        }
+        if (k & P_RIGHT) != 0 && cur < tlen {
+            cur += 1;
+        }
+        if (k & P_UP) != 0 {
+            move_v(0);
+        }
+        if (k & P_DOWN) != 0 {
+            move_v(1);
+        }
+        if (k & P_A) != 0 {
+            kb = 1;
+            rows = 14;
+            fill_row(1, 0);
+            print(1, 1, "OWL   Notebook");
+            draw_text();
+            kb_open();
+        }
+        if (k & P_SELECT) != 0 {
+            help("A opens the keyboard. B keeps the note.");
+            ed_frame();
+            settle_pad();
+        }
+        if (k & P_START) != 0 && has_fs != 0 {
+            let m: u8 = menu("Word count|Delete this note");
+            if m == 0 {
+                fill_row(23, 0);
+                let wc: u8 = print(1, 23, "Words: ");
+                print_num(wc, 23, words(), 1);
+                wait_press(P_A | P_B);
+            } else if m == 1 && confirm("Delete this note?", "Yes, delete it") != 0 {
+                if fe != 255 {
+                    fs_delete(fe);
+                }
+                return 0;
+            } else if m == 254 {
+                keep();
+                return 254;
+            }
+            ed_frame();
+            settle_pad();
+        }
+    }
+    return 0;
+}

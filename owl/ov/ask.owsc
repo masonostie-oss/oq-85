@@ -15,7 +15,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if os.pp_on == 0 {
         print(4, 5, "PopPol is off.");
         print(4, 6, "You can turn PopPol on in Settings.");
-        hint_bar("B back");
+        hint_bar("{B} Back");
         wait_press(P_B);
         mmio_write(PPU_CTRL, 0);
         return ACT_LAUNCHER;
@@ -25,7 +25,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     print(8, 11, "What's in my Tray?");
     print(8, 12, "How much have I used it?");
     print(8, 13, "Give me a tip.");
-    hint_bar("A ask  B back");
+    hint_bar("{A} Ask  {B} Back");
     loop {
         guide("What would you like to know?", "");
         k = choose(6, 9, 5, k);
@@ -110,7 +110,7 @@ fn doing() {
         print(c, 17, "changed your settings.");
     }
     if ev[0] == V_OPEN || ev[0] == V_START || ev[0] == V_BACK {
-        say_at(2, "It's in your diary in Spaces: A reopens it.");
+        say_at(2, "Hold OWL for your Tray: it's quick to reopen.");
     }
 }
 
@@ -179,13 +179,13 @@ fn tip() {
     os.frames += 1;
     if t == 0 {
         say_at(0, "Hold the OWL button to see your Tray.");
-        say_at(1, "R on an icon puts it there.");
+        say_at(1, "Y on an icon puts it there.");
     } else if t == 1 {
-        say_at(0, "Spaces keeps your diary. A on a line");
-        say_at(1, "takes you back there.");
+        say_at(0, "Start on the Cart icon plays the game");
+        say_at(1, "cart that is in, from anywhere.");
     } else if t == 2 {
-        say_at(0, "In the Tray, Start saves it all as a");
-        say_at(1, "bundle you can open again from Spaces.");
+        say_at(0, "In any app, Select shows what the");
+        say_at(1, "buttons do. Select again asks me.");
     } else {
         say_at(0, "Hold Start and Select while turning on");
         say_at(1, "for the System screen and its tests.");

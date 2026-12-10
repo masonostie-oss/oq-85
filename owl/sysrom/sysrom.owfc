@@ -619,6 +619,7 @@ sl_ok:
     ldi r1, #$00
     ldi r6, #0
     st r6, [p0 + $00]               ; display off: the screen's RAM is about to be cleared
+    st r6, [p0 + $0C]               ; attribute map off: a program starts with the chip's plain screen
     st r6, [p0 + $2F]
     ldi r2, #$80
     ldi r3, #$70
@@ -718,6 +719,7 @@ err_show:
     ldi r1, #$00
     ldi r6, #0
     st r6, [p0 + $00]               ; display off while drawing
+    st r6, [p0 + $0C]               ; attribute map off (OWL turns it on)
     st r6, [p0 + $2F]
     ldi r6, #TILE_PAGE
     st r6, [p0 + $06]

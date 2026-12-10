@@ -1,4 +1,4 @@
-// The diary in words, for Spaces and Ask (the Tray and diary helpers themselves are in the OWL kit, owl/kit/kit.owsc).
+// The diary in words, for Ask (the Tray and diary helpers themselves are in the OWL kit, owl/kit/kit.owsc).
 // Needs owl/lib/ui.owsc first.
 
 // the event in words at col, row
@@ -26,6 +26,9 @@ fn print_event(col: u8, row: u8) {
         print(c, row, "Saved the Tray as a bundle");
     } else if v == V_SETTING {
         print(c, row, "Changed a setting");
+    } else if v == V_MADE {
+        c = print(c, row, "Wrote in ");
+        print(c, row, icon_name(ev[1] & 7));
     } else if v == V_SCORE {
         c = print(c, row, "Scored ");
         print_num(c, row, ev[2] as u16 | ((ev[3] as u16) << 8), 1);

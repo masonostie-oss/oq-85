@@ -72,7 +72,7 @@ offers Repair, Format or Start without card.
 | 9 | diary_log (v0.3) | r4 verb, r5 app, p0 item | r4 1 written, 0 diary paused or no profile; the time from the clock chip |
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
 | 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
-| 12-71 | the OWL kit (v0.5; 67-71 the conventions, decision 52) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
+| 12-73 | the OWL kit (v0.5; 67-71 the conventions, decision 52; 72-73 put_ext, put_char, decision 53) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
 | 72-127 | not in this ROM yet | | E9 |
 
 Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom.py` as a library at `$D000`, its own
@@ -114,14 +114,18 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 4 | `owl/ov/profile.owsc` | the profile part: name (keyboard), colour, PopPol on or off |
 | 5 | `owl/ov/card.owsc` | a blank card (Format) and a damaged header (Repair, Format), or Start without card |
 | 6 | `owl/ov/system.owsc` | the System screen: about, the clock, the power-on options, reset settings |
-| 7 | `owl/ov/spaces.owsc` | Spaces: the diary and the saved bundles |
+| 7 | `owl/ov/drives.owsc` | Drives: the card (size, free space, its files: open, delete, card info) and the cart (name, play) |
 | 8 | `owl/ov/settings.owsc` | Settings: this OQ 85, your card (diary), PopPol |
-| 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top), bundles saved from it |
+| 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top) |
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |
+| 12 | `owl/ov/notebook.owsc` | Notebook: the list of notes (new, open, delete) |
+| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the launcher rings it) |
+| 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
+| 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
 
 Shared code: `owl/lib/ui.owsc` (screen, text, input, card helpers; every page has its own copy, the compiler's
-`--prune` leaves out what a page does not use), `owl/lib/clock.owsc`, `owl/lib/tray.owsc`, `owl/lib/cardfmt.owsc`.
+`--prune` leaves out what a page does not use), `owl/lib/clock.owsc`, `owl/lib/tray.owsc`, `owl/lib/cardfmt.owsc`, `owl/lib/files.owsc` (the Files box), `owl/lib/keyboard.owsc`.
 
 **Where to go next** (page 2): back from a program -> the launcher; OWL held -> safe start (the card is left alone);
 A held, or "a cart starts at power-on: always", with a cart -> start it, no logo; Start+Select -> the System screen;

@@ -60,3 +60,5 @@
  69 menu(items: *u8 at $F0) -> u8
  70 confirm(q: *u8 at $F0, yes: *u8 at $F2) -> u8
  71 help(line: *u8 at $F0) -> u8
+ 72 put_ext(col: u8 at $F0, row: u8 at $F1, t: u8 at $F2)
+ 73 put_char(col: u8 at $F0, row: u8 at $F1, ch: u8 at $F2)

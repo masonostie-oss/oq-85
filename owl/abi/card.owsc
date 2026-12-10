@@ -49,6 +49,7 @@ const V_TRAY = 6;           // something went into the Tray
 const V_BUNDLE = 7;         // the Tray was saved as a bundle (item = bundle number)
 const V_SETTING = 8;        // a setting changed
 const V_SCORE = 9;          // a game reported a score (item = the score)
+const V_MADE = 10;          // an app kept a file it made or changed (app = its launcher slot, item = the file entry)
 
 // The card context OWL sets for the system ROM once a profile box is mounted (OS RAM $0260-$026F).  The system ROM's
 // place and diary routines work only while ok is 1.  key is the app now running: OWL writes it before it starts one.
