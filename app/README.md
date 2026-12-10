@@ -10,7 +10,7 @@ against the chip design, so what you see is what the real chip would do.
      **Run anyway**. It only asks the first time.
 3. Pick **Station 85** or **Pocket 85**, then click **Power on**. You get the OQ System self-test, the OWL logo
    and chime, then OWL. The first time, PopPol walks you through setup (date, time, your
-   name and colour; the memory card gets formatted if it is blank). Hold **O** while powering on for a safe start.
+   name and colour; the memory card gets formatted if it is blank).
 
 ## Put in what we send you
 | We send you | What to do |
