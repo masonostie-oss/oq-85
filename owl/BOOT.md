@@ -72,7 +72,7 @@ offers Repair, Format or Start without card.
 | 9 | diary_log (v0.3) | r4 verb, r5 app, p0 item | r4 1 written, 0 diary paused or no profile; the time from the clock chip |
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
 | 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
-| 12-73 | the OWL kit (v0.5; 67-71 the conventions, decision 52; 72-73 put_ext, put_char, decision 53) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
+| 12-76 | the OWL kit (v0.5; 67-71 the conventions, decision 52; 72-73 put_ext, put_char, decision 53; 74-76 music_play, music_stop, score_submit, decision 54) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
 | 72-127 | not in this ROM yet | | E9 |
 
 Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom.py` as a library at `$D000`, its own
@@ -123,6 +123,8 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the launcher rings it) |
 | 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
 | 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
+| 16 | `owl/ov/listen.owsc` | Listen: the three built-in songs (a ROM page of their own, from `owl/songs/*.txt` by `tools/owa.py`) and the card's songs; they play on behind OWL's other apps |
+| 17 | `owl/ov/arcade.owsc` | Arcade: the cart in the slot and the games installed on the card; best scores; install and remove |
 
 Shared code: `owl/lib/ui.owsc` (screen, text, input, card helpers; every page has its own copy, the compiler's
 `--prune` leaves out what a page does not use), `owl/lib/clock.owsc`, `owl/lib/tray.owsc`, `owl/lib/cardfmt.owsc`, `owl/lib/files.owsc` (the Files box), `owl/lib/keyboard.owsc`.

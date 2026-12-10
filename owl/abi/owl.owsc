@@ -81,6 +81,8 @@ const S_TRAY = 9;
 const S_NOTEBOOK = 10;
 const S_TIME = 11;
 const S_UTIL = 12;
+const S_LISTEN = 13;
+const S_ARCADE = 14;
 
 const D_BACK = 1;                // a program OWL started returned: straight to the launcher
 const D_CART_NOW = 2;            // A held at power-on and a cart is in: start it, no logo
@@ -139,6 +141,8 @@ const PG_NOTEBOOK = 12;          // 1 Notebook, 2 a quick note (Start on its ico
 const PG_TIME = 13;              // 1 Time
 const PG_UTIL = 14;              // 1 Utilities
 const PG_NOTE_ED = 15;           // Notebook's editor: command = the note's file entry (255 new)
+const PG_LISTEN = 16;            // 1 Listen
+const PG_ARCADE = 17;            // 1 Arcade
 
 // what a page answers
 const ACT_LAUNCHER = 0;          // back to the launcher
@@ -164,6 +168,8 @@ const KEY_DRIVES = $F000;
 const KEY_NOTEBOOK = $F001;
 const KEY_UTIL = $F002;
 const KEY_TIME = $F003;
+const KEY_LISTEN = $F004;
+const KEY_ARCADE = $F005;
 const KEY_SETTINGS = $F006;
 
 // Tray entries (4 bytes: kind, app, item low, item high)
@@ -209,7 +215,7 @@ extern fn card_io(req: u16 in p0) -> u8 @ $C058;
 
 // the pages that are apps: OWL keeps your place in them across a power-off
 fn is_app_page(pg: u8) -> u8 {
-    if pg == PG_DRIVES || pg == PG_SETTINGS || (pg >= PG_NOTEBOOK && pg <= PG_NOTE_ED) {
+    if pg == PG_DRIVES || pg == PG_SETTINGS || (pg >= PG_NOTEBOOK && pg <= PG_ARCADE) {
         return 1;
     }
     return 0;

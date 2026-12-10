@@ -1,0 +1,343 @@
+// OWL page 17: Arcade, the game shelf (the Master Bible's OWL '85 Play app; decision 54).
+//   command 1  the shelf: the game cart in the slot first, then the games installed on your memory card.  The game
+//              under the cursor shows its maker and your best six scores (games report them with score_submit).
+// A plays.  Start: install the cart's game on your card (Station; its banks come from the end of the Files box, which
+// must have them free) or remove an installed one (X does too; asks first; the banks go back to the Files box).
+// Its place (the game under the cursor) is kept.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/files.owsc";
+
+const SHELF_MAX = 8;
+const SHELF_TOP = 5;
+
+let has_fs: u8;
+let sel: u8;
+let n_games: u8;
+let g_src: u8[8] @ $3980;        // the source: 2 the top slot, 1 the side card
+let g_base: u8[8] @ $3988;       // the first bank there
+let g_box: u8[8] @ $3990;        // the box table entry (installed games)
+let hdr: u8[128] @ $3900;        // the program header of the game under the cursor (app RAM; songs start at $3A00)
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_ARCADE;
+    sel = 0;
+    set_key(KEY_ARCADE);
+    if load_place(&place[0] as u16) != 0 {
+        sel = place[0];
+    }
+    has_fs = fs_mount();
+    let a: u8 = run();
+    set_key(KEY_ARCADE);
+    mem_fill(&place[0] as u16, 32, 0);
+    place[0] = sel;
+    save_place(&place[0] as u16);
+    mmio_write(PPU_CTRL, 0);
+    return a;
+}
+
+// a program header at src, bank +$80 ("OWP")?  Read into hdr.
+fn read_hdr(src: u8, bank: u8) -> u8 {
+    card_xfer(0, src, bank, $80, &hdr[0] as u16, 128);
+    return hdr[0] == 'O' && hdr[1] == 'W' && hdr[2] == 'P';
+}
+
+fn find_games() {
+    n_games = 0;
+    if os.cart_src == 2 || os.cart_src == 1 {
+        g_src[0] = os.cart_src;
+        g_base[0] = 0;
+        n_games = 1;
+    }
+    if os.card != C_PROFILE {
+        return;
+    }
+    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        if buf2[b + 15] == 2 && buf2[b + 2] != 0 && n_games < SHELF_MAX {
+            if read_hdr(1, buf2[b]) != 0 {
+                g_src[n_games] = 1;
+                g_base[n_games] = buf2[b];
+                g_box[n_games] = b;
+                n_games += 1;
+            }
+        }
+    }
+}
+
+fn installed(i: u8) -> u8 {
+    return i > 0 || (os.cart_src != 2 && os.cart_src != 1);
+}
+
+fn draw() {
+    page_frame("Arcade");
+    find_games();
+    if n_games == 0 {
+        print(4, 6, "Put in a game cart to play.");
+        hint_bar("{Select} Help  {B} Back");
+        return;
+    }
+    if sel >= n_games {
+        sel = 0;
+    }
+    for i in 0..n_games {
+        let row: u8 = SHELF_TOP + i;
+        if read_hdr(g_src[i], g_base[i]) != 0 {
+            for q in 0..16 {
+                put_char(4 + q, row, hdr[$18 + q]);
+            }
+        }
+        if installed(i) == 0 {
+            if g_src[i] == 2 {
+                print(22, row, "in the cart slot");
+            } else {
+                print(22, row, "in the side slot");
+            }
+        } else {
+            print(22, row, "on your card");
+        }
+    }
+    rule(14);
+    hint_bar("{A} Play  {Start} More  {Select} Help  {B} Back");
+    detail();
+}
+
+// the game under the cursor: maker and best scores (rows 15-22)
+fn detail() {
+    clear_rows(15, 23);
+    if read_hdr(g_src[sel], g_base[sel]) == 0 {
+        return;
+    }
+    let c: u8 = print(4, 15, "by ");
+    for q in 0..16 {
+        put_char(c + q, 15, hdr[$28 + q]);
+    }
+    c = print(4, 16, "version ");
+    c = print_num(c, 16, hdr[$14] as u16, 1);
+    put_char(c, 16, '.');
+    print_num(c + 1, 16, hdr[$15] as u16, 1);
+    if ctx.ok == 0 {
+        print(4, 18, "Scores are kept on your memory card.");
+        return;
+    }
+    // the score table, this game's record (key = author and number at +$10)
+    prof_read(PF_SCORES, &buf[0] as u16, 512);
+    let r: u16 = 0;
+    while r < 512 {
+        if buf[r] == hdr[$10] && buf[r + 1] == hdr[$11] && buf[r + 2] == hdr[$12] && buf[r + 3] == hdr[$13] {
+            break;
+        }
+        r += 16;
+    }
+    print(4, 18, "Your best");
+    if r >= 512 || (buf[r + 4] | buf[r + 5]) == 0 {
+        print(16, 18, "no scores yet");
+        return;
+    }
+    for i in 0..6 {
+        let v: u16 = buf[r + 4 + i * 2] as u16 | (buf[r + 5 + i * 2] as u16) << 8;
+        if v != 0 {
+            let row: u8 = 18 + i % 3;
+            let col: u8 = 16 + (i / 3) * 14;
+            let x: u8 = print_num(col, row, (i + 1) as u16, 1);
+            x = print(x, row, ". ");
+            print_num(x, row, v, 1);
+        }
+    }
+}
+
+fn run() -> u8 {
+    draw();
+    settle_pad();
+    loop {
+        if n_games != 0 {
+            put_char(2, SHELF_TOP + sel, '>');
+        }
+        wait_vblank();
+        let k: u8 = pressed();
+        let k2: u8 = pressed2();
+        if (k | k2) == 0 {
+            continue;
+        }
+        if n_games != 0 {
+            put_char(2, SHELF_TOP + sel, ' ');
+        }
+        if (k & P_B) != 0 || (k2 & P2_OWL) != 0 {
+            return ACT_LAUNCHER;
+        }
+        if (k & P_SELECT) != 0 {
+            if help("A plays. Start installs a cart's game.") != 0 {
+                os.ov_arg = PG_ASK;
+                os.ov_cmd = 1;
+                return ACT_PAGE;
+            }
+            draw();
+            settle_pad();
+            continue;
+        }
+        if n_games == 0 {
+            continue;
+        }
+        if (k & P_UP) != 0 && sel > 0 {
+            sel -= 1;
+            detail();
+        }
+        if (k & P_DOWN) != 0 && sel + 1 < n_games {
+            sel += 1;
+            detail();
+        }
+        if (k & P_A) != 0 {
+            os.req_src = g_src[sel];
+            os.req_base = g_base[sel];
+            return ACT_LAUNCH;
+        }
+        if (k2 & P2_X) != 0 && installed(sel) != 0 {
+            remove();
+            draw();
+            settle_pad();
+        }
+        if (k & P_START) != 0 {
+            let m: u8 = 255;
+            if installed(sel) != 0 {
+                m = menu("Remove from your card");
+                if m == 0 {
+                    remove();
+                }
+            } else if g_src[sel] == 2 {
+                m = menu("Install on your card");
+                if m == 0 {
+                    install();
+                }
+            }
+            if m == 254 {
+                return ACT_LAUNCHER;
+            }
+            draw();
+            settle_pad();
+        }
+    }
+    return ACT_LAUNCHER;
+}
+
+// the Files box's entry in buf2's box table (255 none)
+fn files_entry() -> u8 {
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        if buf2[b + 15] == OWL_BOX_FILES && buf2[b + 2] != 0 {
+            return b;
+        }
+    }
+    return 255;
+}
+
+fn say(s: *u8) {
+    clear_rows(15, 23);
+    print(4, 18, s);
+    hint_bar("{A} OK");
+    wait_press(P_A | P_B);
+}
+
+fn install() {
+    if os.card != C_PROFILE || has_fs == 0 {
+        say("Installing needs your memory card.");
+        return;
+    }
+    read_hdr(2, 0);
+    let need: u8 = hdr[8];
+    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
+    let fe: u8 = files_entry();
+    let free_e: u8 = 255;
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        if buf2[b + 2] == 0 && buf2[b + 15] == 0 && free_e == 255 {
+            free_e = b;
+        }
+    }
+    if fe == 255 || free_e == 255 || hdr[9] != 0 || need == 0 || buf2[fe + 2] <= need {
+        say("Not enough room on your card.");
+        return;
+    }
+    // the Files box gives up its last `need` banks: their blocks must be free
+    let keep: u8 = buf2[fe + 2] - need;
+    let first: u16 = (keep as u16) << 5;
+    let k: u16 = first;
+    while k < 256 && k < fs_blocks as u16 {
+        if fs_fat[k] != B_FREE && fs_fat[k] != B_NONE {
+            say("Not enough room: your files use it.");
+            return;
+        }
+        k += 1;
+    }
+    if confirm("Install this game on your card?", "Yes, install it") == 0 {
+        return;
+    }
+    clear_rows(15, 23);
+    print(4, 18, "Installing...");
+    let at: u8 = buf2[fe] + keep;
+    for b in 0..need {
+        for c in 0..16 {
+            card_xfer(0, 2, b, (c as u16) << 10, &buf[0] as u16, 1024);
+            card_xfer(1, 1, at + b, (c as u16) << 10, &buf[0] as u16, 1024);
+        }
+        put_char(18 + b, 18, '.');
+    }
+    k = first;
+    while k < 256 {
+        fs_fat[k] = B_NONE;
+        k += 1;
+    }
+    if first < 256 {
+        fs_blocks = first as u8;
+    }
+    fs_flush();
+    buf2[fe + 2] = keep;
+    buf2[free_e] = at;
+    buf2[free_e + 1] = 0;
+    buf2[free_e + 2] = need;
+    buf2[free_e + 3] = 0;
+    for q in 0..8 {
+        let ch: u8 = hdr[$18 + q];
+        if ch >= 'a' && ch <= 'z' {
+            ch -= 32;
+        }
+        buf2[free_e + 4 + q] = ch;
+    }
+    buf2[free_e + 12] = os.hdr[$0C];
+    buf2[free_e + 13] = os.hdr[$0D];
+    buf2[free_e + 14] = 2;
+    buf2[free_e + 15] = 2;
+    card_xfer(1, 1, 0, $40, &buf2[0] as u16, 128);
+    log(V_MADE, I_ARCADE, 0);
+    say("Installed. It plays without the cart.");
+}
+
+fn remove() {
+    if confirm("Remove this game from your card?", "Yes, remove it") == 0 {
+        return;
+    }
+    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
+    let b: u8 = g_box[sel];
+    let fe: u8 = files_entry();
+    // banks right after the Files box go back to it
+    if fe != 255 && buf2[fe] + buf2[fe + 2] == buf2[b] {
+        let k: u16 = (buf2[fe + 2] as u16) << 5;
+        buf2[fe + 2] += buf2[b + 2];
+        let end: u16 = (buf2[fe + 2] as u16) << 5;
+        while k < end && k < 255 {
+            fs_fat[k] = B_FREE;
+            k += 1;
+        }
+        fs_blocks = 255;
+        if end < 255 {
+            fs_blocks = end as u8;
+        }
+        fs_flush();
+    }
+    mem_fill(&buf2[b] as u16, 16, 0);
+    card_xfer(1, 1, 0, $40, &buf2[0] as u16, 128);
+    sel = 0;
+}

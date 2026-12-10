@@ -286,6 +286,12 @@ fn icon_page(i: u8) -> u8 {
     if i == I_TIME {
         return PG_TIME;
     }
+    if i == I_LISTEN {
+        return PG_LISTEN;
+    }
+    if i == I_ARCADE {
+        return PG_ARCADE;
+    }
     if i == I_SETTINGS {
         return PG_SETTINGS;
     }
@@ -437,6 +443,7 @@ fn launcher() {
 // boot: the logo and chime, mounting the card, the boot decision, setup and the card dialogs, the launcher's place.
 fn main() {
     font_load($40);
+    mu.on = 0;                   // the song's RAM is not kept across a power-on or a program
     os.cart_src = 0;
     if (bi.top.result & 6) == 6 {
         os.cart_src = 2;

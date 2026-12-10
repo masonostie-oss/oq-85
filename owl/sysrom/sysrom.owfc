@@ -621,6 +621,9 @@ sl_ok:
     st r6, [p0 + $00]               ; display off: the screen's RAM is about to be cleared
     st r6, [p0 + $0C]               ; attribute map off: a program starts with the chip's plain screen
     st r6, [p0 + $2F]
+    ldi r2, #$03
+    ldi r3, #$F0
+    st r6, [p1 + 0]                 ; the music off (mu.on, OS RAM $03F0): the program's RAM is cleared
     ldi r2, #$80
     ldi r3, #$70
     st r6, [p1 + 0]                 ; fill 0
