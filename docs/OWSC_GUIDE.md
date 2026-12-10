@@ -5,18 +5,19 @@ goes step by step: each step has a small program you can run, and says what ever
 exact rules, `docs/OWSC_REFERENCE.md` has them all.
 
 OWSC (Ostie Works Script Code) is the OQ 85's own language. You write a `.owsc` text file; the compiler
-(`lang/owsc.py`) turns it into the chip's machine code; the emulator (`emu/oq85_emu.py`) runs it, exactly as the real
-chip would, cycle for cycle. OWL itself, the OQ 85's operating system, is written in OWSC.
+(`lang/owsc.py`) turns it into the chip's machine code; **OQ85.exe** runs it, exactly as the real chip would, cycle
+for cycle. OWL itself, the OQ 85's operating system, is written in OWSC.
 
-The example programs are in `docs/guide/`. Run them from the repo folder in WSL.
+The example programs are in `docs/guide/`. Compile them from the repo folder in WSL; the compiled file lands in the
+repo's `build` folder, which Windows sees as `Documents\OQ-85\build`.
 
 ## 1. Run your first program
 
     python3 lang/owsc.py docs/guide/01_colours.owsc --bin -o build/colours.bin
-    python3 emu/oq85_emu.py build/colours.bin --window
 
-The first line compiles: it reads the `.owsc` file and writes a 16 KB `.bin` (a ROM image). The second runs it in a
-window. You should see the whole screen slowly change colour. Close the window to stop.
+That compiles: it reads the `.owsc` file and writes a 16 KB `.bin` (a ROM image). To run it, drag
+`build\colours.bin` onto OQ85.exe (or use **Open a program file...** in it). You should see the whole screen slowly
+change colour. Close the window to stop.
 
 Here is the program:
 
@@ -109,7 +110,8 @@ Comparisons are `==` (equal; one `=` alone means "store"), `!=` (not equal), `<`
 ## 4. Buttons, tiles and the map
 
     python3 lang/owsc.py docs/guide/02_smiley.owsc --bin -o build/smiley.bin
-    python3 emu/oq85_emu.py build/smiley.bin --window
+
+then drag `build\smiley.bin` onto OQ85.exe.
 
 A smiley face sits in the middle of the screen; the arrow keys Left and Right move it.
 
@@ -162,7 +164,8 @@ name with `const LEFT = 4;` makes the program easier to read.
 ## 5. Structs, pointers and sprites
 
     python3 lang/owsc.py docs/guide/03_ball.owsc --bin -o build/ball.bin
-    python3 emu/oq85_emu.py build/ball.bin --window
+
+then drag `build\ball.bin` onto OQ85.exe.
 
 A red ball bounces round the screen. It is a **sprite**: a tile that can sit anywhere, on top of the map, moved by
 changing four bytes (its y, its x, its tile and its attributes) at `$7800`.
@@ -199,8 +202,11 @@ attributes (bit 4): that is the `((ball.x >> 8) as u8 & 1) << 4` line.
 
     python3 tools/owsc_run.py docs/guide/04_words.owsc
 
+then drag `build\run\04_words.owp` onto OQ85.exe. (It goes in as the board ROM, in OWL's place; click **Built-in**
+next to Board ROM to get OWL back.)
+
 The OQ 85 has a system ROM (the "OQ System", the part that tests the machine at power-on and starts OWL). It also
-offers routines programs can call: the font, the memory card, the clock. `tools/owsc_run.py` runs your program the
+offers routines programs can call: the font, the memory card, the clock. `tools/owsc_run.py` packs your program to run the
 real way: the system ROM boots, then your program runs in OWL's place, so those routines are there.
 
 ```

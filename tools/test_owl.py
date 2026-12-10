@@ -32,6 +32,7 @@ for _p in ("tools", "emu", "asm"):
     sys.path.insert(0, str(ROOT / _p))
 import build_owl      # noqa: E402
 import build_sysrom   # noqa: E402
+OWLB, TENB = build_owl.OWL_BANKS, build_owl.TEN85_BANK
 import oq85_boards as OB  # noqa: E402
 import oq85_emu       # noqa: E402
 import owfc           # noqa: E402
@@ -210,16 +211,16 @@ def power_cycle(b: Box, kind="station", pad=0) -> Box:
 
 # ---------------------------------------------------------------- 1. the images
 def test_images():
-    check("board ROM: 128 KB, 8 banks", len(BROM) == 8 * owp.BANK)
-    owl = BROM[:6 * owp.BANK]
-    ten = BROM[6 * owp.BANK:8 * owp.BANK]
-    check("OWL .owp: 6 banks, type 2 (OWL app), entry $8100, every checksum good",
+    check(f"board ROM: {build_owl.BANKS * 16} KB, {build_owl.BANKS} banks", len(BROM) == build_owl.BANKS * owp.BANK)
+    owl = BROM[:OWLB * owp.BANK]
+    ten = BROM[TENB * owp.BANK:(TENB + 2) * owp.BANK]
+    check(f"OWL .owp: {OWLB} banks, type 2 (OWL app), entry $8100, every checksum good",
           owp.check(owl) == [] and owl[0x84] == 2 and struct.unpack_from("<H", owl, 0x8E)[0] == 0x8100
-          and struct.unpack_from("<H", owl, 8)[0] == 6, str(owp.check(owl)))
-    check("Ten 85 .owp at bank 6: a game (type 1), checksums good", owp.check(ten[:struct.unpack_from("<H", ten, 8)[0]
+          and struct.unpack_from("<H", owl, 8)[0] == OWLB, str(owp.check(owl)))
+    check(f"Ten 85 .owp at bank {TENB}: a game (type 1), checksums good", owp.check(ten[:struct.unpack_from("<H", ten, 8)[0]
                                                                                   * owp.BANK]) == [] and ten[0x84] == 1)
     cfg = (ROOT / "owl" / "gen" / "owl_cfg.owsc").read_text()
-    check("OWL is told Ten 85 is at bank 6 (owl/gen/owl_cfg.owsc)", "TEN85_BANK = 6;" in cfg)
+    check(f"OWL is told Ten 85 is at bank {TENB} (owl/gen/owl_cfg.owsc)", f"TEN85_BANK = {TENB};" in cfg)
     s = INFO["sizes"]
     check(f"the core fits slot A ($8100-$9FFF): {s['core']:,} bytes, {0x1F00 - s['core']:,} free",
           INFO["code_end"] <= 0xA000)
@@ -490,9 +491,9 @@ def test_launcher():
     b.keys("D D D D A")
     b.until(lambda b: b.in_launcher(), 60)
     b.keys("D L A")
-    check("A on Arcade starts Ten 85 from board ROM bank 6, under its own key (author 1, number 85)",
+    check(f"A on Arcade starts Ten 85 from board ROM bank {TENB}, under its own key (author 1, number 85)",
           b.until(lambda b: b.ow(1) == 0xA5 and 0x8100 <= b.e.pc < 0xC000, 60) and b.ow(4) == 1 and
-          list(b.m[0x264:0x268]) == [1, 0, 85, 0] and b.bd.reg_read(0xFFE1) == 6)
+          list(b.m[0x264:0x268]) == [1, 0, 85, 0] and b.bd.reg_read(0xFFE1) == TENB)
 
     b = Box(board(side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)
@@ -503,7 +504,7 @@ def test_launcher():
           [x[0] for x in b.diary()[:2]] == [4, 3])
 
     bad = bytearray(BROM)
-    bad[6 * owp.BANK + 0x90] ^= 0xFF                 # Ten 85's program header: checksum no longer fits
+    bad[TENB * owp.BANK + 0x90] ^= 0xFF                 # Ten 85's program header: checksum no longer fits
     b = Box(board(side=profile_card(), brom=bad))
     b.until(lambda b: b.in_launcher(4), 100)
     b.keys("A")
@@ -545,7 +546,7 @@ def test_rtl():
     d, n = parity.run_one(rom, cyc, 0x00, 1, OUT / "rtl", quiet=True, emu_out=out, board=spec,
                           pad_seq=[(t, KEYS["A"]), (t + 300_000, 0)])
     e = out[0] if out else None
-    ok = e is not None and e.board.reg_read(0xFFE1) == 6 and e.mem[0x303] == S_STARTING
+    ok = e is not None and e.board.reg_read(0xFFE1) == TENB and e.mem[0x303] == S_STARTING
     check(f"RTL: power-on with a ready card, the launcher ({t / 8000:.0f} ms), A on Arcade, Ten 85 starting: traces "
           f"identical to the emulator ({n:,} lines, {cyc / 1e6:.1f} M cycles)", d == 0 and ok, f"{d} differences")
 

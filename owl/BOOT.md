@@ -138,9 +138,8 @@ chord), fade out: 2 seconds; any button skips it once setup is done; Settings tu
 | `tools/test_owl.py` | the card routines, setup, every boot decision, the launcher and every page, places across a power-off; RTL = emulator |
 | `docs/owl_logo.png`, `docs/owl_launcher.png` | the logo and the launcher, from the emulator |
 
-Run it: `python3 tools/build_owl.py`, then
-`python3 emu/oq85_emu.py build/owl/sysrom.bin --brom build/owl/board_rom.bin --window` (first-run setup, as on a new
-machine), or add `--setup-done` to skip the device part (the test board's card then asks for your profile).
+Run it: `python3 tools/build_owl.py`, then load `build/owl/board_rom.bin` in OQ85.exe (**Board ROM (OWL): Choose...**)
+and power on: first-run setup, as on a new machine.
 
 Try stage 1 alone: `python3 tools/build_sysrom.py`, then
 `python3 emu/oq85_emu.py build/sysrom.bin --board station --frames 20 --png boot.png --scale 2` (the test board's

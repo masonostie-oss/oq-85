@@ -1,4 +1,4 @@
-# OWSC 1.0 reference (compiler `lang/owsc.py`, 2026-12-09; `--library` and `--prune` added 2026-12-10)
+# OWSC 1.0 reference (compiler `lang/owsc.py`, 2026-12-09; `--library`, `--prune` and `--opt` added 2026-12-10)
 
 New to OWSC? Start with the beginner's guide, `docs/OWSC_GUIDE.md`.
 
@@ -176,6 +176,7 @@ directly or through others** (the compiler says so). `--map` lists every frame. 
 | `--program` | leave out the reset vector at `$FFFE`: the body of an `.owp` program |
 | `--library` | no start code and no vector: functions only, entered by their labels; placed functions (`fn f() in lo..hi`) come first, so one placed function starts at the base address. Top-level statements, a global's `= value` included, are an error (give globals their values in a function). OWL's pages and the system ROM's card routines are libraries |
 | `--prune` | leave out every function nothing reaches (from the start code, `main` and the placed functions), and the strings and data tables only those used; a program can include a big shared file and pay only for what it calls. OWL builds with it |
+| `--opt` | the peephole pass (`lang/owsc_opt.py`): the same behaviour in less code (OWL: about 16% smaller). It removes loads of values a register already holds, push/pop pairs, the stack trip of call arguments, and branches over jumps (using OWFC's `jeq jne jcs jcc jmi jpl`, which reach anywhere). OWL builds with it |
 | `--zp LO-HI`, `--params LO-HI` | the zero-page areas (above) |
 | `--map map.json` | the symbol map: variables and their types, arrays with address, length and size, tables, structs with field offsets, functions, frames |
 

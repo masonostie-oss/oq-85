@@ -2793,12 +2793,14 @@ def _name_the_file(err: OWSCError, origin: list[tuple[str, int]], main_name: str
 def compile_program_ex(source: str, base_addr: int = 0xC000, path: Path | None = None,
                        ram_base: int = ARRAY_POOL_START, legacy: bool = False, fold: bool = True,
                        program: bool = False, zp: tuple[int, int] = (0x30, 0x7F),
-                       params: tuple[int, int] = (0x80, 0xBF), prune: bool = False) -> tuple[str, "Compiler"]:
+                       params: tuple[int, int] = (0x80, 0xBF), prune: bool = False,
+                       opt: bool = False) -> tuple[str, "Compiler"]:
     """Compile; returns the OWFC text and the Compiler (for the symbol map).  ram_base: where auto-placed arrays start
     ($0200 by default; a program started by OWL uses $0E00, the Platform Contract's program RAM).  program: leave out
     the reset vector (for an .owp body); program="library": no start code and no vector at all, only functions entered
     by their labels (OWL's overlays, system ROM routines).  zp / params: the zero-page areas for variables and for parameters.
-    prune: leave out the functions nothing reaches, and the strings and data tables only they used."""
+    prune: leave out the functions nothing reaches, and the strings and data tables only they used.
+    opt: run the peephole pass (lang/owsc_opt.py) over the result: same behaviour, smaller code."""
     text, origin = expand_includes(source, path)
     base_dir = path.resolve().parent if path else None
     kw = dict(base_addr=base_addr, ram_base=ram_base, legacy=legacy, fold=fold, program=program, zp=zp, params=params,
@@ -2808,13 +2810,23 @@ def compile_program_ex(source: str, base_addr: int = 0xC000, path: Path | None =
         first = Compiler(text, tokens, **kw)        # pass 1: measure the frames
         first.compile_program()
         if not any(first.fn_size.values()) and not any(first.fn_psize.values()):
+            if opt and not legacy:
+                first.lines_text = _optimize(first.lines_text)
             return first.lines_text, first
         plan = (first.next_zp, first.plan_frames(), first.plan_frames(first.fn_psize))
         comp = Compiler(text, tokens, frame_plan=plan, **kw)
         comp.compile_program()
+        if opt and not legacy:
+            comp.lines_text = _optimize(comp.lines_text)
         return comp.lines_text, comp
     except OWSCError as e:
         raise _name_the_file(e, origin, path.name if path else "<source>") from None
+
+
+def _optimize(text: str) -> str:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import owsc_opt
+    return owsc_opt.optimize(text)
 
 
 def compile_owsc(source: str, base_addr: int = 0xC000, path: Path | None = None, ram_base: int = ARRAY_POOL_START,
@@ -2866,13 +2878,15 @@ def main() -> None:
     parser.add_argument("--params", type=_range, default=(0x80, 0xBF), help="zero page for parameters (default $80-$BF)")
     parser.add_argument("--prune", action="store_true",
                         help="leave out functions nothing reaches (and strings and data tables only they used)")
+    parser.add_argument("--opt", action="store_true",
+                        help="make the code smaller with the peephole pass (same behaviour)")
     args = parser.parse_args()
 
     src = args.input.read_text(encoding="utf-8")
     try:
         owfc_text, comp = compile_program_ex(src, base_addr=args.base, path=args.input, ram_base=args.ram_base,
                                              program="library" if args.library else args.program, zp=args.zp, params=args.params,
-                                             prune=args.prune)
+                                             prune=args.prune, opt=args.opt)
     except OWSCError as e:
         raise SystemExit(f"{args.input.name}: {e}")
     if args.map:
