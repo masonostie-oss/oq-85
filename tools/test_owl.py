@@ -6,7 +6,7 @@ the master plan, "OWL 85 v1 on the emulator and the RTL".
   python3 tools/test_owl.py --quick   the emulator part only
   (when emu/oq85_fast.py and its built core are there, the emulator part uses it and takes about a minute)
 
-1. the images: board ROM layout (OWL banks 0-5, Ten 85 banks 6-7), the .owp headers and checksums, the core fits slot A,
+1. the images: board ROM layout (OWL banks 0-7, no games), the .owp headers and checksums, the core fits slot A,
    every page starts with ov_main at $A000 and fits its 8 KB, arrays in OS RAM
 2. the system ROM's card routines (jump table 7-10): save_place / load_place by key, the oldest record reused,
    diary_log's ring, card_io, the mapper put back, nothing without a profile
@@ -16,10 +16,10 @@ the master plan, "OWL 85 v1 on the emulator and the RTL".
    held (safe start), A held with a cart, a Pocket with only a game
 5. the launcher and its pages with a ready card: the status bar, PopPol, R puts an icon in the Tray, holding OWL opens
    the Tray, Start there saves a bundle, Select asks PopPol, Spaces lists the diary, Settings changes and saves,
-   Utilities opens the System screen and its tests, Arcade starts Ten 85, Start plays the cart and its return lands
+   Utilities opens the System screen and its tests, Arcade and Start play the cart and its return lands
    back in the launcher; the place across a power-off (the launcher's cursor, the page that was open, B held skips it)
 6. RTL = emulator cycle for cycle: power-on with a ready card (the boot counted on the card, the diary written, the
-   launcher's place read), the launcher, A on Arcade, Ten 85 starting
+   launcher's place read), the launcher, A on Arcade, the cart starting
 Exit code 0 = all pass."""
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ for _p in ("tools", "emu", "asm"):
     sys.path.insert(0, str(ROOT / _p))
 import build_owl      # noqa: E402
 import build_sysrom   # noqa: E402
-OWLB, TENB = build_owl.OWL_BANKS, build_owl.TEN85_BANK
+OWLB = build_owl.OWL_BANKS
 import oq85_boards as OB  # noqa: E402
 import oq85_emu       # noqa: E402
 import owfc           # noqa: E402
@@ -213,14 +213,14 @@ def power_cycle(b: Box, kind="station", pad=0) -> Box:
 def test_images():
     check(f"board ROM: {build_owl.BANKS * 16} KB, {build_owl.BANKS} banks", len(BROM) == build_owl.BANKS * owp.BANK)
     owl = BROM[:OWLB * owp.BANK]
-    ten = BROM[TENB * owp.BANK:(TENB + 2) * owp.BANK]
     check(f"OWL .owp: {OWLB} banks, type 2 (OWL app), entry $8100, every checksum good",
           owp.check(owl) == [] and owl[0x84] == 2 and struct.unpack_from("<H", owl, 0x8E)[0] == 0x8100
           and struct.unpack_from("<H", owl, 8)[0] == OWLB, str(owp.check(owl)))
-    check(f"Ten 85 .owp at bank {TENB}: a game (type 1), checksums good", owp.check(ten[:struct.unpack_from("<H", ten, 8)[0]
-                                                                                  * owp.BANK]) == [] and ten[0x84] == 1)
-    cfg = (ROOT / "owl" / "gen" / "owl_cfg.owsc").read_text()
-    check(f"OWL is told Ten 85 is at bank {TENB} (owl/gen/owl_cfg.owsc)", f"TEN85_BANK = {TENB};" in cfg)
+    check("no games in board ROM: the banks after OWL are erased ($FF, kept for PopPol)",
+          not any(b != 0xFF for b in BROM[OWLB * owp.BANK:]))
+    ten = (OUT / "ten85.owp").read_bytes() if (OUT / "ten85.owp").exists() else b""
+    check("Ten 85 is a game cart of its own (ten85.owp: type 1, checksums good)",
+          len(ten) > 0 and owp.check(ten) == [] and ten[0x84] == 1)
     s = INFO["sizes"]
     check(f"the core fits slot A ($8100-$9FFF): {s['core']:,} bytes, {0x1F00 - s['core']:,} free",
           INFO["code_end"] <= 0xA000)
@@ -491,9 +491,8 @@ def test_launcher():
     b.keys("D D D D A")
     b.until(lambda b: b.in_launcher(), 60)
     b.keys("D L A")
-    check(f"A on Arcade starts Ten 85 from board ROM bank {TENB}, under its own key (author 1, number 85)",
-          b.until(lambda b: b.ow(1) == 0xA5 and 0x8100 <= b.e.pc < 0xC000, 60) and b.ow(4) == 1 and
-          list(b.m[0x264:0x268]) == [1, 0, 85, 0] and b.bd.reg_read(0xFFE1) == TENB)
+    check("A on Arcade plays the game cart that is in (the top cart); it returns and OWL opens the launcher again",
+          b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100) and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
 
     b = Box(board(side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)
@@ -503,13 +502,14 @@ def test_launcher():
           and b.ow(2) == 5 and b.ow(1) == 0 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E] and
           [x[0] for x in b.diary()[:2]] == [4, 3])
 
-    bad = bytearray(BROM)
-    bad[TENB * owp.BANK + 0x90] ^= 0xFF                 # Ten 85's program header: checksum no longer fits
-    b = Box(board(side=profile_card(), brom=bad))
+    spec = board(side=profile_card())
+    spec.top = bytearray(spec.top)
+    spec.top[0x90] ^= 0xFF                           # the cart's program header: checksum no longer fits
+    b = Box(spec)
     b.until(lambda b: b.in_launcher(4), 100)
-    b.keys("A")
-    check("A on Arcade when Ten 85's header is damaged: the system ROM refuses, OWL stays and says so",
-          b.ow(4) & 0x80 and b.has("THAT PROGRAM CANNOT START.") and b.ow(1) == 0)
+    b.keys("D R A")
+    check("a cart whose program header is damaged counts as no cart: Arcade says to put one in, OWL stays",
+          b.ow(2) == 5 and b.has("PUT IN A GAME CART TO PLAY.") and b.ow(1) == 0)
 
     # the place across a power-off
     b = Box(board(side=profile_card()))
@@ -530,6 +530,9 @@ def test_launcher():
     b = Box(board("pocket", side=profile_card()))
     check("Pocket, memory card, no cart: launcher, cursor on Drives, no Start hint",
           b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and b.text(23) == "")
+    b.keys("D R A")
+    check("Arcade with no game cart in: OWL says to put one in, and stays", b.has("PUT IN A GAME CART TO PLAY.")
+          and b.in_launcher())
 
 
 # ---------------------------------------------------------------- 6. RTL = emulator
@@ -546,8 +549,8 @@ def test_rtl():
     d, n = parity.run_one(rom, cyc, 0x00, 1, OUT / "rtl", quiet=True, emu_out=out, board=spec,
                           pad_seq=[(t, KEYS["A"]), (t + 300_000, 0)])
     e = out[0] if out else None
-    ok = e is not None and e.board.reg_read(0xFFE1) == TENB and e.mem[0x303] == S_STARTING
-    check(f"RTL: power-on with a ready card, the launcher ({t / 8000:.0f} ms), A on Arcade, Ten 85 starting: traces "
+    ok = e is not None and list(e.mem[0x70:0x73]) == [0xC8, 0xE0, 0x5E]      # the cart program ran
+    check(f"RTL: power-on with a ready card, the launcher ({t / 8000:.0f} ms), A on Arcade, the cart starting: traces "
           f"identical to the emulator ({n:,} lines, {cyc / 1e6:.1f} M cycles)", d == 0 and ok, f"{d} differences")
 
 

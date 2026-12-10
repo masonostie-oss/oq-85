@@ -23,9 +23,7 @@ fn icon_name(i: u8) -> *u8 {
 
 // a program by where it is (source 0 board ROM, 1 side card, 2 top card)
 fn prog_name(src: u8) -> *u8 {
-    if src == 0 {
-        return "Ten 85";
-    } else if src == 1 {
+    if src == 1 {
         return "the card game";
     }
     return "the cart";
@@ -98,8 +96,9 @@ fn open_entry(kind: u8, app: u8) -> u8 {
     }
     os.req_src = app & 3;
     os.req_base = 0;
-    if os.req_src == 0 {
-        os.req_base = TEN85_BANK;
+    if os.req_src == 0 {                // board ROM holds no games now: the cart that is in, through Arcade
+        os.ov_arg = I_ARCADE;
+        return ACT_OPEN;
     }
     return ACT_LAUNCH;
 }

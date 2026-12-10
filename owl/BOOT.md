@@ -100,8 +100,8 @@ font, plus 256 bytes of fixed tables at `$FF00`); 10,282 are free. v0.2 used 3,6
 OWL is a resident **core** (`owl/owl.owsc`, compiled for `$8100`, running in place from board ROM slot A) and
 **pages** it maps into slot B (`owl/ov/<page>.owsc`, each an OWSC library for `$A000` starting with `ov_main`). The
 core saves its zero page while a page runs; core and pages share only OS RAM (`owl/abi/owl.owsc`: `OwlState` at
-`$0300`, the card context, scratch). `tools/build_owl.py` builds them, Ten 85 and the board ROM (OWL in banks 0-5,
-Ten 85 in banks 6-7).
+`$0300`, the card context, scratch). `tools/build_owl.py` builds them and the 256 KB board ROM (OWL in banks
+0-7, banks 8-15 kept for PopPol), and Ten 85 as a game cart of its own (`ten85.owp`): Arcade plays the cart that is in.
 
 | Page | File | What |
 |---|---|---|

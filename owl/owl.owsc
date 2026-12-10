@@ -225,6 +225,8 @@ fn message(id: u8) {
         print_mid(19, "The Tray is full: the oldest made room.");
     } else if id == L_SAFE {
         print_mid(19, "Safe start: your card is left alone.");
+    } else if id == L_NO_CART {
+        print_mid(19, "Put in a game cart to play.");
     }
 }
 
@@ -269,9 +271,13 @@ fn open_icon(i: u8) -> u8 {
     os.cursor = i;
     place_cursor(i);
     log(V_OPEN, i, 0);
-    if i == I_ARCADE {
+    if i == I_ARCADE {                  // Arcade plays the game cart that is in (games are not built in)
+        if os.cart_src == 0 {
+            os.msg = L_NO_CART;
+            return 0;
+        }
         keep_place(0, 0);
-        launch(0, TEN85_BANK);
+        launch(os.cart_src, 0);
         return 0;
     }
     let pg: u8 = icon_page(i);
