@@ -354,11 +354,13 @@ class Compiler:
     def __init__(self, source: str, tokens: list[Token], base_addr: int = 0xC000,
                  frame_plan: tuple | None = None, ram_base: int = ARRAY_POOL_START, legacy: bool = False,
                  fold: bool = True, program: bool = False, zp: tuple[int, int] = (0x30, 0x7F),
-                 params: tuple[int, int] = (0x80, 0xBF), base_dir: Path | None = None, prune: bool = False) -> None:
+                 params: tuple[int, int] = (0x80, 0xBF), base_dir: Path | None = None, prune: bool = False,
+                 keep: tuple[str, ...] = ()) -> None:
         self.source = source
         # prune=True: leave out functions nothing reaches (from the start code, main and placed functions), and the
         # strings and data tables only they used, so a program can include a big shared file and pay for what it uses
         self.prune = prune
+        self.keep_prefixes = tuple(keep)        # with prune: functions whose names start so are kept (entry points)
         self.tokens = tokens
         self.pos = 0
         self.base_addr = base_addr
@@ -1540,6 +1542,17 @@ class Compiler:
             if w == 2:
                 self.emit("    push r5")
         for (pname, pty, reg), a in reversed(list(zip(ex.params, n.args))):
+            if reg.startswith("zp:"):
+                za = int(reg[3:])
+                if vwidth(pty) == 2:
+                    self.emit("    pop r5")
+                    self.emit("    pop r4")
+                    self.emit(f"    stz r4, ${za:02X}")
+                    self.emit(f"    stz r5, ${za + 1:02X}")
+                else:
+                    self.emit("    pop r4")
+                    self.emit(f"    stz r4, ${za:02X}")
+                continue
             if vwidth(pty) == 2:
                 lo, hi = REG_PAIRS[reg]
                 self.emit(f"    pop {hi}")
@@ -2021,6 +2034,15 @@ class Compiler:
                 pn = self.consume("IDENT")
                 self.consume("PUNCT", ":")
                 pty = self.parse_type()
+                if self.match("IDENT", "at"):          # a zero-page byte (or two): the system ROM kit's argument block
+                    za = self.eval_const_expr()
+                    if not 0 <= za <= 0x100 - vwidth(pty):
+                        raise OWSCError(f"Line {pn.line}: '{pn.value}' at ${za:X}: arguments placed `at` go in page 0")
+                    params.append((pn.value, pty, f"zp:{za}"))
+                    if self.match("PUNCT", ")"):
+                        break
+                    self.consume("PUNCT", ",")
+                    continue
                 if self.match("IDENT", "in"):
                     reg = self.consume("IDENT").value
                 elif vwidth(pty) == 1 and len(params) < 2:
@@ -2320,6 +2342,7 @@ class Compiler:
         strings = dict(self.strings)
         if self.prune:
             roots = {f for f, (placed, _) in chunk_of.items() if placed} | {"", "main"}
+            roots |= {f for f in chunk_of if any(f.startswith(p) for p in self.keep_prefixes)}
             keep: set[str] = set()
             todo = list(roots)
             while todo:
@@ -2794,7 +2817,7 @@ def compile_program_ex(source: str, base_addr: int = 0xC000, path: Path | None =
                        ram_base: int = ARRAY_POOL_START, legacy: bool = False, fold: bool = True,
                        program: bool = False, zp: tuple[int, int] = (0x30, 0x7F),
                        params: tuple[int, int] = (0x80, 0xBF), prune: bool = False,
-                       opt: bool = False) -> tuple[str, "Compiler"]:
+                       opt: bool = False, keep: tuple[str, ...] = ()) -> tuple[str, "Compiler"]:
     """Compile; returns the OWFC text and the Compiler (for the symbol map).  ram_base: where auto-placed arrays start
     ($0200 by default; a program started by OWL uses $0E00, the Platform Contract's program RAM).  program: leave out
     the reset vector (for an .owp body); program="library": no start code and no vector at all, only functions entered
@@ -2804,7 +2827,7 @@ def compile_program_ex(source: str, base_addr: int = 0xC000, path: Path | None =
     text, origin = expand_includes(source, path)
     base_dir = path.resolve().parent if path else None
     kw = dict(base_addr=base_addr, ram_base=ram_base, legacy=legacy, fold=fold, program=program, zp=zp, params=params,
-              base_dir=base_dir, prune=prune)
+              base_dir=base_dir, prune=prune, keep=keep)
     try:
         tokens = tokenize(text)
         first = Compiler(text, tokens, **kw)        # pass 1: measure the frames

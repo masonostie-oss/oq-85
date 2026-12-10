@@ -152,13 +152,14 @@ def test_image():
     check("font.inc is what tools/gen_sysfont.py writes", r.returncode == 0, r.stdout.strip())
     check("the image is 16 KB and $FFF0 holds the Fletcher-16 of $C000-$FFDF",
           len(ROM) == 0x4000 and struct.unpack_from("<H", ROM, 0x3FF0)[0] == owp.fletcher16(ROM, 0, 0x3FE0))
-    check("$C000 is a long jump to boot, $C006 the version 0.3",
+    check("$C000 is a long jump to boot, $C006 the version 0.5",
           ROM[0:6] == bytes(owfc.assemble(f".org $C000\nldi r2, #{LABELS['boot'] >> 8}\nldi r3, #{LABELS['boot'] & 255}\njmp p1"))
-          and ROM[6:8] == b"\x00\x03")
+          and ROM[6:8] == b"\x00\x05")
     want = {0: None, 1: "fletch", 2: "puts", 3: "font_load", 4: "sys_error", 5: "card_check", 6: "sys_launch",
-            7: "x_save_place", 8: "x_load_place", 9: "x_diary_log", 10: "x_card_io"}
+            7: "x_save_place", 8: "x_load_place", 9: "x_diary_log", 10: "x_card_io", 11: "sys_exit",
+            **{n: f"k_{name}" for n, name in build_sysrom.KIT.items()}}
     bad = []
-    for n in range(64):
+    for n in range(build_sysrom.JT_ENTRIES):
         a = 8 * n + 8
         if n == 0:
             continue
@@ -166,14 +167,19 @@ def test_image():
         exp = bytes(owfc.assemble(f".org $C000\nldi r2, #{tgt >> 8}\nldi r3, #{tgt & 255}\njmp p1\nnop"))
         if ROM[a:a + 8] != exp:
             bad.append(n)
-    check("jump table: 64 entries of 8 bytes from $C008; 1-10 reach their routines, 11-63 reach E9", not bad, str(bad))
+    kit = len(build_sysrom.KIT)
+    check(f"jump table: 128 entries of 8 bytes from $C008; 1-11 reach their routines, 12-{11 + kit} the OWL kit's "
+          f"entry functions, {12 + kit}-127 reach E9", not bad, str(bad))
     check("the interrupt vector at $FFFE points at irq_stub",
           struct.unpack_from("<H", ROM, 0x3FFE)[0] == LABELS["irq_stub"])
     check("$FFE0-$FFEF (the mapper's registers) are 0 in the ROM, so MAP_ID reads 0 with no mapper",
           ROM[0x3FE0:0x3FF0] == bytes(16))
-    body, fixed = build_sysrom.used(ROM)
-    check(f"space: {body:,} bytes of code, text and font plus {fixed} of tables; under the 8 KB this stage may use",
-          body + fixed <= 8192, f"{16384 - body - fixed:,} bytes free")
+    b = build_sysrom.budget()
+    check("space: each part fits its room (" + build_sysrom.report(b) + ")",
+          b["hand"][0] <= b["hand"][1] and b["ext"][0] <= b["ext"][1])
+    abi = (ROOT / "owl" / "sysrom" / "kit_abi.txt").read_text()
+    check("every OWL kit entry is in owl/sysrom/kit_abi.txt as it is built (a shipped entry never moves)",
+          all(x in abi.splitlines() for x in build_sysrom.abi_lines()))
 
 
 # ---------------------------------------------------------------- 2. a good boot, RTL = emulator
@@ -192,8 +198,8 @@ def test_good_boot():
     check("station: flags = cold boot, board ROM good, side and top present; settings invalid (the test clock's RAM "
           "is a pattern), no option, OWL sees the same flags",
           r.bi(1) == 0x1D and r.bi(4) == 0 and r.m[0x33] == 0x1D, f"{r.bi(1):02X}")
-    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.3",
-          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x03")
+    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.5",
+          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x05")
     check("station: board ROM record: present, both headers, bank 0 checksum; kind 1, entry $8100, slot B page 1, "
           "type 2, 8 banks", card(r, 0) == [0x0F, 1, 0x00, 0x81, 1, 2, 8, 0], str(card(r, 0)))
     check("station: side card record: a memory card (kind 2, 4 banks), no program",
@@ -289,7 +295,7 @@ def beeps_match(got: list[int], want: list[int]) -> bool:
 def err_checks(r: Run, code: int, line1: str, beeps: list[int], label: str, stops: bool = True):
     check(f"{label}: error screen 'OQ SYSTEM', 'ERROR E{code}', '{line1}', the footer; dark red background",
           r.text(2, 2, 9) == "OQ SYSTEM" and r.text(5, 2) == f"ERROR E{code}" and r.text(7, 2) == line1 and
-          r.text(23, 2) == "OQ SYSTEM ROM V0.3" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
+          r.text(23, 2) == "OQ SYSTEM ROM V0.5" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
           f"{r.text(5, 2)!r} {r.text(7, 2)!r}")
     check(f"{label}: beep code {beeps} (frames), then the ROM " + ("stops" if stops else "waits"),
           beeps_match(r.beeps(), beeps) and r.e.halted == stops, str(r.beeps()))
@@ -326,9 +332,9 @@ def test_errors():
     r = Run(board("pocket", brom=brom, side="cart"), cycles=14_000_000, pad_at=(12_500_000, 0x10))
     check("E4 on a Pocket with a game cart in its slot: A starts the cart from the side slot",
           r.m[0x70] == 0xC8 and r.m[0x72] == 0x5E)
-    code = stub_page(".org $8000\n.byte 0\n.org $8100\n    ldi r2, #$C0\n    ldi r3, #$60\n    call p1\n    hlt\n")
+    code = stub_page(".org $8000\n.byte 0\n.org $8100\n    ldi r2, #$C4\n    ldi r3, #$00\n    call p1\n    hlt\n")
     r = Run(board("station", brom=owl_rom(code)), cycles=20_000_000)
-    err_checks(r, 9, "MISSING SYSTEM ROUTINE", [SHORT, SHORT, SHORT], "E9, OWL calls jump table entry 11")
+    err_checks(r, 9, "MISSING SYSTEM ROUTINE", [SHORT, SHORT, SHORT], "E9, OWL calls jump table entry 127")
     if QUICK:
         return
     import parity

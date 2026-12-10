@@ -1,0 +1,11 @@
+// The OWL kit's shared names: constants and fixed-address RAM that the kit (system ROM) and OWL's core and pages both use.
+
+const SHOW_BG = $84;             // display on, background
+const SHOW_ALL = $8C;            // and sprites
+const MAP_PAGE = $70;
+const T_BAR = 64;
+let oam: u8[128] @ $7800;
+let numbuf: u8[6] @ $0BF8;       // print_num's digits
+let ck: u8[5] @ $0A00;           // the date and time picker: year (0-99 = 2000-2099), month, day, hour, minute
+let dhead: u8[3] @ $0A20;        // the diary's next slot, and how many events it holds (2)
+let ev: u8[8] @ $0A28;           // one diary event
