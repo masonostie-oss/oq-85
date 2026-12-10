@@ -5,6 +5,8 @@ Directives: .org  .byte  .word  .equ NAME value  .include "file"  .incbin "file"
             .asciz "TEXT"  (the text's bytes then a 0; \" and \\ inside the quotes)
             .assert_le A, B, "message"  (stop with the message unless A <= B; takes no space; used for placement)
 Pseudo-instruction: jra target  (short branch if in range, else a 6-byte long jump through r2:r3)
+                    jeq jne jcs jcc jmi jpl target  (a branch that can reach anywhere: the 2-byte branch if in range,
+                    else 8 bytes: the opposite branch over a long jump through r2:r3)
 All opcode, branch, SYS and MMIO numbers come from spec/oq85_spec.json (via tools/oq85_spec_gen.py).
 """
 
@@ -29,6 +31,10 @@ COND_MAP = {k.lower(): v for k, v in SPEC.BRANCHES.items()}
 SYS_MAP = {k.lower(): v for k, v in SPEC.SYS_SUBOPS.items()}
 OPC = {k.lower(): v for k, v in SPEC.OPCODES.items()}
 MMIO_CONSTANTS = dict(SPEC.MMIO)             # PPU_CTRL, PSG_MASTER, DMA_CTRL, ... all straight from the spec
+
+JCC = {"jeq": ("beq", "bne"), "jne": ("bne", "beq"), "jcs": ("bcs", "bcc"), "jcc": ("bcc", "bcs"),
+       "jmi": ("bmi", "bpl"), "jpl": ("bpl", "bmi")}
+
 
 class AssemblyError(Exception):
     pass
@@ -425,6 +431,8 @@ def _size_of_line(mnem: str, ops: list[str], line_no: int, long_jra: set[int], b
         return len(_asciz(ops, line_no))
     if mnem == "jra":
         return 6 if line_no in long_jra else 2
+    if mnem in JCC:
+        return 8 if line_no in long_jra else 2
     if mnem == ".assert_le":
         return 0
     return 2
@@ -505,9 +513,9 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None,
 
         grew = False
         for line_no, (_, mnem, ops) in enumerate(parsed, start=1):
-            if mnem == "jra" and line_no not in long_jra:
+            if (mnem == "jra" or mnem in JCC) and line_no not in long_jra:
                 if len(ops) != 1:
-                    raise AssemblyError(f"Line {line_no}: jra expects 'target'")
+                    raise AssemblyError(f"Line {line_no}: {mnem} expects 'target'")
                 rel = parse_number(ops[0], labels, line_no) - (line_pc[line_no] + 2)
                 if not (-128 <= rel <= 127):
                     long_jra.add(line_no)
@@ -573,6 +581,18 @@ def assemble(source: str, base_addr: int = 0xC000, base_dir: Path | None = None,
                 pc += 6
             else:
                 put_word(pc, encode_instruction("bra", [ops[0]], pc, labels, line_no), line_no)
+                pc += 2
+        elif mnem in JCC:
+            target = parse_number(ops[0], labels, line_no)
+            short, opposite = JCC[mnem]
+            if line_no in long_jra:
+                put_word(pc, encode_instruction(opposite, [str(pc + 8)], pc, labels, line_no), line_no)
+                put_word(pc + 2, encode_instruction("ldi", ["r2", f"#{(target >> 8) & 0xFF}"], pc + 2, labels, line_no), line_no)
+                put_word(pc + 4, encode_instruction("ldi", ["r3", f"#{target & 0xFF}"], pc + 4, labels, line_no), line_no)
+                put_word(pc + 6, encode_instruction("jmp", ["p1"], pc + 6, labels, line_no), line_no)
+                pc += 8
+            else:
+                put_word(pc, encode_instruction(short, [ops[0]], pc, labels, line_no), line_no)
                 pc += 2
         else:
             put_word(pc, encode_instruction(mnem, ops, pc, labels, line_no), line_no)

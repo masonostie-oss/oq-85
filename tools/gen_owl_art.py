@@ -281,10 +281,10 @@ def chime() -> list[tuple[int, int, int]]:
 def poppol(blink: bool = False) -> Canvas:
     """PopPol, OWL's helper (decision 40): a small round bird, 16 x 16 pixels (2 x 2 sprite tiles); blink = eyes shut."""
     c = Canvas(16, 16)
-    c.disc(8, 9, 6.5, LBLUE)                              # body
-    c.tri([(3, 3), (6, 4), (4, 7)], LBLUE)                # tufts
-    c.tri([(13, 3), (10, 4), (12, 7)], LBLUE)
-    c.ellipse(8, 12, 4, 2.5, CREAM)                       # belly
+    c.disc(8, 9, 6.5, ACCENT)                             # body: yellow like the OWL mark
+    c.tri([(2, 0), (7, 4), (3, 7)], ACCENT)               # tufts
+    c.tri([(14, 0), (9, 4), (13, 7)], ACCENT)
+    c.ellipse(8, 13, 3.5, 2, DACC)                        # belly, like the mark's chest
     for ex in (5, 11):
         if blink:
             c.rect(ex - 1, 8, ex + 1, 8, BG)

@@ -56,3 +56,5 @@ echo "--- OWL 85 v1: the system ROM card routines, first-run setup, every boot d
 python3 tools/test_owl.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- OWSC 1.0 language (every operator at every width vs Python, pointers, structs, modules, port check of every program, last so that the generated files exist)"
 python3 tools/test_owsc.py | grep -E "FAIL|ALL PASS|failure"
+echo "--- OWSC 1.0 language again, every program through the peephole pass (owsc --opt)"
+python3 tools/test_owsc.py --opt | grep -E "FAIL|ALL PASS|failure"

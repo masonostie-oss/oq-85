@@ -100,8 +100,8 @@ font, plus 256 bytes of fixed tables at `$FF00`); 10,282 are free. v0.2 used 3,6
 OWL is a resident **core** (`owl/owl.owsc`, compiled for `$8100`, running in place from board ROM slot A) and
 **pages** it maps into slot B (`owl/ov/<page>.owsc`, each an OWSC library for `$A000` starting with `ov_main`). The
 core saves its zero page while a page runs; core and pages share only OS RAM (`owl/abi/owl.owsc`: `OwlState` at
-`$0300`, the card context, scratch). `tools/build_owl.py` builds them, Ten 85 and the board ROM (OWL in banks 0-5,
-Ten 85 in banks 6-7).
+`$0300`, the card context, scratch). `tools/build_owl.py` builds them and the 256 KB board ROM (OWL in banks
+0-7, banks 8-15 kept for PopPol), and Ten 85 as a game cart of its own (`ten85.owp`): Arcade plays the cart that is in.
 
 | Page | File | What |
 |---|---|---|
@@ -138,9 +138,8 @@ chord), fade out: 2 seconds; any button skips it once setup is done; Settings tu
 | `tools/test_owl.py` | the card routines, setup, every boot decision, the launcher and every page, places across a power-off; RTL = emulator |
 | `docs/owl_logo.png`, `docs/owl_launcher.png` | the logo and the launcher, from the emulator |
 
-Run it: `python3 tools/build_owl.py`, then
-`python3 emu/oq85_emu.py build/owl/sysrom.bin --brom build/owl/board_rom.bin --window` (first-run setup, as on a new
-machine), or add `--setup-done` to skip the device part (the test board's card then asks for your profile).
+Run it: `python3 tools/build_owl.py`, then load `build/owl/board_rom.bin` in OQ85.exe (**Board ROM (OWL): Choose...**)
+and power on: first-run setup, as on a new machine.
 
 Try stage 1 alone: `python3 tools/build_sysrom.py`, then
 `python3 emu/oq85_emu.py build/sysrom.bin --board station --frames 20 --png boot.png --scale 2` (the test board's
