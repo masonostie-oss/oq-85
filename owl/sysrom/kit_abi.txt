@@ -1,0 +1,57 @@
+# The OWL kit's jump table entries as shipped (decision 50).  tools/build_sysrom.py stops if one of
+# these moves, goes or changes.  Add new entries with: python3 tools/build_sysrom.py --abi
+ 12 wait_vblank()
+ 13 wait_frames(n: u8 at $F0)
+ 14 pressed() -> u8
+ 15 pressed2() -> u8
+ 16 settle_pad()
+ 17 wait_press(mask: u8 at $F0) -> u8
+ 18 put_tile(col: u8 at $F0, row: u8 at $F1, tile: u8 at $F2)
+ 19 fill_row(row: u8 at $F0, tile: u8 at $F1)
+ 20 clear_rows(from: u8 at $F0, to: u8 at $F1)
+ 21 sprite(n: u8 at $F0, x: u16 at $F1, y: u8 at $F3, tile: u8 at $F4, attr: u8 at $F5)
+ 22 text_len(s: *u8 at $F0) -> u8
+ 23 print(col: u8 at $F0, row: u8 at $F1, s: *u8 at $F2) -> u8
+ 24 print_mid(row: u8 at $F0, s: *u8 at $F1)
+ 25 print_num(col: u8 at $F0, row: u8 at $F1, v: u16 at $F2, width: u8 at $F4) -> u8
+ 26 rule(row: u8 at $F0)
+ 27 draw_block(col: u8 at $F0, row: u8 at $F1, w: u8 at $F2, h: u8 at $F3, t: *u8 at $F4)
+ 28 draw_mark(col: u8 at $F0, row: u8 at $F1)
+ 29 draw_icon(col: u8 at $F0, row: u8 at $F1, i: u8 at $F2)
+ 30 set_pal(k: u8 at $F0, navy: u8 at $F1)
+ 31 fade_in(navy: u8 at $F0)
+ 32 screen_setup()
+ 33 slide_in(dir: u8 at $F0)
+ 34 rtc(reg: u8 at $F0) -> u8
+ 35 rtc_set(reg: u8 at $F0, v: u8 at $F1)
+ 36 print_time(col: u8 at $F0, row: u8 at $F1, h: u8 at $F2, m: u8 at $F3) -> u8
+ 37 card_xfer(op: u8 at $F0, src: u8 at $F1, bank: u8 at $F2, off: u16 at $F3, ram: u16 at $F5, len: u16 at $F7)
+ 38 prof_read(off: u16 at $F0, ram: u16 at $F2, len: u16 at $F4)
+ 39 prof_write(off: u16 at $F0, ram: u16 at $F2, len: u16 at $F4)
+ 40 prof_save()
+ 41 tray_save()
+ 42 ctx_flags()
+ 43 log(verb: u8 at $F0, app: u8 at $F1, item: u16 at $F2)
+ 44 fl16(p: *u8 at $F0, n: u8 at $F2) -> u16
+ 45 settings_save()
+ 46 set_key(n: u16 at $F0)
+ 47 page_frame(title: *u8 at $F0)
+ 48 choose(col: u8 at $F0, row: u8 at $F1, n: u8 at $F2, sel: u8 at $F3) -> u8
+ 49 poppol_at(x: u16 at $F0, y: u8 at $F2, blink: u8 at $F3)
+ 50 guide(a: *u8 at $F0, b: *u8 at $F2)
+ 51 chirp()
+ 52 go_on(row: u8 at $F0)
+ 53 done_words()
+ 54 mem_fill(to: u16 at $F0, n: u16 at $F2, v: u8 at $F4)
+ 55 print_hex(col: u8 at $F0, row: u8 at $F1, v: u8 at $F2) -> u8
+ 56 icon_name(i: u8 at $F0) -> *u8
+ 57 prog_name(src: u8 at $F0) -> *u8
+ 58 entry_name(col: u8 at $F0, row: u8 at $F1, kind: u8 at $F2, app: u8 at $F3) -> u8
+ 59 tray_count() -> u8
+ 60 tray_add(kind: u8 at $F0, app: u8 at $F1, item: u16 at $F2)
+ 61 tray_remove(n: u8 at $F0)
+ 62 open_entry(kind: u8 at $F0, app: u8 at $F1) -> u8
+ 63 diary_count() -> u16
+ 64 diary_event(n: u8 at $F0)
+ 65 print_when(col: u8 at $F0, row: u8 at $F1) -> u8
+ 66 step(title: *u8 at $F0)

@@ -4,25 +4,26 @@
   python3 tools/build_owl.py [outdir]        default build/owl/
 
 Writes, in outdir:
-  board_rom.bin   256 KB (16 banks of 16 KB, decision 48): OWL in banks 0-7, banks 8-15 kept for PopPol's brains and
-                  fact file; unused space $FF.  No games: Arcade plays the cart that is in
+  board_rom.bin   256 KB (16 banks of 16 KB, decisions 48 and 51): OWL and its apps in banks 0-12, banks 13-15 kept
+                  for PopPol's Quick brain, its code, word list and base fact file; unused space $FF.  No games: Arcade plays the cart that is in
   sysrom.bin      the system ROM (tools/build_sysrom.py), to run with it
-  owl.owp         OWL alone (type 2, an OWL app; 8 banks = 16 pages of 8 KB, below)
+  owl.owp         OWL alone (type 2, an OWL app; 13 banks = 26 pages of 8 KB, below)
   ten85.owp       Ten 85 play mode as a game cart (type 1; tools/build_ten85.py owl)
   owl.map.json    the symbol maps (core and pages)
 
 OWL's pages (8 KB each).  The core runs from slot A; every other page is mapped into slot B ($A000-$BFFF) when needed:
   0  the core (owl/owl.owsc, $8100-$9FFF)         1  the art tiles (owl/gen/owl_tiles.bin), copied to tile RAM
-  2-11  the pages in PAGES below; 12-15 free for more apps
-A page is an OWSC library (owsc --library: no start code) compiled for $A000 whose first function is
-`fn ov_main() -> u8 in $A000..$BFFF`.  Each page has its own copy of owl/lib/ui.owsc, so a page never calls the core.
+  2-6  the logical pages in PAGES below, packed by GROUPS (two to a ROM page); 7-25 free for the apps
+A logical page is an OWSC library (owsc --library: no start code) compiled for where it sits in slot B, whose first
+function is `fn ov_main() -> u8`.  Shared code (the OWL kit) is in the system ROM (decision 50), so a page holds only
+its own code; it never calls the core.
 Its zero page is the same $30-$BF as the core's: the core saves its own to $0C80 while a page runs.  A page's arrays
 go from $0A00 (OS RAM); the core's from $0D40.  The last 8 bytes of OWL's last page hold the bank checksum table.
 Everything is compiled with the peephole pass (owsc --opt, lang/owsc_opt.py).
 
 Board ROM layout:
-  bank 0-7    OWL      the system ROM checks bank 0 at power-on (E4 if bad) and jumps to OWL's entry
-  bank 8-15   kept for PopPol (brains and base fact file, decision 4)
+  bank 0-12   OWL      the system ROM checks bank 0 at power-on (E4 if bad) and jumps to OWL's entry
+  bank 13-15  kept for PopPol's Quick brain (decision 51; the Deep brain is a PopPol cart)
 
 Run it in OQ85.exe: Board ROM (OWL): Choose... build/owl/board_rom.bin
 """
@@ -50,11 +51,15 @@ CORE_RAM = (0x0D40, 0x0E00)  # the core's own arrays
 PAGE_RAM = (0x0A00, 0x0BF0)  # a page's own arrays
 OS_RAM = (0x0200, 0x0E00)
 PAGES = {2: "boot", 3: "setup", 4: "profile", 5: "card", 6: "system", 7: "spaces", 8: "settings", 9: "tray", 10: "tests", 11: "ask"}
-OWL_BANKS = 8
+# the logical pages above share 8 KB board ROM pages (decision 50): each group fills one ROM page from 2 on, one after
+# the other from $A000.  The core finds a logical page through pg_phys / pg_entry (owl/gen/owl_pages.owsc).
+GROUPS = [["boot", "settings"], ["setup", "profile"], ["card", "ask"], ["system", "tests"], ["spaces", "tray"]]
+FIRST_PAGE = 2
+OWL_BANKS = 13                  # decision 51: OWL and its apps; banks 13-15 are PopPol's Quick brain
 OPT = True                      # the peephole pass (lang/owsc_opt.py): same behaviour, smaller pages
 BANKS = 16
 VERSION = (1, 0, 0)
-FIXED = ("bi", "os", "ctx", "rq", "buf", "buf2", "place", "ov_ret", "zsave", "oam", "numbuf")
+FIXED = ("bi", "os", "ctx", "rq", "buf", "buf2", "place", "ov_ret", "zsave", "oam", "numbuf", "ck", "dhead", "ev")
 
 
 def _arrays(comp) -> dict:
@@ -70,18 +75,37 @@ def _check_ram(name: str, arrays: dict, lo: int, hi: int) -> None:
         assert lo <= a and a + ln <= hi, f"{name}: array {n} at ${a:04X} (+{ln}) is outside ${lo:04X}-${hi - 1:04X}"
 
 
-def build_page(n: int, stem: str) -> tuple[bytes, dict, dict]:
+def build_page(stem: str, at: int = 0xA000) -> tuple[bytes, dict, dict]:
+    """One logical page, compiled to run from `at` in slot B."""
     path = OV / f"{stem}.owsc"
-    text, comp = owsc.compile_program_ex(path.read_text(), base_addr=0xA000, path=path, ram_base=PAGE_RAM[0],
+    text, comp = owsc.compile_program_ex(path.read_text(), base_addr=at, path=path, ram_base=PAGE_RAM[0],
                                          program="library", prune=True, opt=OPT)
     labels: dict = {}
-    img = bytes(owfc.assemble(text, base_addr=0xA000, base_dir=path.parent, labels_out=labels))
-    assert labels.get("ov_main") == 0xA000, f"page {stem}: ov_main must be the first function (at $A000)"
-    room = 0x2000 - (2 * OWL_BANKS if n == 2 * OWL_BANKS - 1 else 0)
-    assert len(img) <= room, f"page {stem} is {len(img):,} bytes: over its {room:,}"
+    img = bytes(owfc.assemble(text, base_addr=at, base_dir=path.parent, labels_out=labels))
+    assert labels.get("ov_main") == at, f"page {stem}: ov_main must be the first function (at ${at:04X})"
     arrays = _arrays(comp)
     _check_ram(f"page {stem}", arrays, *PAGE_RAM)
     return img, labels, arrays
+
+
+def build_pages() -> tuple[dict, dict, dict, dict]:
+    """The groups of GROUPS, each one ROM page.  Returns rom pages, maps, sizes, and stem -> (rom page, entry)."""
+    pages, maps, sizes, where = {}, {}, {}, {}
+    assert sorted(st for g in GROUPS for st in g) == sorted(PAGES.values())
+    for i, group in enumerate(GROUPS):
+        n = FIRST_PAGE + i
+        room = 0x2000 - (2 * OWL_BANKS if n == 2 * OWL_BANKS - 1 else 0)
+        img = b""
+        for stem in group:
+            at = 0xA000 + len(img)
+            pimg, plab, parr = build_page(stem, at)
+            img += pimg
+            maps[stem] = {"labels": plab, "arrays": parr}
+            sizes[stem] = len(pimg)
+            where[stem] = (n, at)
+        assert len(img) <= room, f"ROM page {n} ({' + '.join(group)}) is {len(img):,} bytes: over its {room:,}"
+        pages[n] = img
+    return pages, maps, sizes, where
 
 
 def build(out: Path | str = ROOT / "build" / "owl") -> dict:
@@ -91,6 +115,17 @@ def build(out: Path | str = ROOT / "build" / "owl") -> dict:
     (GEN / "owl_cfg.owsc").write_text(
         "// GENERATED by tools/build_owl.py - do not edit.  OWL's version.\n"
         f"const OWL_MAJOR = {VERSION[0]};\nconst OWL_MINOR = {VERSION[1]};\n")
+
+    build_sysrom.gen_kit()                             # owl/gen/kit.owsc: the kit's entries, which every page calls
+    # the pages first: the core needs to know where they are
+    ppages, pmaps, psizes, where = build_pages()
+    lp = range(0, max(PAGES) + 1)
+    phys = [where[PAGES[k]][0] if k in PAGES else 0 for k in lp]
+    entry = [where[PAGES[k]][1] if k in PAGES else 0 for k in lp]
+    (GEN / "owl_pages.owsc").write_text(
+        "// GENERATED by tools/build_owl.py - do not edit.  Where each logical page (PG_*) is: its ROM page and entry.\n"
+        f"data pg_phys = [{', '.join(map(str, phys))}];\n"
+        f"data pg_entry: u16 = [{', '.join(f'${e:04X}' for e in entry)}];\n")
 
     # the core
     text, comp = owsc.compile_program_ex(SRC.read_text(), base_addr=BASE, path=SRC, ram_base=CORE_RAM[0], prune=True, opt=OPT)
@@ -107,12 +142,10 @@ def build(out: Path | str = ROOT / "build" / "owl") -> dict:
     pages = {0: bytes(0x100) + bytes(code), 1: tiles}
     maps = {"core": {"labels": labels, "arrays": arrays}}
     sizes = {"core": BASE + max(i for i, b in enumerate(code) if b) + 1 - BASE}
-    for n, stem in PAGES.items():
-        pimg, plab, parr = build_page(n, stem)
-        pages[n] = pimg
-        maps[stem] = {"labels": plab, "arrays": parr}
-        sizes[stem] = len(pimg)
-    pages.setdefault(2 * OWL_BANKS - 1, b"")               # OWL takes all its banks; pages 12-15 are free for now
+    pages.update(ppages)
+    maps.update(pmaps)
+    sizes.update(psizes)
+    pages.setdefault(2 * OWL_BANKS - 1, b"")               # OWL takes all its banks; the pages after the groups are free
     owl_img = owp.build_owp(pages, name="OWL", entry=BASE, ptype=2, author="OSTIE WORKS", number=0, version=VERSION,
                             b_page=1)
     assert len(owl_img) == OWL_BANKS * owp.BANK
@@ -133,7 +166,7 @@ def build(out: Path | str = ROOT / "build" / "owl") -> dict:
         {k: {"labels": {a: b for a, b in v["labels"].items() if not a.startswith("_")},
              "arrays": {a: list(b) for a, b in v["arrays"].items()}} for k, v in maps.items()}, indent=1))
     return {"code_end": BASE + sizes["core"], "labels": labels, "pages": {k: v["labels"] for k, v in maps.items()},
-            "sizes": sizes, "arrays": arrays, "art_tiles": len(tiles) // 32,
+            "sizes": sizes, "arrays": arrays, "where": where, "free_pages": 2 * OWL_BANKS - FIRST_PAGE - len(GROUPS), "art_tiles": len(tiles) // 32,
             "board_rom": str(out / "board_rom.bin"), "sysrom": str(out / "sysrom.bin")}
 
 
@@ -143,8 +176,11 @@ def main():
     s = info["sizes"]
     print(f"OWL {VERSION[0]}.{VERSION[1]}.{VERSION[2]}: core $8100-${info['code_end'] - 1:04X} ({s['core']:,} bytes, "
           f"{0xA000 - info['code_end']:,} free in slot A), {info['art_tiles']} art tiles in page 1")
-    print("pages: " + ", ".join(f"{n} {stem} {s[stem]:,} B" for n, stem in PAGES.items()))
-    print(f"board ROM: {BANKS} banks (OWL 0-{OWL_BANKS - 1}, {BANKS - OWL_BANKS} kept for PopPol) -> {info['board_rom']}")
+    for i, g in enumerate(GROUPS):
+        used = sum(s[st] for st in g)
+        print(f"ROM page {FIRST_PAGE + i}: " + " + ".join(f"{st} {s[st]:,} B" for st in g) + f"  ({0x2000 - used:,} free)")
+    print(f"free ROM pages: {info['free_pages']} (pages {FIRST_PAGE + len(GROUPS)}-{2 * OWL_BANKS - 1})")
+    print(f"board ROM: {BANKS} banks (OWL 0-{OWL_BANKS - 1}, {OWL_BANKS}-{BANKS - 1} kept for PopPol's Quick brain) -> {info['board_rom']}")
     print(f"system ROM -> {info['sysrom']}")
 
 

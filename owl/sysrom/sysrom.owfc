@@ -1,10 +1,10 @@
-; OWOS 85 system ROM, version 0.4: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; OWOS 85 system ROM, version 0.5: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
 ;   python3 tools/test_boot.py         every boot path and every error, on the emulator and the RTL
 ;
-; Layout:  $C000 reset (long jump to boot)   $C006 version (major, minor)   $C008-$C207 jump table, 64 entries of 8
+; Layout:  $C000 reset (long jump to boot)   $C006 version (major, minor)   $C008-$C407 jump table, 128 entries of 8
 ; bytes (entry n at $C008 + 8n; never moves once v1 ships)   then code, strings and the font   $FF00 beep codes
 ; $FF80 error texts   $FFC0 address-line table   $FFE0-$FFEF the mapper answers here (left 0 in the ROM, so with no
 ; mapper MAP_ID reads 0)   $FFF0 Fletcher-16 of $C000-$FFDF (written by the build)   $FFFE interrupt vector.
@@ -14,7 +14,7 @@
 .include "../../asm/oq85_mmio.inc"
 .include "sysram.inc"
 .equ ROM_MAJOR 0
-.equ ROM_MINOR 4
+.equ ROM_MINOR 5
 
 .org $C000
 reset:
@@ -85,266 +85,8 @@ reset:
     ldi r3, #(sys_exit & $FF)
     jmp p1
     nop
-; 12 $C068 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 13 $C070 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 14 $C078 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 15 $C080 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 16 $C088 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 17 $C090 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 18 $C098 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 19 $C0A0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 20 $C0A8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 21 $C0B0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 22 $C0B8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 23 $C0C0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 24 $C0C8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 25 $C0D0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 26 $C0D8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 27 $C0E0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 28 $C0E8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 29 $C0F0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 30 $C0F8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 31 $C100 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 32 $C108 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 33 $C110 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 34 $C118 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 35 $C120 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 36 $C128 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 37 $C130 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 38 $C138 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 39 $C140 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 40 $C148 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 41 $C150 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 42 $C158 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 43 $C160 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 44 $C168 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 45 $C170 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 46 $C178 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 47 $C180 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 48 $C188 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 49 $C190 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 50 $C198 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 51 $C1A0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 52 $C1A8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 53 $C1B0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 54 $C1B8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 55 $C1C0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 56 $C1C8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 57 $C1D0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 58 $C1D8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 59 $C1E0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 60 $C1E8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 61 $C1F0 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 62 $C1F8 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
-; 63 $C200 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
-    jmp p1
-    nop
+; 12-127: the OWL kit, then the free entries (error E9); written by tools/build_sysrom.py (KIT)
+; @@KIT_ENTRIES@@
 
 ; ==== boot =========================================================================================================
 boot:
@@ -1487,7 +1229,7 @@ irq_stub:
 
 ; ==== text ==========================================================================================================
 s_oqsys:    .asciz "OQ SYSTEM"
-s_foot:     .asciz "OQ SYSTEM ROM V0.4"
+s_foot:     .asciz "OQ SYSTEM ROM V0.5"
 s_e1a:      .asciz "RAM TEST FAILED"
 s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
 s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"

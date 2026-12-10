@@ -72,14 +72,15 @@ offers Repair, Format or Start without card.
 | 9 | diary_log (v0.3) | r4 verb, r5 app, p0 item | r4 1 written, 0 diary paused or no profile; the time from the clock chip |
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
 | 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
-| 12-63 | not in this ROM yet | | E9 |
+| 12-66 | the OWL kit (v0.5) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
+| 67-127 | not in this ROM yet | | E9 |
 
-Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom.py` as a library at `$E000`, its own
-zero page `$0C-$2F` and parameters `$F0-$FF`); their card layout is `owl/abi/card.owsc` (decision 45). They work on
+Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom.py` as a library at `$D000`, its own
+zero page `$0C-$2F` and parameters `$C0-$EF`; the kit's arguments are at `$F0-$FF`); their card layout is `owl/abi/card.owsc` (decision 45). They work on
 the profile box OWL mounted: the card context at `$0260` (ok, source, bank, flags, the running app's key).
 
 These are a start; the Platform Contract's list (bank interface, card driver, input, sound, text input...) fills the
-rest as OWL needs them. Entry numbers never move once v1 ships.
+rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
 
 ## Space
 The system ROM (v0.4) uses 6,102 of its 16,384 bytes (5,846 of code, text, the 512-byte jump table and the 512-byte
@@ -102,7 +103,7 @@ OWL is a resident **core** (`owl/owl.owsc`, compiled for `$8100`, running in pla
 **pages** it maps into slot B (`owl/ov/<page>.owsc`, each an OWSC library for `$A000` starting with `ov_main`). The
 core saves its zero page while a page runs; core and pages share only OS RAM (`owl/abi/owl.owsc`: `OwlState` at
 `$0300`, the card context, scratch). `tools/build_owl.py` builds them and the 256 KB board ROM (OWL in banks
-0-7, banks 8-15 kept for PopPol), and Ten 85 as a game cart of its own (`ten85.owp`): Arcade plays the cart that is in.
+0-12, banks 13-15 kept for PopPol's Quick brain, decision 51), and Ten 85 as a game cart of its own (`ten85.owp`): Arcade plays the cart that is in.
 
 | Page | File | What |
 |---|---|---|

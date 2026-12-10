@@ -26,11 +26,6 @@ fn ov_main() -> u8 in $A000..$BFFF {
     return ACT_RESTART;
 }
 
-fn step(title: *u8) {
-    page_frame(title);
-    os.notice = 0;
-}
-
 // ---- the card dialogs ---------------------------------------------------------------------------------------------------
 fn blank_card() -> u8 {
     step("Memory card");

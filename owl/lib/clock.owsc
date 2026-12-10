@@ -1,9 +1,8 @@
 // The date and time picker, shared by first-run setup and the System screen (owl/ov/setup.owsc, system.owsc).
-// Needs owl/lib/ui.owsc first.
+// Needs owl/lib/ui.owsc first (the kit; ck is declared in owl/kit/kit_decl.owsc).
 
 data mdays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 data dow_t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-let ck: u8[5] @ $0A00;            // year (0-99 = 2000-2099), month, day, hour, minute
 
 fn days_in(y: u8, m: u8) -> u8 {
     if m == 2 && (y & 3) == 0 {
@@ -138,3 +137,4 @@ fn clock_picker(row: u8) -> u8 {
     }
     return 0;
 }
+

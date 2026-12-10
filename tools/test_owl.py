@@ -216,7 +216,7 @@ def test_images():
     check(f"OWL .owp: {OWLB} banks, type 2 (OWL app), entry $8100, every checksum good",
           owp.check(owl) == [] and owl[0x84] == 2 and struct.unpack_from("<H", owl, 0x8E)[0] == 0x8100
           and struct.unpack_from("<H", owl, 8)[0] == OWLB, str(owp.check(owl)))
-    check("no games in board ROM: the banks after OWL are erased ($FF, kept for PopPol)",
+    check("no games in board ROM: the banks after OWL are erased ($FF, kept for PopPol's Quick brain)",
           not any(b != 0xFF for b in BROM[OWLB * owp.BANK:]))
     ten = (OUT / "ten85.owp").read_bytes() if (OUT / "ten85.owp").exists() else b""
     check("Ten 85 is a game cart of its own (ten85.owp: type 1, checksums good)",
@@ -224,9 +224,15 @@ def test_images():
     s = INFO["sizes"]
     check(f"the core fits slot A ($8100-$9FFF): {s['core']:,} bytes, {0x1F00 - s['core']:,} free",
           INFO["code_end"] <= 0xA000)
-    bad = [n for n, lab in INFO["pages"].items() if n != "core" and lab.get("ov_main") != 0xA000]
-    check("every page starts with ov_main at $A000: " + ", ".join(f"{n} {s[n]:,} B" for n in build_owl.PAGES.values()),
-          not bad and all(s[n] <= 0x2000 for n in build_owl.PAGES.values()), str(bad))
+    wh = INFO["where"]
+    bad = [n for n, lab in INFO["pages"].items() if n != "core" and lab.get("ov_main") != wh[n][1]]
+    grp = [sum(s[st] for st in g) for g in build_owl.GROUPS]
+    check("every page starts with ov_main where the core calls it, two to a ROM page: " +
+          ", ".join(f"{n} {s[n]:,} B" for n in build_owl.PAGES.values()),
+          not bad and all(g <= 0x2000 for g in grp), str(bad))
+    check(f"6 or more OWL ROM pages are free (decision 50): {INFO['free_pages']}", INFO["free_pages"] >= 6)
+    free = BROM[(build_owl.FIRST_PAGE + len(build_owl.GROUPS)) * 0x2000:OWLB * owp.BANK - 2 * OWLB]
+    check("the free OWL ROM pages are erased ($FF)", all(b == 0xFF for b in free))
     check("page 1 holds the art tiles the core copies at start", BROM[0x2000:0x2000 + 32 * INFO["art_tiles"]] ==
           (ROOT / "owl" / "gen" / "owl_tiles.bin").read_bytes())
     arr = INFO["arrays"]

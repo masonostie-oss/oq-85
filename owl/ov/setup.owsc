@@ -31,11 +31,6 @@ fn go_page(pg: u8, cmd: u8) -> u8 {
     return ACT_PAGE;
 }
 
-fn step(title: *u8) {
-    page_frame(title);
-    os.notice = 0;
-}
-
 // ---- the device part ------------------------------------------------------------------------------------------------------
 fn device_part() {
     step("Setup");
