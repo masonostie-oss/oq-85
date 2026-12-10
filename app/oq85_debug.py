@@ -29,7 +29,9 @@ class _Syms:
 
 
 class Where:
-    def __init__(self, map_path: Path | None):
+    def __init__(self, map_path: Path | None, rom=None):
+        """rom: the board ROM's bytes (checks return addresses found on the stack)."""
+        self.rom = rom
         self.parts: dict = {}
         self.sysrom = None
         self.pages: list[tuple[int, int, str]] = []         # (rom page, entry, part) for slot B
@@ -88,11 +90,23 @@ class Where:
         sp, mem = emu.r[7], emu.mem
         for i in range(sp + 1, 0xFF):
             a = mem[0x100 + i] | (mem[0x101 + i] << 8)
-            if 0x8100 <= a < 0xC000:
+            if 0x8100 <= a < 0xC000 and self.is_call(a - 2, regs):
                 here = self.name(a - 2, regs)
                 if ": " in here:
                     return a - 2, here
         return None
+
+    def is_call(self, at: int, regs: list[int]) -> bool:
+        """Is there a CALL (`call p0/p1/p2`: bytes 0-2, $F0) at `at` in board ROM?  Without the ROM, say yes."""
+        rom = self.rom
+        if rom is None:
+            return True
+        slot_b = at >= 0xA000
+        src, base, page = regs[3:6] if slot_b else regs[0:3]
+        if src != 0:
+            return False
+        off = base * 0x4000 + page * 0x2000 + (at - (0xA000 if slot_b else 0x8000))
+        return 0 <= off < len(rom) - 1 and rom[off + 1] == 0xF0 and rom[off] <= 2
 
     def frame(self, emu, regs: list[int]) -> None:
         """Called once a frame: keeps the last places outside the system ROM."""

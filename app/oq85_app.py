@@ -614,7 +614,7 @@ class Game:
         self.fps_t = time.perf_counter()
         self.t0, self.done = time.perf_counter(), 0
         self.running = True
-        self.where = Where(getattr(m, "map_path", None))
+        self.where = Where(getattr(m, "map_path", None), m.board.rom if getattr(m, "board", None) is not None else None)
         self.stopped_note = None                  # set when the error screen comes up or the chip stops
         self.win.bind("<KeyPress>", self.on_press)
         self.win.bind("<KeyRelease>", self.on_release)
@@ -629,6 +629,7 @@ class Game:
             self.stopped_note = None
             self.where.recent.clear()
             self.m.reset()
+            self.where.rom = self.m.board.rom if self.m.board is not None else None
         elif k == "Escape":
             self.stop()
         elif k == "Tab":

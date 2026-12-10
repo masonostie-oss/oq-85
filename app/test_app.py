@@ -148,7 +148,7 @@ def main():
     # debug help (F9 and the error screen): names from the shipped map
     from oq85_debug import Where
     mp = A.built_in("owl.map.json")
-    w = Where(mp)
+    w = Where(mp, m2.board.rom)
     for _ in range(60):
         m2.frame(0)
         w.frame(m2.emu, m2.board.regs())
