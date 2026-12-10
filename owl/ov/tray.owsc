@@ -1,8 +1,8 @@
 // OWL page 9: the Tray (decision 40, owl-vision "OWL keeps your place").  The Tray is one list for the whole system,
 // kept on the card (16 entries): things you put there to come back to.  Hold the OWL button anywhere in OWL for it.
 //   command 1  the quick tray: PopPol's line at the top (the Ask strip: what you were doing; Select asks more), the
-//              entries; A opens one, X takes one out, Start saves the Tray as a bundle (Spaces), L empties it
-//   command 3  add launcher icon ov_arg to the Tray, no screen (R in the launcher)
+//              entries; A opens one, X takes one out, Start: the menu (save the Tray as a bundle for Spaces, empty it)
+//   command 3  add launcher icon ov_arg to the Tray, no screen (Y in the launcher)
 
 include "../abi/owl.owsc";
 include "../gen/owl_art.owsc";
@@ -46,13 +46,13 @@ fn draw() {
     }
     let cnt: u8 = tray_count();
     if cnt == 0 {
-        print(8, 8, "The Tray is empty. Press R on an icon");
+        print(8, 8, "The Tray is empty. Press Y on an icon");
         print(8, 9, "or a diary line to put it here.");
     }
     for i in 0..cnt {
         entry_name(8, 8 + i, os.tray[i << 2], os.tray[(i << 2) + 1]);
     }
-    print(1, 23, "A: open  X: take out  Start: bundle  L: empty");
+    hint_bar("A open  X take out  Start menu  B back");
 }
 
 fn tray() -> u8 {
@@ -87,7 +87,7 @@ fn tray() -> u8 {
         if (k & P_DOWN) != 0 && sel + 1 < n {
             sel += 1;
         }
-        if (k & P_SELECT) != 0 {
+        if (k & P_SELECT) != 0 {            // Select: the help line, Select again: Ask (here PopPol's strip is help)
             os.ov_arg = PG_ASK;
             os.ov_cmd = 1;
             return ACT_PAGE;
@@ -99,16 +99,31 @@ fn tray() -> u8 {
             tray_remove(sel);
             draw();
         }
-        if (k2 & P2_L) != 0 && n != 0 {
-            for i in 0..64 {
-                os.tray[i] = 0;
+        if (k & P_START) != 0 && n != 0 {
+            let m: u8 = 0;
+            if ctx.ok != 0 {
+                m = menu("Save as a bundle|Empty the Tray");
+            } else {
+                m = menu("Empty the Tray");      // as a guest there are no bundles
+                if m == 0 {
+                    m = 1;
+                }
             }
-            tray_save();
+            if m == 254 {
+                return ACT_LAUNCHER;
+            }
+            if m == 0 {
+                save_bundle();
+                return ACT_LAUNCHER;
+            }
+            if m == 1 && confirm("Take everything out of the Tray?", "Yes, empty it") != 0 {
+                for i in 0..64 {
+                    os.tray[i] = 0;
+                }
+                tray_save();
+            }
             draw();
-        }
-        if (k & P_START) != 0 && n != 0 && ctx.ok != 0 {
-            save_bundle();
-            return ACT_LAUNCHER;
+            settle_pad();
         }
     }
     return ACT_LAUNCHER;

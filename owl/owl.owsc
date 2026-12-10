@@ -254,9 +254,10 @@ fn draw_launcher() {
         draw_icon(dc, dr, i);
         print(dc + 2 - (text_len(s) >> 1), dr + 5, s);
     }
-    print(1, 22, "A: open  R: to Tray  Select: ask  hold OWL: Tray");
     if os.cart_src != 0 {
-        print(1, 23, "Start: play the cart");
+        hint_bar("A open  Y to Tray  Select ask  Start play cart");
+    } else {
+        hint_bar("A open  Y to Tray  Select ask  hold OWL Tray");
     }
     place_cursor(os.cursor);
     poppol(0);
@@ -390,9 +391,9 @@ fn launcher() {
             } else {
                 os.hold = 0;
             }
-            if (l2 & P2_R) != 0 {
+            if (l2 & P2_Y) != 0 {
                 os.ov_arg = os.cursor;
-                run_page(PG_TRAY, 3);    // add the icon to the Tray (no screen)
+                run_page(PG_TRAY, 3);    // Y: add the icon to the Tray (no screen)
                 message(os.msg);
             }
             if (lp & P_SELECT) != 0 {

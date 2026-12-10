@@ -443,19 +443,26 @@ def test_launcher():
           ok and b.text(1, 0, 11) == " OWL  MASON" and b.text(1, 44) == "09:30" and
           b.text(10).split() == LABELS[:4] and b.text(18).split() == LABELS[4:] and b.ow(2) == 5 and
           b.sprite(0)[:2] == [100, 132], b.text(1))
-    check("PopPol stands in the corner (4 sprites) and the hints say Select asks, holding OWL opens the Tray",
-          b.sprite(4)[1] == 376 & 255 and b.sprite(4)[3] & 0x10 and "SELECT: ASK" in b.text(22) and
-          "HOLD OWL: TRAY" in b.text(22) and "START: PLAY THE CART" in b.text(23))
+    check("PopPol stands in the corner (4 sprites) and the hint bar (row 24) says A opens, Y puts in the Tray, Select "
+          "asks, Start plays the cart",
+          b.sprite(4)[1] == 376 & 255 and b.sprite(4)[3] & 0x10 and
+          b.text(24) == " A OPEN  Y TO TRAY  SELECT ASK  START PLAY CART", b.text(24))
     check("the boot is counted on the card and in the diary", b.prof(0x1A)[0] == 1 and b.diary()[0][0] == 1)
     b.keys("RB")
-    check("R puts the icon under the cursor in the Tray, on the card too", bytes(b.prof(0x100, 4)) ==
+    check("R (a tab button) does nothing in the launcher", bytes(b.prof(0x100, 4)) == bytes(4))
+    b.keys("Y")
+    check("Y puts the icon under the cursor in the Tray, on the card too", bytes(b.prof(0x100, 4)) ==
           bytes([1, 5, 0, 0]) and b.has("ADDED TO THE TRAY"))
-    b.keys("L RB R")
+    b.keys("L Y R")
     b.hold_owl()
     check("holding OWL opens the Tray: PopPol's strip (the last thing done) and the two entries",
           b.page() == PG["tray"] and b.has("ARCADE") and b.has("LISTEN") and "LAST:" in b.text(4))
     b.keys("ST")
-    check("Start in the Tray saves it as a bundle (name = date and time, 2 entries) and says so in the launcher",
+    check("Start in the Tray opens its menu: a box on the right, the hint bar says A picks, B closes",
+          "SAVE AS A BUNDLE" in b.text(4, 29) and "EMPTY THE TRAY" in b.text(5, 29) and
+          b.text(24) == " A PICK  B CLOSE", b.text(4))
+    b.keys("A")
+    check("its Save as a bundle saves the Tray as a bundle (name = date and time, 2 entries) and says so in the launcher",
           b.until(lambda b: b.in_launcher(), 60) and b.prof(0x400, 13) == b"12-06 09:30 \x02" and
           b.has("SAVED AS A BUNDLE"))
     b.keys("SEL")
@@ -476,6 +483,38 @@ def test_launcher():
     b.keys("A")
     check("A puts the bundle in the Tray and goes back to the launcher", b.until(lambda b: b.in_launcher(), 60) and
           b.has("THE BUNDLE IS IN THE TRAY NOW"))
+    b.hold_owl()
+    b.keys("ST D A")
+    check("Tray menu, Empty the Tray: the one dialog asks first, No has the cursor",
+          b.has("TAKE EVERYTHING OUT OF THE TRAY?") and b.has("YES, EMPTY IT") and b.text(24) == " A PICK  B NO")
+    b.keys("A")
+    check("No keeps the Tray as it was; the Tray's hint bar is back",
+          b.page() == PG["tray"] and bytes(b.prof(0x100, 2)) == bytes([1, 5]) and b.has("ARCADE") and
+          b.text(24) == " A OPEN  X TAKE OUT  START MENU  B BACK", b.text(24))
+    b.keys("ST D A D A")
+    check("Yes empties it, on the card too", b.has("THE TRAY IS EMPTY. PRESS Y ON AN ICON") and
+          bytes(b.prof(0x100, 64)) == bytes(64))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("A")
+    check("Spaces opens where it was left: the bundles tab", b.until(lambda b: b.page() == PG["spaces"], 30) and
+          b.has("[BUNDLES]") and b.text(24) == " A PUT IN THE TRAY  X DELETE  L/R TABS  B DONE", b.text(24))
+    b.keys("SEL")
+    check("Select in Spaces: PopPol in the corner with the screen's help line", b.has("BUNDLES: A PUTS ONE") and
+          b.has("SELECT AGAIN: ASK ME MORE.") and b.sprite(4)[0] == 176)
+    b.keys("B")
+    check("any other button puts it away", not b.has("BUNDLES: A PUTS ONE") and b.sprite(4)[0] >= 240 and
+          b.page() == PG["spaces"])
+    b.keys("X")
+    check("X asks before it deletes a bundle", b.has("DELETE THIS BUNDLE?") and b.has("YES, DELETE IT"))
+    b.keys("A")
+    check("No keeps the bundle", b.has("12-06 09:30   2 THINGS") and b.prof(0x400 + 12)[0] == 2)
+    b.keys("X D A")
+    check("Yes deletes it", b.prof(0x400 + 12)[0] == 0 and not b.has("12-06 09:30   2 THINGS"))
+    b.keys("LB")
+    check("L or R: the other tab (the diary)", b.has("[DIARY]") and "Y TO TRAY" in b.text(24))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
     b.keys("R A")
     check("Settings: this OQ 85, your card (diary), PopPol (on, chirp, how much it talks)", b.page() == PG["settings"]
           and b.has("LOGO AT POWER-ON") and b.has("CLEAR THE DIARY") and b.has("POPPOL TALKS"))
@@ -549,7 +588,7 @@ def test_launcher():
 
     b = Box(board("pocket", side=profile_card()))
     check("Pocket, memory card, no cart: launcher, cursor on Drives, no Start hint",
-          b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and b.text(23) == "")
+          b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and "START" not in b.text(24))
     b.keys("D R A")
     check("Arcade with no game cart in: OWL says to put one in, and stays", b.has("PUT IN A GAME CART TO PLAY.")
           and b.in_launcher())
