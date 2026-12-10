@@ -21,6 +21,8 @@ against the chip design, so what you see is what the real chip would do.
 | a program image (`.img`) | **Open a program file...** It runs straight on the chip, no OS (like Ten 85 and the hardware demo). |
 | a new OQ85.exe | Replace the old one. Your memory card and saves stay where they are. |
 
+Games are not built into OWL: the first time, the app puts **Ten 85** in the cart slot (`Documents\OQ 85\carts\Ten 85.owp`). In OWL, **Arcade** (or Start) plays the cart that is in; **Clear** takes it out.
+
 The app remembers what you picked last time. **Station 85** has two slots (memory card on the side, cart on top).
 **Pocket 85** has one: if you choose a cart, it goes in that slot and the memory card stays out.
 

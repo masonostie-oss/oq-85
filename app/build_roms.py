@@ -4,6 +4,7 @@ app/oq85_app.py when run from the repo):
 
   sysrom.bin       the OQ System ROM (tools/build_owl.py's v0.2 when OWL is in the repo, else tools/build_sysrom.py)
   board_rom.bin    the board ROM with OWL (tools/build_owl.py), when OWL is in the repo
+  ten85.owp        Ten 85 as a game cart (the app puts it in the cart slot the first time)
   ten85_play.img   Ten 85, play mode (tools/build_ten85.py play), runs straight on the chip
   hwdemo.img       the hardware demo (tools/build_hwdemo.py), runs straight on the chip
   roms.json        labels the app shows
@@ -42,6 +43,7 @@ def main():
         run(ROOT / "tools" / "build_owl.py")
         shutil.copy(ROOT / "build" / "owl" / "sysrom.bin", OUT / "sysrom.bin")
         shutil.copy(ROOT / "build" / "owl" / "board_rom.bin", OUT / "board_rom.bin")
+        shutil.copy(ROOT / "build" / "owl" / "ten85.owp", OUT / "ten85.owp")      # Ten 85 as a game cart
         info["owl"] = "OWL (board ROM)"
     else:
         run(ROOT / "tools" / "build_sysrom.py")

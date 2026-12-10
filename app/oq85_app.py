@@ -109,7 +109,8 @@ def built_in(name: str) -> Path | None:
 def built_in_roms() -> dict:
     """{'sysrom', 'owl', 'ten85', 'hwdemo'}: paths of shipped ROMs that exist; read app/roms/roms.json for labels."""
     out = {}
-    for key, name in (("sysrom", "sysrom.bin"), ("owl", "board_rom.bin"), ("ten85", "ten85_play.img"), ("hwdemo", "hwdemo.img")):
+    for key, name in (("sysrom", "sysrom.bin"), ("owl", "board_rom.bin"), ("ten85", "ten85_play.img"), ("hwdemo", "hwdemo.img"),
+                      ("ten85_cart", "ten85.owp")):
         p = built_in(name)
         if p:
             out[key] = p
@@ -366,6 +367,15 @@ class App:
         self.sysrom = tk.StringVar(value=s.get("sysrom", ""))          # "" = built in
         self.owl = tk.StringVar(value=s.get("owl", ""))                # "" = built in (or none if none shipped)
         self.cart = tk.StringVar(value=s.get("cart", ""))              # "" = no cart
+        if not s.get("ten85_cart_given") and not self.cart.get() and "ten85_cart" in self.roms:
+            # games are not built into OWL (decision 48): the first time, Ten 85 goes in the cart slot as a real file
+            carts = user_dir() / "carts"
+            carts.mkdir(parents=True, exist_ok=True)
+            dest = carts / "Ten 85.owp"
+            if not dest.exists():
+                dest.write_bytes(self.roms["ten85_cart"].read_bytes())
+            self.cart.set(str(dest))
+            s["ten85_cart_given"] = True
         self.card = tk.StringVar(value=s.get("card", str(user_dir() / "memory_card.owc")))
         self.scale = tk.IntVar(value=int(s.get("scale", 2)))
         self.record = tk.BooleanVar(value=bool(s.get("record", False)))
