@@ -72,8 +72,8 @@ offers Repair, Format or Start without card.
 | 9 | diary_log (v0.3) | r4 verb, r5 app, p0 item | r4 1 written, 0 diary paused or no profile; the time from the clock chip |
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
 | 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
-| 12-66 | the OWL kit (v0.5) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
-| 67-127 | not in this ROM yet | | E9 |
+| 12-71 | the OWL kit (v0.5; 67-71 the conventions, decision 52) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
+| 72-127 | not in this ROM yet | | E9 |
 
 Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom.py` as a library at `$D000`, its own
 zero page `$0C-$2F` and parameters `$C0-$EF`; the kit's arguments are at `$F0-$FF`); their card layout is `owl/abi/card.owsc` (decision 45). They work on

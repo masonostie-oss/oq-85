@@ -1,6 +1,7 @@
 // OWL page 8: Settings, the last launcher icon.  Device settings live in the clock chip's battery RAM (they stay with
 // the machine); the diary and PopPol settings live in the profile on the card (they go where your card goes).
-//   command 1  the list; up and down pick a line, A or left/right change it.  B or OWL saves and goes back.
+//   command 1  the list; up and down pick a line, A or left/right change it.  Select: the help line.  B or OWL saves
+//              and goes back.
 // The PopPol section (decision 40): PopPol on or off, its chirp, how much it talks.  The diary (owl-vision P5): on or
 // paused, and Clear (asks first).
 
@@ -25,14 +26,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if load_place(&place[0] as u16) != 0 && place[0] < N {
         sel = place[0];
     }
-    page_frame("Settings");
-    print(4, 4, "This OQ 85");
-    print(4, 10, "Your card");
-    print(4, 16, "PopPol");
-    print(1, 23, "A or left/right: change  B: save and go back");
-    for i in 0..N {
-        line(i);
-    }
+    draw_all();
     settle_pad();
     loop {
         let r: u8 = row_of(sel);
@@ -64,10 +58,31 @@ fn ov_main() -> u8 in $A000..$BFFF {
             change(sel, (k & P_LEFT) != 0);
             line(sel);
         }
+        if (k & P_SELECT) != 0 {
+            if help("Up and down pick a line, A changes it.") != 0 {
+                save(sel);
+                mmio_write(PPU_CTRL, 0);
+                os.ov_arg = PG_ASK;
+                os.ov_cmd = 1;
+                return ACT_PAGE;
+            }
+            settle_pad();
+        }
     }
     save(sel);
     mmio_write(PPU_CTRL, 0);
     return ACT_LAUNCHER;
+}
+
+fn draw_all() {
+    page_frame("Settings");
+    print(4, 4, "This OQ 85");
+    print(4, 10, "Your card");
+    print(4, 16, "PopPol");
+    hint_bar("A change  B save and go back  Select help");
+    for i in 0..N {
+        line(i);
+    }
 }
 
 data rows = [5, 6, 7, 8, 11, 12, 17, 18, 19, 21];
@@ -176,25 +191,19 @@ fn change(i: u8, left: u8) {
     }
 }
 
-// asks first, on the bottom rows
+// asks first (the one dialog)
 fn clear_diary() {
-    clear_rows(21, 25);
-    print(6, 21, "Clear every line of your diary?");
-    print(8, 22, "No");
-    print(8, 23, "Yes, clear it");
-    if choose(6, 22, 2, 0) == 1 {
+    if confirm("Clear every line of your diary?", "Yes, clear it") != 0 {
         os.prof[PF_DHEAD] = 0;
         os.prof[PF_DCOUNT] = 0;
         os.prof[PF_DCOUNT + 1] = 0;
         prof_write(PF_DHEAD, &os.prof[PF_DHEAD] as u16, 3);
     }
-    clear_rows(21, 25);
-    line(9);
-    print(1, 23, "A or left/right: change  B: save and go back");
+    draw_all();
 }
 
 fn about() {
-    clear_rows(21, 25);
+    clear_rows(21, 24);
     let c: u8 = print(6, 22, "OWL ");
     c = print_num(c, 22, OWL_MAJOR, 1);
     put_tile(c, 22, '.' - 32);
@@ -205,9 +214,8 @@ fn about() {
     print_num(c + 1, 22, bi.rom_ver[1], 1);
     print(6, 23, "Ostie Works.  Press A.");
     wait_press(P_A | P_B);
-    clear_rows(21, 25);
+    clear_rows(21, 24);
     line(9);
-    print(1, 23, "A or left/right: change  B: save and go back");
 }
 
 // what changed goes back: the clock chip, the card; the diary notes it; the launcher says so
