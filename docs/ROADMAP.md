@@ -30,7 +30,7 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 | A6 | ~~**Mapper and card model** in the emulator and testbench~~ **done 2026-12-06** (W6): mapper, side/top cards, device RAM, clock chip, `.owp` and the launch sequence; parity ROMs 23-25, `tools/test_board.py` | `docs/MAPPER_CARD_LINK.md` |
 | A7 | ~~**Link harness** (two emulators) and slave-mode parity~~ **done 2026-12-06** (W6): two chips on the RTL against two emulators in lockstep, the contract's link protocol; `tools/test_link.py` | found the dropped link interrupt (`docs/REV3_FREEZE_AUDIT.md`) |
 | A8 | **Ten 85 v1:** palette-banked suits, card saves, second pad, link, party variant, unlocks | needs A5, A6, A7 |
-| A9 | ~~**Freeze the OWSC grammar**~~ **done 2026-12-09: OWSC 1.0** (decision 44, gate B), then guidebooks and the code checker | `docs/OWSC_REFERENCE.md` |
+| A9 | ~~**Freeze the OWSC grammar**~~ **done 2026-12-09: OWSC 1.0** (decision 44, gate B); the beginner's guide done 2026-12-10 (`docs/OWSC_GUIDE.md`, `tools/owsc_run.py`); next the code checker | `docs/OWSC_REFERENCE.md` |
 | A10 | **PopPol kernel experiment:** ternary and int8 kernels in the emulator | any time after A1 |
 
 ## Track B: paper and decisions
@@ -43,7 +43,7 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 ## Later
 | Phase | What |
 |---|---|
-| 4 | OWL Nano-8 (OWOS 85) in stages: boot, launcher, Drives, Arcade, Settings first. **Boot flow approved 2026-12-06 (decision 40); stage 1, the boot ROM (self-test, errors E1-E4 and E9, hand-off to OWL), built and on the RTL (`owl/BOOT.md`). 2026-12-09: the thin OWL slice in board ROM (master plan S1, gate A): logo and chime, the boot decision, a bare launcher in the settled order that starts Ten 85 and the cart (decisions 41-43, `tools/test_owl.py`); what hurt in OWSC is in `docs/OWSC_1_0_NOTES.md`.** OWSC 1.0 (S2, gate B) done 2026-12-09 (decision 44). Next: OWL 85 v1: first-run setup and the System screen, the slides and pinned status bar, Drives, Settings, Spaces |
+| 4 | OWL Nano-8 (OWOS 85) in stages: boot, launcher, Drives, Arcade, Settings first. **Boot flow approved 2026-12-06 (decision 40); stage 1, the boot ROM (self-test, errors E1-E4 and E9, hand-off to OWL), built and on the RTL (`owl/BOOT.md`). 2026-12-09: the thin OWL slice in board ROM (master plan S1, gate A): logo and chime, the boot decision, a bare launcher in the settled order that starts Ten 85 and the cart (decisions 41-43, `tools/test_owl.py`); what hurt in OWSC is in `docs/OWSC_1_0_NOTES.md`.** OWSC 1.0 (S2, gate B) done 2026-12-09 (decision 44). **2026-12-10: OWL 85 v1 (S3, gate C, decisions 45-47): setup with PopPol, card format and repair, profiles, the System screen, the Tray, Spaces, Settings, Ask, places across a power-off; a resident core plus pages.** Next: the apps behind Drives, Notebook, Time and Listen, Utilities' own apps, more PopPol |
 | 4b | Engine v1 extracted from Ten 85 and Jumper 85; Combat 85 and Monster 85 on it; Studio; Royale 85 |
 | 5 | FPGA with real SRAM and cards; real synthesis and timing; address-hold check; shuttle (wafer.space, chip-on-board); the board (PCBWay) |
 

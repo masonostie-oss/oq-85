@@ -1,0 +1,139 @@
+// OWL page 3: first-run setup, the device part (owl/BOOT.md stage 4).  PopPol is the guide (decision 40).
+//   command 1  hello, a button check, the date and time, the clock style; the settings go to the clock chip's battery
+//              RAM; then by what is in the card slot: the profile page, the card page, or a word about guests.
+// It ends with ACT_PAGE (profile or card page) or ACT_RESTART (the boot page mounts the card again and decides).
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../lib/ui.owsc";
+include "../lib/clock.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_SETUP;
+    device_part();
+    let c: u8 = os.card;
+    mmio_write(PPU_CTRL, 0);
+    if c == C_NOPROFILE {
+        return go_page(PG_PROFILE, 1);
+    } else if c == C_BLANK {
+        return go_page(PG_CARD, 1);
+    } else if c == C_BADHDR {
+        return go_page(PG_CARD, 2);
+    }
+    card_words(c);
+    mmio_write(PPU_CTRL, 0);
+    return ACT_RESTART;
+}
+
+fn go_page(pg: u8, cmd: u8) -> u8 {
+    os.ov_arg = pg;
+    os.ov_cmd = cmd;
+    return ACT_PAGE;
+}
+
+fn step(title: *u8) {
+    page_frame(title);
+    os.notice = 0;
+}
+
+// ---- the device part ------------------------------------------------------------------------------------------------------
+fn device_part() {
+    step("Setup");
+    guide("Hi! I'm PopPol. I live in your OQ 85.", "Let's get it ready together.");
+    print(6, 8, "It takes about a minute: the buttons,");
+    print(6, 9, "the date and time, then your memory card.");
+    go_on(14);
+
+    step("Setup: buttons");
+    guide("First, press every button once,", "so we know they all work.");
+    buttons();
+
+    step("Setup: date and time");
+    guide("What is the date and time now?", "");
+    clock_picker(9);
+
+    step("Setup: the clock");
+    guide("How should the clock look?", "");
+    print(8, 9, "24-hour, like 15:30");
+    print(8, 10, "12-hour, like 3:30 PM");
+    let k: u8 = choose(6, 9, 2, (os.set[ST_FLAGS] >> 3) & 1);
+    if os.set_ok == 0 {
+        for i in 0..32 {
+            os.set[i] = 0;
+        }
+        os.set[ST_VOLUME] = 5;
+        os.set[ST_ACCENT] = $3D;
+    }
+    os.set[ST_FLAGS] = (os.set[ST_FLAGS] & $F6) | 1;
+    if k == 1 {
+        os.set[ST_FLAGS] |= 8;
+    }
+    settings_save();
+}
+
+data btn_x = [8, 8, 8, 8, 24, 24, 24, 24];
+
+fn btn_name(i: u8) -> *u8 {
+    if i == 0 {
+        return "Up";
+    } else if i == 1 {
+        return "Down";
+    } else if i == 2 {
+        return "Left";
+    } else if i == 3 {
+        return "Right";
+    } else if i == 4 {
+        return "A";
+    } else if i == 5 {
+        return "B";
+    } else if i == 6 {
+        return "Select";
+    }
+    return "Start";
+}
+
+// each of the eight buttons lights up once pressed; all eight go on
+fn buttons() {
+    let seen: u8 = 0;
+    let k: u8 = 0;
+    for i in 0..8 {
+        print(btn_x[i] + 2, 9 + (i & 3) * 2, btn_name(i));
+        put_tile(btn_x[i], 9 + (i & 3) * 2, '-' - 32);
+    }
+    settle_pad();
+    while seen != 255 {
+        wait_vblank();
+        k = pressed();
+        if k != 0 {
+            seen |= k;
+            for i in 0..8 {
+                if (seen & (1 << i)) != 0 {
+                    put_tile(btn_x[i], 9 + (i & 3) * 2, '*' - 32);
+                }
+            }
+        }
+    }
+    print(6, 18, "All eight work. Thank you!");
+    wait_frames(30);
+}
+
+// a profile already, no card, or a game in the slot
+fn card_words(c: u8) {
+    step("Setup: memory card");
+    if c == C_PROFILE {
+        guide("Your memory card already knows you:", "");
+        for i in 0..16 {
+            put_tile(6 + i, 5, os.prof[PF_NAME + i] - 32);
+        }
+    } else {
+        if c == C_GAME {
+            guide("There is a game in the card slot.", "You can play as a guest.");
+        } else {
+            guide("There is no memory card in the slot.", "You can play as a guest.");
+        }
+        print(6, 8, "A guest's places and diary are not kept.");
+        print(6, 9, "Put a memory card in and turn the OQ 85");
+        print(6, 10, "off and on to make your profile.");
+    }
+    done_words();
+}

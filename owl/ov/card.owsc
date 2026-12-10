@@ -1,0 +1,139 @@
+// OWL page 5: the card dialogs (owl/BOOT.md stage 3).  PopPol is the guide (decision 40).
+//   command 1  a blank card (no OWL header): Format, or Start without card
+//   command 2  a card whose header is damaged: Repair (the checksum again, nothing else touched), Format, or Start
+//              without card
+// After a format: ACT_PAGE to the profile page.  Otherwise ACT_RESTART: the boot page mounts the card again.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../lib/ui.owsc";
+include "../lib/cardfmt.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    let f: u8 = 0;
+    os.screen = S_SETUP;
+    if os.ov_cmd == 1 {
+        f = blank_card();
+    } else {
+        f = bad_header();
+    }
+    mmio_write(PPU_CTRL, 0);
+    if f != 0 {
+        os.ov_arg = PG_PROFILE;
+        os.ov_cmd = 1;
+        return ACT_PAGE;
+    }
+    return ACT_RESTART;
+}
+
+fn step(title: *u8) {
+    page_frame(title);
+    os.notice = 0;
+}
+
+// ---- the card dialogs ---------------------------------------------------------------------------------------------------
+fn blank_card() -> u8 {
+    step("Memory card");
+    guide("This memory card is blank, or it was", "made for something else.");
+    print(6, 8, "To use it with OWL I must format it,");
+    print(6, 9, "and that erases everything on it.");
+    print(8, 12, "Format the card");
+    print(8, 13, "Start without card");
+    let k: u8 = choose(6, 12, 2, 1);
+    if k == 0 {
+        return format();
+    }
+    os.skip_card = 1;
+    return 0;
+}
+
+fn bad_header() -> u8 {
+    step("Memory card");
+    guide("The header of this memory card is damaged", "(its checksum is wrong).");
+    print(6, 8, "Repair fixes the checksum and keeps");
+    print(6, 9, "everything else as it is.");
+    print(8, 12, "Repair the header");
+    print(8, 13, "Format the card (erases it)");
+    print(8, 14, "Start without card");
+    let k: u8 = choose(6, 12, 3, 0);
+    if k == 0 {
+        card_xfer(0, 1, 0, 0, &buf[0] as u16, 64);
+        let f: u16 = fl16(&buf[0], $3E);
+        buf[$3E] = f as u8;
+        buf[$3F] = (f >> 8) as u8;
+        card_xfer(1, 1, 0, $3E, &buf[$3E] as u16, 2);
+        card_xfer(0, 1, 0, $3E, &buf[$100] as u16, 2);
+        if buf[$100] != buf[$3E] || buf[$101] != buf[$3F] {
+            refused();
+        }
+    } else if k == 1 {
+        return format();
+    } else {
+        os.skip_card = 1;
+    }
+    return 0;
+}
+
+// size in banks: write a mark at the start of banks 1, 2, 4...; past the end reads $FF and takes nothing
+fn card_banks() -> u8 {
+    let n: u8 = 1;
+    buf[$200] = $77;
+    while n < 128 {
+        card_xfer(1, 1, n, 0, &buf[$200] as u16, 1);
+        buf[$201] = 0;
+        card_xfer(0, 1, n, 0, &buf[$201] as u16, 1);
+        if buf[$201] != $77 {
+            return n;
+        }
+        n = n << 1;
+    }
+    return n;
+}
+
+// OWL's format: the card header (OWCD, kind 2, chip $85, the size, a serial from the clock), one profile box of one
+// bank at bank 1, the rest of the card left as it was (the boxes say what is in use).  Returns 1 when it took.
+fn format() -> u8 {
+    step("Memory card");
+    guide("Formatting...", "");
+    let banks: u8 = card_banks();
+    mem_fill(&buf[0] as u16, 256, 0);
+    let nm: *u8 = "OWCD";
+    for i in 0..4 {
+        buf[i] = nm[i];
+    }
+    buf[5] = 2;
+    buf[6] = $85;
+    buf[8] = banks;
+    buf[$0B] = 3;
+    buf[$0C] = rtc(0) ^ os.frames;
+    buf[$0D] = rtc(2) ^ rtc(7);
+    buf[$0E] = rtc(4);
+    buf[$0F] = rtc(8);
+    nm = "OQ 85 CARD      ";
+    for i in 0..16 {
+        buf[$10 + i] = nm[i];
+    }
+    let f: u16 = fl16(&buf[0], $3E);
+    buf[$3E] = f as u8;
+    buf[$3F] = (f >> 8) as u8;
+    if banks < 2 {
+        refused();
+        return 0;
+    }
+    box_entry($40, 1);
+    card_xfer(1, 1, 0, 0, &buf[0] as u16, 256);
+    card_xfer(0, 1, 0, 0, &buf[$100] as u16, 64);
+    for i in 0..64 {
+        if buf[$100 + i] != buf[i] {
+            refused();
+            return 0;
+        }
+        os.hdr[i] = buf[i];
+    }
+    ctx.src = 1;
+    ctx.bank = 1;
+    os.box = 0;
+    os.banks = banks;
+    os.card = C_NOPROFILE;
+    return 1;
+}

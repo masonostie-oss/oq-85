@@ -1,0 +1,63 @@
+// The OWL card ABI: what the system ROM's card routines (jump table 7-10, owl/sysrom/sysext.owsc) and OWL agree on.
+// Shared by the system ROM and OWL: constants and struct types only, plus two structs at fixed OS-RAM addresses.
+//
+// The profile box: an owner's box on a memory card (box table entry type 1, OWL_BOX_PROFILE).  Its first bank holds,
+// at these offsets (all inside its first 8 KB page):
+//   $0000 the profile header (256 bytes, below)
+//   $0100 the Tray: 16 entries of 4 bytes (kind, app, item low, item high); kind 0 = empty
+//   $0140 resume-record keys: 16 x 4 bytes (author low, author high, number low, number high); all 0 = free
+//   $0180 resume-record ages: 16 bytes (the header's place clock when each was last written; the oldest is reused)
+//   $0200 resume records: 16 x 32 bytes, written and read only through save_place / load_place
+//   $0400 saved bundles: 8 x 80 bytes (name 12, count 1, 3 spare, 16 Tray entries of 4)
+//   $0800 the diary: a ring of 256 events of 8 bytes (verb, app, item low, item high, month, day, hour, minute)
+
+const PF_MAGIC = $00;       // "OWLP"
+const PF_VER = $04;         // 0
+const PF_FLAGS = $05;       // [0] diary paused  [1] PopPol off  [2] PopPol talk sound off
+const PF_COLOUR = $06;      // 0-7, one of the eight profile colours
+const PF_CHATTY = $07;      // PopPol chattiness 0 quiet, 1 normal, 2 chatty
+const PF_NAME = $08;        // 16 bytes, ASCII $20-$5F, space padded
+const PF_OWNER = $18;       // owner ID (2), from the card serial
+const PF_BOOTS = $1A;       // boots with this card (2)
+const PF_DHEAD = $1C;       // the diary's next slot (0-255)
+const PF_DCOUNT = $1D;      // events in the diary (2, at most 256)
+const PF_PCLK = $1F;        // the resume records' clock
+const PF_HDR_LEN = $20;     // the part of the header OWL reads and writes
+
+const PF_TRAY = $0100;
+const PF_PKEYS = $0140;
+const PF_PAGES = $0180;
+const PF_PLACES = $0200;
+const PF_BUNDLES = $0400;
+const PF_DIARY = $0800;
+const TRAY_MAX = 16;
+const PLACE_MAX = 16;
+const PLACE_LEN = 32;
+const BUNDLE_MAX = 8;
+const BUNDLE_LEN = 80;
+const DIARY_MAX = 256;
+
+const OWL_BOX_PROFILE = 1;  // box table type of an owner's profile box
+
+// diary verbs
+const V_BOOT = 1;           // the machine started with this card (item = boot count)
+const V_OPEN = 2;           // an OWL app opened (app = its launcher slot)
+const V_START = 3;          // a program started (app = $80 + source; item = its program number)
+const V_BACK = 4;           // a program returned to OWL
+const V_SETUP = 5;          // setup finished
+const V_TRAY = 6;           // something went into the Tray
+const V_BUNDLE = 7;         // the Tray was saved as a bundle (item = bundle number)
+const V_SETTING = 8;        // a setting changed
+const V_SCORE = 9;          // a game reported a score (item = the score)
+
+// The card context OWL sets for the system ROM once a profile box is mounted (OS RAM $0260-$026F).  The system ROM's
+// place and diary routines work only while ok is 1.  key is the app now running: OWL writes it before it starts one.
+struct CardCtx { ok: u8, src: u8, bank: u8, flags: u8, key: u8[4], _r: u8[8] }
+const CTX_DIARY_ON = 1;     // flags bit 0: the diary is on (not paused)
+
+// A card transfer (card_io, jump table 10): op 0 reads the card into RAM, 1 writes RAM to the card.  off is inside the
+// bank (0-$3FFF); a transfer may cross from page 0 into page 1 of the bank.  RAM only: never a ROM address.
+struct CardReq { op: u8, src: u8, bank: u8, _r: u8, off: u16, ram: u16, len: u16 }
+
+const CTX_AT = $0260;
+const REQ_AT = $0270;

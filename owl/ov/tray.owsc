@@ -1,0 +1,152 @@
+// OWL page 9: the Tray (decision 40, owl-vision "OWL keeps your place").  The Tray is one list for the whole system,
+// kept on the card (16 entries): things you put there to come back to.  Hold the OWL button anywhere in OWL for it.
+//   command 1  the quick tray: PopPol's line at the top (the Ask strip: what you were doing; Select asks more), the
+//              entries; A opens one, X takes one out, Start saves the Tray as a bundle (Spaces), L empties it
+//   command 3  add launcher icon ov_arg to the Tray, no screen (R in the launcher)
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/tray.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    if os.ov_cmd == 3 {
+        tray_add(T_ICON, os.ov_arg, 0);
+        return ACT_LAUNCHER;
+    }
+    os.screen = S_TRAY;
+    let a: u8 = tray();
+    mmio_write(PPU_CTRL, 0);
+    return a;
+}
+
+fn draw() {
+    page_frame("Tray");
+    poppol_at(16, 30, 0);
+    fill_row(4, 0);
+    if os.pp_on == 0 {
+        print(6, 4, "Your Tray. (PopPol is off.)");
+    } else if ctx.ok == 0 {
+        print(6, 4, "As a guest, your Tray goes when you turn off.");
+    } else if (ctx.flags & CTX_DIARY_ON) == 0 || diary_count() == 0 {
+        print(6, 4, "Here's your Tray. Select: ask me.");
+    } else {
+        // the Ask strip: the last thing done that was not turning on
+        let n: u8 = 0;
+        diary_event(0);
+        while ev[0] == V_BOOT && n < 8 && (n as u16) + 1 < (dhead[1] as u16 | ((dhead[2] as u16) << 8)) {
+            n += 1;
+            diary_event(n);
+        }
+        let c: u8 = print(6, 4, "Last: ");
+        c = print_when(c, 4);
+        print_event(c + 2, 4);
+        print(6, 5, "Select: ask me more.");
+    }
+    let cnt: u8 = tray_count();
+    if cnt == 0 {
+        print(8, 8, "The Tray is empty. Press R on an icon");
+        print(8, 9, "or a diary line to put it here.");
+    }
+    for i in 0..cnt {
+        entry_name(8, 8 + i, os.tray[i << 2], os.tray[(i << 2) + 1]);
+    }
+    print(1, 23, "A: open  X: take out  Start: bundle  L: empty");
+}
+
+fn tray() -> u8 {
+    let sel: u8 = 0;
+    let k: u8 = 0;
+    let k2: u8 = 0;
+    draw();
+    settle_pad();
+    loop {
+        let n: u8 = tray_count();
+        if n != 0 {
+            if sel >= n {
+                sel = n - 1;
+            }
+            put_tile(6, 8 + sel, '>' - 32);
+        }
+        wait_vblank();
+        k = pressed();
+        k2 = pressed2();
+        if (k | k2) == 0 {
+            continue;
+        }
+        if n != 0 {
+            put_tile(6, 8 + sel, 0);
+        }
+        if (k & P_B) != 0 || (k2 & P2_OWL) != 0 {
+            return ACT_LAUNCHER;
+        }
+        if (k & P_UP) != 0 && sel > 0 {
+            sel -= 1;
+        }
+        if (k & P_DOWN) != 0 && sel + 1 < n {
+            sel += 1;
+        }
+        if (k & P_SELECT) != 0 {
+            os.ov_arg = PG_ASK;
+            os.ov_cmd = 1;
+            return ACT_PAGE;
+        }
+        if (k & P_A) != 0 && n != 0 {
+            return open_entry(os.tray[sel << 2], os.tray[(sel << 2) + 1]);
+        }
+        if (k2 & P2_X) != 0 && n != 0 {
+            tray_remove(sel);
+            draw();
+        }
+        if (k2 & P2_L) != 0 && n != 0 {
+            for i in 0..64 {
+                os.tray[i] = 0;
+            }
+            tray_save();
+            draw();
+        }
+        if (k & P_START) != 0 && n != 0 && ctx.ok != 0 {
+            save_bundle();
+            return ACT_LAUNCHER;
+        }
+    }
+    return ACT_LAUNCHER;
+}
+
+// the Tray as a bundle in the first free of the 8 (all taken: the last one goes), named by the date and time
+fn save_bundle() {
+    let at: u8 = BUNDLE_MAX - 1;
+    for i in 0..BUNDLE_MAX {
+        let b: u8 = BUNDLE_MAX - 1 - i;
+        prof_read(PF_BUNDLES + (b as u16) * BUNDLE_LEN + 12, &buf[0] as u16, 1);
+        if buf[0] == 0 {
+            at = b;
+        }
+    }
+    mem_fill(&buf[0] as u16, BUNDLE_LEN, 0);
+    // the name: "MM-DD HH:MM"
+    let m: u8 = rtc(8);
+    let d: u8 = rtc(7);
+    let h: u8 = rtc(4);
+    let mi: u8 = rtc(2);
+    buf[0] = '0' + m / 10;
+    buf[1] = '0' + m % 10;
+    buf[2] = '-';
+    buf[3] = '0' + d / 10;
+    buf[4] = '0' + d % 10;
+    buf[5] = ' ';
+    buf[6] = '0' + h / 10;
+    buf[7] = '0' + h % 10;
+    buf[8] = ':';
+    buf[9] = '0' + mi / 10;
+    buf[10] = '0' + mi % 10;
+    buf[11] = ' ';
+    buf[12] = tray_count();
+    for i in 0..64 {
+        buf[16 + i] = os.tray[i];
+    }
+    prof_write(PF_BUNDLES + (at as u16) * BUNDLE_LEN, &buf[0] as u16, BUNDLE_LEN);
+    log(V_BUNDLE, 0, at as u16);
+    os.msg = L_BUNDLE_SAVED;
+}

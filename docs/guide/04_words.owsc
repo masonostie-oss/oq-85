@@ -1,0 +1,32 @@
+// words on the screen with the system ROM's font
+extern fn font_load(page: u8 in r4) @ $C020;    // jump table entry 3: the font into tiles 0-63 at page*256
+
+fn put_tile(col: u8, row: u8, tile: u8) {
+    poke($7000 + (row as u16) * 64 + col, tile);
+}
+
+// the font's tiles are the characters $20-$5F in order, so tile = character - 32
+fn print(col: u8, row: u8, s: *u8) {
+    let i: u8 = 0;
+    while s[i] != 0 {
+        put_tile(col + i, row, s[i] - 32);
+        i += 1;
+    }
+}
+
+fn main() {
+    mmio_write(PPU_TILE_HI, $40);
+    mmio_write(PPU_MAP_HI, $70);
+    mmio_write(PPU_OAM_HI, $78);
+    font_load($40);
+    for i: u16 in 0..2048 {
+        poke($7000 + i, 0);                     // the whole map: tile 0, the space
+    }
+    poke($8010, $01);                           // colour 0: dark blue
+    poke($8011, $3F);                           // colour 1: white
+    print(10, 10, "HELLO FROM OWSC!");
+    print(10, 12, "SCORE: 0");
+    mmio_write(PPU_CTRL, $84);
+    loop {
+    }
+}

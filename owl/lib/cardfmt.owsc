@@ -1,0 +1,26 @@
+// Card helpers shared by the profile and card pages (owl/ov/profile.owsc, card.owsc).  Needs owl/lib/ui.owsc first.
+
+// box table entry at buf[e]: the profile box, one bank from `bank`
+fn box_entry(e: u8, bank: u8) {
+    buf[e] = bank;
+    buf[e + 1] = 0;
+    buf[e + 2] = 1;
+    buf[e + 3] = 0;
+    let s: *u8 = "PROFILE ";
+    for i in 0..8 {
+        buf[e + 4 + i] = s[i];
+    }
+    buf[e + 12] = buf[$0C];
+    buf[e + 13] = buf[$0D];
+    buf[e + 14] = 2;
+    buf[e + 15] = OWL_BOX_PROFILE;
+}
+
+// the card would not take a write (write-protected, or worn out)
+fn refused() {
+    step("Memory card");
+    guide("The card would not take it. Is its", "write-protect switch on?");
+    print(6, 9, "You can play as a guest for now.");
+    os.skip_card = 1;
+    go_on(14);
+}

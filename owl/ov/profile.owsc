@@ -1,0 +1,270 @@
+// OWL page 4: the profile part of setup.  PopPol is the guide (decision 40).
+//   command 1  a name (on-screen keyboard), a colour, PopPol on or off; written to the card's profile box (made first
+//              when the card has none: one bank after the last box)
+// It ends with ACT_RESTART: the boot page mounts the card again and decides what comes next.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../lib/ui.owsc";
+include "../lib/cardfmt.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_SETUP;
+    profile_part();
+    mmio_write(PPU_CTRL, 0);
+    return ACT_RESTART;
+}
+
+let name: u8[17] @ $0A08;
+
+fn step(title: *u8) {
+    page_frame(title);
+    os.notice = 0;
+}
+
+// ---- the profile part ------------------------------------------------------------------------------------------------------
+fn profile_part() {
+    if os.box == 255 && make_box() == 0 {
+        return;
+    }
+    step("Setup: your profile");
+    guide("This memory card will keep your places,", "your Tray and your diary. What's your name?");
+    keyboard();
+
+    step("Setup: your colour");
+    guide("Pick a colour for your profile.", "");
+    let col: u8 = colours();
+
+    step("Setup: PopPol");
+    guide("I can pop up with tips and answers.", "You can turn me off in Settings any time.");
+    print(8, 9, "Keep PopPol on");
+    print(8, 10, "Turn PopPol off");
+    let off: u8 = choose(6, 9, 2, 0);
+
+    // the profile: header, an empty Tray, no places, no bundles, an empty diary
+    mem_fill(&buf[0] as u16, 1024, 0);
+    prof_write(0, &buf[0] as u16, 1024);
+    prof_write($400, &buf[0] as u16, 1024);
+    for i in 0..32 {
+        os.prof[i] = 0;
+    }
+    os.prof[0] = 'O';
+    os.prof[1] = 'W';
+    os.prof[2] = 'L';
+    os.prof[3] = 'P';
+    if off == 1 {
+        os.prof[PF_FLAGS] = 2;
+    }
+    os.prof[PF_COLOUR] = col;
+    os.prof[PF_CHATTY] = 1;
+    for i in 0..16 {
+        os.prof[PF_NAME + i] = name[i];
+    }
+    os.prof[PF_OWNER] = os.hdr[$0C];
+    os.prof[PF_OWNER + 1] = os.hdr[$0D];
+    prof_write(0, &os.prof[0] as u16, PF_HDR_LEN);
+    prof_read(0, &buf[0] as u16, 4);
+    if buf[0] != 'O' || buf[3] != 'P' {
+        refused();
+        return;
+    }
+    ctx.ok = 1;
+    ctx_flags();
+    log(V_SETUP, 0, 0);
+
+    step("Setup: done");
+    guide("All set,", "");
+    let n: u8 = 16;
+    while n > 1 && name[n - 1] == ' ' {
+        n -= 1;
+    }
+    for i in 0..n {
+        put_tile(15 + i, 4, name[i] - 32);
+    }
+    put_tile(15 + n, 4, '!' - 32);
+    done_words();
+}
+
+fn name_draw(n: u8) {
+    fill_row(9, 0);
+    for i in 0..16 {
+        if i < n {
+            put_tile(17 + i, 9, name[i] - 32);
+        } else {
+            put_tile(17 + i, 9, '_' - 32);
+        }
+    }
+}
+
+// an on-screen keyboard: four rows of ten, then DEL and OK.  A types, B deletes, Start is OK.
+fn keyboard() {
+    let n: u8 = 0;
+    let x: u8 = 0;
+    let y: u8 = 0;
+    let k: u8 = 0;
+    let keys_t: *u8 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -.'";
+    for i in 0..16 {
+        name[i] = ' ';
+    }
+    name[16] = 0;
+    for r in 0..4 {
+        for c in 0..10 {
+            put_tile(12 + c * 3, 12 + r * 2, keys_t[r * 10 + c] - 32);
+        }
+    }
+    print(14, 20, "Del");
+    print(29, 20, "OK");
+    print_mid(23, "A: type  B: delete  Start: done");
+    name_draw(0);
+    settle_pad();
+    loop {
+        // the cursor: brackets round the key
+        let kx: u8 = 11 + x * 3;
+        let ky: u8 = 12 + y * 2;
+        if y == 4 {
+            kx = 13 + (x / 5) * 15;
+        }
+        put_tile(kx, ky, '[' - 32);
+        if y == 4 {
+            put_tile(kx + 4, ky, ']' - 32);
+        } else {
+            put_tile(kx + 2, ky, ']' - 32);
+        }
+        wait_vblank();
+        k = pressed();
+        if k == 0 {
+            continue;
+        }
+        put_tile(kx, ky, 0);
+        if y == 4 {
+            put_tile(kx + 4, ky, 0);
+        } else {
+            put_tile(kx + 2, ky, 0);
+        }
+        if (k & P_RIGHT) != 0 {
+            x += 1;
+            if y == 4 {
+                x += 4;
+            }
+            if x > 9 {
+                x = 0;
+            }
+        }
+        if (k & P_LEFT) != 0 {
+            if y == 4 {
+                x += 5;
+            } else {
+                x += 9;
+            }
+            if x > 9 {
+                x -= 10;
+            }
+        }
+        if (k & P_DOWN) != 0 {
+            y += 1;
+            if y > 4 {
+                y = 0;
+            }
+        }
+        if (k & P_UP) != 0 {
+            if y == 0 {
+                y = 4;
+            } else {
+                y -= 1;
+            }
+        }
+        if y == 4 {
+            x = (x / 5) * 5;
+        }
+        let del: u8 = (k & P_B) != 0;
+        let done: u8 = (k & P_START) != 0;
+        if (k & P_A) != 0 {
+            if y < 4 && n < 16 {
+                name[n] = keys_t[y * 10 + x];
+                n += 1;
+            } else if y == 4 && x == 0 {
+                del = 1;
+            } else if y == 4 {
+                done = 1;
+            }
+        }
+        if del != 0 && n > 0 {
+            n -= 1;
+            name[n] = ' ';
+        }
+        name_draw(n);
+        if done != 0 {
+            while n > 0 && name[n - 1] == ' ' {
+                n -= 1;
+            }
+            if n != 0 {
+                return;
+            }
+            print_mid(7, "A name needs one letter at least.");
+        }
+    }
+}
+
+// eight swatches; left and right pick, A takes it
+fn colours() -> u8 {
+    let c: u8 = 0;
+    let k: u8 = 0;
+    for i in 0..8 {
+        put_tile(13 + i * 3, 10, swatch_t[i]);
+        put_tile(14 + i * 3, 10, swatch_t[i]);
+    }
+    print_mid(16, "Left/right: pick  A: take it");
+    settle_pad();
+    loop {
+        put_tile(13 + c * 3, 12, '^' - 32);
+        put_tile(14 + c * 3, 12, '^' - 32);
+        wait_vblank();
+        k = pressed();
+        if k != 0 {
+            put_tile(13 + c * 3, 12, 0);
+            put_tile(14 + c * 3, 12, 0);
+        }
+        if (k & P_RIGHT) != 0 {
+            c = (c + 1) & 7;
+        }
+        if (k & P_LEFT) != 0 {
+            c = (c + 7) & 7;
+        }
+        if (k & P_A) != 0 {
+            return c;
+        }
+    }
+    return 0;
+}
+
+// a formatted card with no profile box: one bank after the last box (the card must have room)
+fn make_box() -> u8 {
+    let free: u8 = 255;
+    let next: u16 = 1;
+    card_xfer(0, 1, 0, 0, &buf[0] as u16, 256);
+    for i in 0..8 {
+        let e: u8 = $40 + (i << 4);
+        let end: u16 = buf[e] as u16 + buf[e + 2] as u16;
+        if (buf[e + 14] & 2) != 0 {
+            if end > next {
+                next = end;
+            }
+        } else if free == 255 {
+            free = i;
+        }
+    }
+    if free == 255 || next >= os.banks {
+        step("Setup: memory card");
+        guide("Your memory card has no room left", "for a profile. You can play as a guest.");
+        os.skip_card = 1;
+        go_on(14);
+        return 0;
+    }
+    let w: u8 = $40 + (free << 4);
+    box_entry(w, next as u8);
+    card_xfer(1, 1, 0, w as u16, &buf[w] as u16, 16);
+    ctx.src = 1;
+    ctx.bank = next as u8;
+    os.box = free;
+    return 1;
+}

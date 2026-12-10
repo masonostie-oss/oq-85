@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""OWL's generated assets for the thin slice (board ROM): the art (the OWL mark, the word OWL, the eight launcher icons
-and the cursor corners, as 4-bit tiles that follow the system ROM's font in the tile table), the palette and its fade
-steps, the start-up chime, and the screen text.
+"""OWL's generated art (board ROM): the OWL mark, the word OWL, the eight launcher icons, the cursor corners, PopPol
+(2 x 2 sprite tiles, eyes open and shut) and the eight profile colour swatches, as 4-bit tiles that follow the system
+ROM's font in the tile table; the palette and its fade steps; the start-up chime.
 
 The system ROM's font_load (jump table 3) puts tiles 0-63 (the font, ASCII $20-$5F, colour 1 on colour 0) and tile 64
 (the bar) at the start of the table; this art starts at tile 65.  A tile that is all colour 0 is tile 0 (the space).
 
   python3 tools/gen_owl_art.py [--png sheet.png]
 
-Writes owl/gen/owl_tiles.bin (the tiles, 32 bytes each) and owl/gen/owl_art.owsc (tile ids, layouts, palette, chime,
-text for the OWL program).  Both are generated (not committed); tools/build_owl.py runs this first.
+Writes owl/gen/owl_tiles.bin (the tiles, 32 bytes each; page 1 of the OWL image) and owl/gen/owl_art.owsc (tile ids,
+layouts, palette, chime).  Both are generated (not committed); tools/build_owl.py runs this first.
 
-Why the text is here and not in owl/owl.owsc: OWSC has no string pointers (a data table cannot hold the address of
-another), so every message goes into a few <= 256-byte tables and is named by a number (docs/OWSC_1_0_NOTES.md).
+OWL v1's screen text is no longer here: it is OWSC string literals in owl/owl.owsc and owl/ov/<page>.owsc (OWSC 1.0).
 """
 from __future__ import annotations
 
@@ -278,45 +277,35 @@ def chime() -> list[tuple[int, int, int]]:
     return sorted(ev, key=lambda e: e[0])
 
 
-# ---- the screen text ----------------------------------------------------------------------------------------------
-# launcher order (picks of 2026-12-09, Bible A1-A3): top row Work, bottom row Play and System; it never reorders; the 8th icon is Spaces (Mason, 2026-12-09)
-LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "SPACES", "SETTINGS"]
-TEXT = [("M_OSTIE", "OSTIE WORKS"),
-        ("M_SETUP1", "FIRST-RUN SETUP COMES IN A LATER STAGE."),
-        ("M_SETUP2", "THE CLOCK CHIP HOLDS NO SETTINGS YET."),
-        ("M_CARD1", "THE CARD IS BLANK OR ITS HEADER IS BAD."),
-        ("M_CARD2", "REPAIR AND FORMAT COME IN A LATER STAGE."),
-        ("M_SYS1", "THE SYSTEM SCREEN COMES IN A LATER STAGE."),
-        ("M_SYS2", "START AND SELECT WERE HELD AT POWER-ON."),
-        ("M_GO_ON", "PRESS A TO GO ON."),
-        ("M_LATER", "COMES IN A LATER STAGE."),
-        ("M_REFUSED", "THAT PROGRAM CANNOT START."),
-        ("M_OWL", "OWL"),
-        ("M_NOCARD", "NO CARD"),
-        ("M_CARDOK", "CARD READY"),
-        ("M_CARDBAD", "CARD NOT READY"),
-        ("M_GAMECARD", "GAME IN SLOT"),
-        ("M_HINT", "ARROWS: MOVE    A: OPEN"),
-        ("M_HINTCART", "START: PLAY THE CART"),
-        ("M_PLAYING", "STARTING..."),
-        ] + [(f"M_L{i}", t) for i, t in enumerate(LABELS)]
+# ---- PopPol and the profile colours -----------------------------------------------------------------------------
+def poppol(blink: bool = False) -> Canvas:
+    """PopPol, OWL's helper (decision 40): a small round bird, 16 x 16 pixels (2 x 2 sprite tiles); blink = eyes shut."""
+    c = Canvas(16, 16)
+    c.disc(8, 9, 6.5, LBLUE)                              # body
+    c.tri([(3, 3), (6, 4), (4, 7)], LBLUE)                # tufts
+    c.tri([(13, 3), (10, 4), (12, 7)], LBLUE)
+    c.ellipse(8, 12, 4, 2.5, CREAM)                       # belly
+    for ex in (5, 11):
+        if blink:
+            c.rect(ex - 1, 8, ex + 1, 8, BG)
+        else:
+            c.disc(ex, 8, 2, WHITE)
+            c.put(ex, 8, BG)
+            c.put(ex, 9, BG)
+    c.tri([(7, 10), (9, 10), (8, 12)], ORANGE)            # beak
+    c.rect(5, 15, 6, 15, ORANGE)                          # feet
+    c.rect(10, 15, 11, 15, ORANGE)
+    return c
 
 
-def text_tables():
-    """Packs the messages into tables of up to 256 bytes (each text ends with 0).  Returns (tables, rows) where rows
-    are (name, text, table, offset)."""
-    tables, rows = [bytearray()], []
-    for name, t in TEXT:
-        b = t.encode("ascii") + b"\0"
-        assert all(0x20 <= c < 0x60 for c in b[:-1]), f"{name}: the system font has ASCII $20-$5F only"
-        if len(tables[-1]) + len(b) > 256:
-            tables.append(bytearray())
-        rows.append((name, t, len(tables) - 1, len(tables[-1])))
-        tables[-1] += b
-    assert len(tables) <= 3, "owl.owsc's say() reads three tables"
-    while len(tables) < 3:
-        tables.append(bytearray(b"\0"))
-    return tables, rows
+# the eight profile colours (setup and Settings), as palette entries
+PROFILE_COLOURS = [ACCENT, ORANGE, RED, GREEN, LBLUE, BLUE, CREAM, MGREY]
+
+
+def swatch(col: int) -> Canvas:
+    c = Canvas(8, 8)
+    c.rect(1, 1, 6, 6, col)
+    return c
 
 
 def build():
@@ -325,12 +314,14 @@ def build():
     word = t.cut(wordmark())
     ic = [t.cut(c) for c in icons()]
     co = [t.cut(c)[0] for c in corners()]
+    pp = t.cut(poppol()) + t.cut(poppol(True))
+    sw = [t.cut(swatch(c))[0] for c in PROFILE_COLOURS]
     n = len(t.t)
     assert FIRST + n <= 256, f"{FIRST + n} tiles: over 256"
-    return t, logo, word, ic, co
+    return t, logo, word, ic, co, pp, sw
 
 
-def owsc_text(t, logo, word, ic, co) -> str:
+def owsc_text(t, logo, word, ic, co, pp, sw) -> str:
     def data(name, vals):
         return f"data {name} = [{', '.join(str(v) for v in vals)}];"
     lines = ["// GENERATED by tools/gen_owl_art.py - do not edit.  OWL's art: tile ids, layouts, palette.",
@@ -353,15 +344,10 @@ def owsc_text(t, logo, word, ic, co) -> str:
              data("bg_fade", [fade(LAUNCHER_BG, k) for k in range(4)]),
              "// the chime: frame, PSG register (offset from $8000), value; ends with frame 255",
              data("chime", [v for e in chime() for v in e] + [255]),
-             "// the text: say(col, row, M_...) reads table msg_tab[id] from msg_off[id]; msg_len[id] is its length"]
-    tables, rows = text_tables()
-    for i, tb in enumerate(tables):
-        lines.append(data(f"msg{i}", list(tb)))
-    lines.append(data("msg_tab", [r[2] for r in rows]))
-    lines.append(data("msg_off", [r[3] for r in rows]))
-    lines.append(data("msg_len", [len(r[1]) for r in rows]))
-    lines += [f"const {n} = {i};          // {t}" for i, (n, t, _, _) in enumerate(rows)]
-    lines.append(f"const M_LABEL0 = {[r[0] for r in rows].index('M_L0')};")
+             "// PopPol: 2 x 2 sprite tiles (top left, top right, bottom left, bottom right), then the same with eyes shut",
+             data("poppol_t", pp),
+             "// the eight profile colours: a swatch tile each",
+             data("swatch_t", sw)]
     return "\n".join(lines) + "\n"
 
 
@@ -382,10 +368,10 @@ def sheet_png(path, t):
 
 
 def main():
-    t, logo, word, ic, co = build()
+    t, logo, word, ic, co, pp, sw = build()
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "owl_tiles.bin").write_bytes(t.bytes())
-    (OUT / "owl_art.owsc").write_text(owsc_text(t, logo, word, ic, co))
+    (OUT / "owl_art.owsc").write_text(owsc_text(t, logo, word, ic, co, pp, sw))
     if "--png" in sys.argv:
         sheet_png(sys.argv[sys.argv.index("--png") + 1], t)
     print(f"owl art: {len(t.t)} tiles ({FIRST}-{FIRST + len(t.t) - 1}), {len(t.t) * 32} bytes -> owl/gen/")

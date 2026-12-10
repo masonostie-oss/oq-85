@@ -1,4 +1,6 @@
-# OWSC 1.0 reference (compiler `lang/owsc.py`, 2026-12-09)
+# OWSC 1.0 reference (compiler `lang/owsc.py`, 2026-12-09; `--library` and `--prune` added 2026-12-10)
+
+New to OWSC? Start with the beginner's guide, `docs/OWSC_GUIDE.md`.
 
 OWSC (Ostie Works Script Code) is the small language that compiles to OWFC assembly for the OQ 85. **Version 1.0
 froze the grammar on 2026-12-09 (decision 44, master plan gate B):** from here on, a program that compiles keeps
@@ -172,6 +174,8 @@ directly or through others** (the compiler says so). `--map` lists every frame. 
 | `--base $8100` | where the code starts (default `$C000`) |
 | `--ram-base $0E00` | where automatic arrays start (default `$0200`; programs OWL starts use `$0E00`, OWL `$0300`) |
 | `--program` | leave out the reset vector at `$FFFE`: the body of an `.owp` program |
+| `--library` | no start code and no vector: functions only, entered by their labels; placed functions (`fn f() in lo..hi`) come first, so one placed function starts at the base address. Top-level statements, a global's `= value` included, are an error (give globals their values in a function). OWL's pages and the system ROM's card routines are libraries |
+| `--prune` | leave out every function nothing reaches (from the start code, `main` and the placed functions), and the strings and data tables only those used; a program can include a big shared file and pay only for what it calls. OWL builds with it |
 | `--zp LO-HI`, `--params LO-HI` | the zero-page areas (above) |
 | `--map map.json` | the symbol map: variables and their types, arrays with address, length and size, tables, structs with field offsets, functions, frames |
 

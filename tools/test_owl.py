@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""OWL in board ROM, the thin slice (owl/owl.owsc, tools/build_owl.py): gate A of the master plan, "the board boots past
-E4 into the launcher, on the emulator and the RTL".
+"""OWL 85 v1 (owl/owl.owsc, owl/ov/<page>.owsc, tools/build_owl.py) and the system ROM 0.3 card routines: gate C of
+the master plan, "OWL 85 v1 on the emulator and the RTL".
 
-  python3 tools/test_owl.py           (about 8 minutes; the RTL part needs Verilator)
+  python3 tools/test_owl.py           (about 12 minutes on the Python emulator; the RTL part needs Verilator)
   python3 tools/test_owl.py --quick   the emulator part only
+  (when emu/oq85_fast.py and its built core are there, the emulator part uses it and takes about a minute)
 
-1. the images: board ROM layout (OWL banks 0-1, Ten 85 banks 2-3), both .owp files' headers and checksums, OWL fits
-   its window and copies its art from slot A, the system ROM's sys_launch (jump table 6)
-2. the logo and chime (setup done): the mark, the word, OSTIE WORKS, the fade, the four chime notes then the chord, two
-   seconds; a button skips it; settings can turn the logo and the chime off
-3. the boot decision: setup not done, a bad side card, Start+Select held, A held with a cart, a Pocket with only a game
-4. the launcher: status bar (card, clock), eight icons in the settled order with their names, the cursor, moving it,
-   an icon that comes later, Arcade starts Ten 85 from board ROM, Start plays the cart and its return lands back in the
-   launcher on the same icon, a program the system ROM refuses
-5. RTL = emulator cycle for cycle: power-on, the launcher, A on Arcade, Ten 85 starting
+1. the images: board ROM layout (OWL banks 0-5, Ten 85 banks 6-7), the .owp headers and checksums, the core fits slot A,
+   every page starts with ov_main at $A000 and fits its 8 KB, arrays in OS RAM
+2. the system ROM's card routines (jump table 7-10): save_place / load_place by key, the oldest record reused,
+   diary_log's ring, card_io, the mapper put back, nothing without a profile
+3. first-run setup on a new machine: logo and chime, PopPol's hello, the button check, the date and time, the clock
+   style, the profile part (name, colour, PopPol), what lands in the clock chip and on the card, then the launcher
+4. the boot decision: a blank card (Format), a damaged header (Repair), no card (guest), Start+Select (System), OWL
+   held (safe start), A held with a cart, a Pocket with only a game
+5. the launcher and its pages with a ready card: the status bar, PopPol, R puts an icon in the Tray, holding OWL opens
+   the Tray, Start there saves a bundle, Select asks PopPol, Spaces lists the diary, Settings changes and saves,
+   Utilities opens the System screen and its tests, Arcade starts Ten 85, Start plays the cart and its return lands
+   back in the launcher; the place across a power-off (the launcher's cursor, the page that was open, B held skips it)
+6. RTL = emulator cycle for cycle: power-on with a ready card (the boot counted on the card, the diary written, the
+   launcher's place read), the launcher, A on Arcade, Ten 85 starting
 Exit code 0 = all pass."""
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 for _p in ("tools", "emu", "asm"):
     sys.path.insert(0, str(ROOT / _p))
 import build_owl      # noqa: E402
+import build_sysrom   # noqa: E402
 import oq85_boards as OB  # noqa: E402
 import oq85_emu       # noqa: E402
 import owfc           # noqa: E402
@@ -34,16 +41,25 @@ QUICK = "--quick" in sys.argv
 OUT = ROOT / "build" / "owl_test"
 fails = 0
 
+try:
+    import oq85_fast
+    FAST = oq85_fast.available() and "--python" not in sys.argv
+except ImportError:
+    FAST = False
+
 INFO = build_owl.build(OUT)
 SYSROM = (OUT / "sysrom.bin").read_bytes()
 BROM = (OUT / "board_rom.bin").read_bytes()
-L = INFO["labels"]
 
 OW = 0x300
-D_BACK, D_CART_NOW, D_SYSTEM, D_CARD_BAD, D_SLOT_GAME, D_SETUP, D_LAUNCHER = range(1, 8)
-P_UP, P_DOWN, P_LEFT, P_RIGHT, P_A, P_B, P_SELECT, P_START = (1 << i for i in range(8))
+D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
+S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_SPACES, S_SETTINGS, S_TRAY = range(1, 10)
+PG = dict(boot=2, setup=3, profile=4, card=5, system=6, spaces=7, settings=8, tray=9, tests=10, ask=11)
+KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
+K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "SPACES", "SETTINGS"]
-ICON_COL, ICON_ROW = [5, 17, 29, 41], [5, 13]
+FRAME = 133_333
+PROFILE_BANK = 1
 
 
 def check(name, ok, detail=""):
@@ -53,268 +69,501 @@ def check(name, ok, detail=""):
         fails += 1
 
 
-def board(kind="station", setup=None, side=None, brom=None):
+# ---------------------------------------------------------------- boards and cards
+def profile_card(name="MASON", flags=0, tray=b"", diary=()) -> bytearray:
+    """The test board's memory card (4 banks, PROFILE box at bank 1) with an OWL profile already made."""
+    spec = OB.build("station", b"", 0xC000)
+    card = bytearray(spec.side)
+    b = PROFILE_BANK * owp.BANK
+    card[b:b + 0x1000] = bytes(0x1000)
+    h = bytearray(32)
+    h[0:4] = b"OWLP"
+    h[5], h[6], h[7] = flags, 2, 1
+    h[8:24] = name.encode().ljust(16, b" ")
+    h[0x18:0x1A] = card[0x0C:0x0E]
+    h[0x1C] = len(diary) & 0xFF
+    struct.pack_into("<H", h, 0x1D, len(diary))
+    card[b:b + 32] = h
+    card[b + 0x100:b + 0x100 + len(tray)] = tray
+    for i, ev in enumerate(diary):
+        card[b + 0x800 + 8 * i:b + 0x808 + 8 * i] = bytes(ev)
+    return card
+
+
+def board(kind="station", setup=0x07, side=None, brom=None, pins=None):
     spec = OB.build(kind, b"", 0xC000)
     spec.brom = bytearray(BROM if brom is None else brom)
-    if setup is not None:
-        spec.rtc = OB.rtc_with_settings(setup)
+    spec.rtc = OB.rtc_regs() if setup is None else OB.rtc_with_settings(setup)
     if side == "cart":
         spec.side, spec.side_ram = OB.top_cart()
     elif side == "blank":
-        spec.side = bytearray(4 * 0x4000)
+        spec.side = bytearray(4 * owp.BANK)
+    elif side == "none":
+        spec.pins &= ~1
+    elif side is not None:
+        spec.side = bytearray(side)
+    if pins is not None:
+        spec.pins = pins
     return spec
 
 
-class Run:
-    """One power-on on the emulator, with the PSG writes logged by frame.  pads = [(cycle, PAD_STATE)].  Stops at
-    `until(run)` (checked every `poll` cycles, 20,000 by default) or after `cycles`."""
+class Box:
+    """One power-on, driven a frame at a time (133,333 cycles): presses, waits, the screen as text."""
 
-    def __init__(self, spec, pad=0, pads=(), cycles=8_000_000, until=None, snap=None, poll=20_000):
-        e = oq85_emu.OQ85Emulator()
-        e.pad_in, e.pad_in2 = pad, 0
+    def __init__(self, spec, pad=0, pad2=0):
+        if FAST:
+            e = oq85_fast.FastEmulator()
+        else:
+            e = oq85_emu.OQ85Emulator()
+        e.pad_in, e.pad_in2 = pad, pad2
         e.load_rom(SYSROM, 0xC000)
-        spec.make().attach(e)
-        self.psg = []
-        orig = e._mmio_write
-
-        def w(addr, v, _o=orig):
-            if 0x8020 <= addr <= 0x803F:
-                self.psg.append((e.frames, addr, v & 0xFF))
-            _o(addr, v)
-        e._mmio_write = w
+        if FAST:
+            self.bd = e.attach_board(spec.make())
+        else:
+            self.bd = spec.make()
+            self.bd.attach(e)
         self.e, self.m = e, e.mem
-        self.handoff = None
-        self.snaps = {}
-        pads = list(pads)
-        while e.cyc < cycles and not e.halted:
-            e.run(max_cycles=poll, max_instr=None)
-            while pads and e.cyc >= pads[0][0]:
-                e.pad_in = pads.pop(0)[1]
-            if self.handoff is None and 0x8100 <= e.pc < 0xC000:
-                self.handoff = e.cyc
-            if snap is not None:
-                for k, f in snap.items():
-                    if k not in self.snaps and self.handoff is not None and f(self):
-                        self.snaps[k] = (bytes(e.mem[0x7000:0x7800]), list(e.pals[0]), e.cyc)
-            if until is not None and self.handoff is not None and until(self):
-                break
+
+    def frames(self, n=1):
+        for _ in range(n):
+            if FAST:
+                self.e.run(max_cycles=FRAME)
+            else:
+                self.e.run(max_cycles=FRAME, max_instr=None)
+
+    def until(self, cond, most=600) -> bool:
+        for _ in range(most):
+            if cond(self):
+                return True
+            self.frames()
+        return cond(self)
+
+    def press(self, k, two=False, hold=3, after=12):
+        if two:
+            self.e.pad_in2 = k
+        else:
+            self.e.pad_in = k
+        self.frames(hold)
+        if two:
+            self.e.pad_in2 = 0
+        else:
+            self.e.pad_in = 0
+        self.frames(after)
+
+    def keys(self, seq, after=12):
+        for k in seq.split():
+            if k in K2:
+                self.press(K2[k], True, after=after)
+            else:
+                self.press(KEYS[k], after=after)
+
+    def hold_owl(self, n=30):
+        self.e.pad_in2 = 1
+        self.frames(n)
+        self.e.pad_in2 = 0
+        self.frames(15)
 
     def ow(self, i):
         return self.m[OW + i]
 
-    def text(self, row, col=0, n=50, mapb=None) -> str:
-        mb = self.m[0x7000:0x7800] if mapb is None else mapb
+    def text(self, row, col=0, n=50) -> str:
+        mb = self.m[0x7000:0x7800]
+        n = min(n, 50 - col)
         return "".join(chr(t + 0x20) if t < 64 else "#" for t in mb[row * 64 + col:row * 64 + col + n]).rstrip()
 
-    def in_launcher(self, frames=2):
-        return self.ow(3) == 3 and self.ow(9) >= frames
+    def screen(self) -> str:
+        return "\n".join(self.text(r) for r in range(25))
+
+    def has(self, s) -> bool:
+        return s.upper() in self.screen()
+
+    def page(self):
+        return self.ow(27)
+
+    def in_launcher(self, n=3):
+        return self.ow(3) == S_LAUNCHER and self.ow(9) >= n
 
     def sprite(self, n):
         return list(self.m[0x7800 + 4 * n:0x7804 + 4 * n])
+
+    def side(self) -> bytes:
+        return bytes(self.bd.side.data) if FAST else bytes(self.bd.side.data)
+
+    def prof(self, off, n=1) -> bytes:
+        b = PROFILE_BANK * owp.BANK + off
+        return self.side()[b:b + n]
+
+    def rtc(self) -> bytes:
+        return bytes(self.bd.rtc.regs)
+
+    def diary(self) -> list[bytes]:
+        head = self.prof(0x1C)[0]
+        count = struct.unpack("<H", self.prof(0x1D, 2))[0]
+        return [self.prof(0x800 + 8 * ((head - 1 - i) & 255), 8) for i in range(count)]
+
+
+def power_cycle(b: Box, kind="station", pad=0) -> Box:
+    spec = board(kind, setup=None, side=b.side())
+    spec.rtc = b.rtc()
+    return Box(spec, pad=pad)
 
 
 # ---------------------------------------------------------------- 1. the images
 def test_images():
     check("board ROM: 128 KB, 8 banks", len(BROM) == 8 * owp.BANK)
-    owl = BROM[:2 * owp.BANK]
-    ten = BROM[2 * owp.BANK:4 * owp.BANK]
-    for name, img, ptype, n in (("OWL", owl, 2, "OWL"), ("Ten 85", ten, 1, "TEN 85")):
-        cs = owp.fletcher16(img, 0, 0x3E)
-        hs = owp.fletcher16(img, 0x80, 0xFE)
-        body = owp.fletcher16(img, 0x100, len(img))
-        check(f"{name} .owp in board ROM: card header OWCD and program header OWP with good checksums, type {ptype}, "
-              f"entry $8100, slot B page 1, body checksum good, name {n!r}",
-              img[0:4] == b"OWCD" and img[0x80:0x83] == b"OWP" and struct.unpack_from("<H", img, 0x3E)[0] == cs and
-              struct.unpack_from("<H", img, 0xFE)[0] == hs and img[0x84] == ptype and
-              struct.unpack_from("<H", img, 0x8E)[0] == 0x8100 and img[0x97] == 1 and
-              struct.unpack_from("<H", img, 0xFC)[0] == body and img[0x98:0xA8].rstrip(b" ") == n.encode(),
-              f"type {img[0x84]}")
-    check("the rest of board ROM is $FF", all(b == 0xFF for b in BROM[4 * owp.BANK:]))
-    end = INFO["code_end"]
-    check(f"OWL fits its window: code $8100-${end - 1:04X} ({end - 0x8100:,} bytes, {0xC000 - end:,} free), the art "
-          f"copy ends in slot A (${L['owl_art_in_ram']:04X})", end <= 0xC000 and L["owl_art_in_ram"] < 0xA000)
-    check(f"OWL's art: {INFO['art_tiles']} tiles in page 2, tiles 65-{64 + INFO['art_tiles']} (font and bar are 0-64)",
-          65 + INFO["art_tiles"] <= 256)
-    tiles = (ROOT / "owl" / "gen" / "owl_tiles.bin").read_bytes()
-    check("page 2 of OWL holds the art tiles", owl[0x4000:0x4000 + len(tiles)] == tiles)
-    lbl = {}
-    import build_sysrom
-    owfc.assemble(build_sysrom.SRC.read_text(), base_addr=0xC000, base_dir=build_sysrom.SRC.parent, labels_out=lbl)
-    exp = bytes(owfc.assemble(f".org $C000\nldi r2, #{lbl['sys_launch'] >> 8}\nldi r3, #{lbl['sys_launch'] & 255}\njmp p1"))
-    check("system ROM v0.2: jump table entry 6 ($C038) is sys_launch", SYSROM[0x38:0x3E] == exp and SYSROM[6:8] == b"\x00\x02")
-    for n, (lo, ln) in INFO["arrays"].items():
-        if n not in ("bi", "oam"):
-            check(f"OWL array {n} (${lo:04X}, {ln} bytes) is in OS RAM $0300-$0DFF", 0x300 <= lo and lo + ln <= 0xE00)
+    owl = BROM[:6 * owp.BANK]
+    ten = BROM[6 * owp.BANK:8 * owp.BANK]
+    check("OWL .owp: 6 banks, type 2 (OWL app), entry $8100, every checksum good",
+          owp.check(owl) == [] and owl[0x84] == 2 and struct.unpack_from("<H", owl, 0x8E)[0] == 0x8100
+          and struct.unpack_from("<H", owl, 8)[0] == 6, str(owp.check(owl)))
+    check("Ten 85 .owp at bank 6: a game (type 1), checksums good", owp.check(ten[:struct.unpack_from("<H", ten, 8)[0]
+                                                                                  * owp.BANK]) == [] and ten[0x84] == 1)
+    cfg = (ROOT / "owl" / "gen" / "owl_cfg.owsc").read_text()
+    check("OWL is told Ten 85 is at bank 6 (owl/gen/owl_cfg.owsc)", "TEN85_BANK = 6;" in cfg)
+    s = INFO["sizes"]
+    check(f"the core fits slot A ($8100-$9FFF): {s['core']:,} bytes, {0x1F00 - s['core']:,} free",
+          INFO["code_end"] <= 0xA000)
+    bad = [n for n, lab in INFO["pages"].items() if n != "core" and lab.get("ov_main") != 0xA000]
+    check("every page starts with ov_main at $A000: " + ", ".join(f"{n} {s[n]:,} B" for n in build_owl.PAGES.values()),
+          not bad and all(s[n] <= 0x2000 for n in build_owl.PAGES.values()), str(bad))
+    check("page 1 holds the art tiles the core copies at start", BROM[0x2000:0x2000 + 32 * INFO["art_tiles"]] ==
+          (ROOT / "owl" / "gen" / "owl_tiles.bin").read_bytes())
+    arr = INFO["arrays"]
+    check("the core's own arrays are in OS RAM ($0D40-$0DFF)",
+          all(0x0D40 <= a and a + n <= 0x0E00 for k, (a, n) in arr.items() if k not in build_owl.FIXED), str(arr))
 
 
-# ---------------------------------------------------------------- 2. logo and chime
-def test_logo():
-    snap = {"logo": lambda r: r.ow(3) == 1 and r.e.frames > 60}
-    r = Run(board(setup=0x01), cycles=24_000_000, until=lambda r: r.in_launcher(), snap=snap)
-    mb, pal, _ = r.snaps.get("logo", (bytes(0x800), [0] * 16, 0))
-    mark = list(mb[4 * 64 + 22:4 * 64 + 28])
-    check("logo: the OWL mark (rows 4-8), the word OWL (rows 11-13), 'OSTIE WORKS' centred on row 17, black backdrop, "
-          "full palette", r.text(17, mapb=mb).strip() == "OSTIE WORKS" and any(t >= 65 for t in mark) and
-          any(t >= 65 for t in mb[11 * 64 + 20:11 * 64 + 30]) and pal[0] == 0 and pal[1] == 0x3F,
-          r.text(17, mapb=mb).strip())
-    check("logo: shown its full 120 frames (2 s) when no button is pressed", r.ow(5) == 120, str(r.ow(5)))
-    notes = [v for f, a, v in r.psg if a == 0x8020]
-    check("chime: pulse 1 plays C5 E5 G5 C6 (periods $3BB $2F5 $27D $1DD), then the chord E5 (pulse 1), G5 (pulse 2), "
-          "C5 (wave)", notes[:5] == [0xBB, 0xF5, 0x7D, 0xDD, 0xF5] and
-          any(a == 0x8024 and v == 0x7D for f, a, v in r.psg) and any(a == 0x8028 for f, a, v in r.psg) and
-          r.ow(6) == 1, " ".join(f"{v:02X}" for v in notes[:5]))
-    tri = [min(i, 31 - i) for i in range(32)]
-    wave = [v for f, a, v in r.psg if 0x8030 <= a <= 0x803F][:16]
-    check("chime: the wave channel gets a triangle", wave == [(tri[2 * i] << 4) | tri[2 * i + 1] for i in range(16)])
-    master = [v for f, a, v in r.psg if a == 0x802F]
-    check("chime: sound off at the end (the last master write is 0)", master and master[-1] == 0)
-    ms = (r.e.cyc - r.handoff) / 8000
-    check(f"setup done, a card, a cart: logo then the launcher, {ms:.0f} ms after the hand-off (power-on to launcher "
-          f"{r.e.cyc / 8000:.0f} ms)", r.ow(0) == D_LAUNCHER and r.in_launcher() and 1900 < ms < 2600)
-    launcher_checks(r, "station")
+# ---------------------------------------------------------------- 2. the system ROM's card routines
+def test_card_routines():
+    lab = build_sysrom.labels()
+    e = oq85_emu.OQ85Emulator()
+    e.pad_in = e.pad_in2 = 0
+    e.load_rom(SYSROM, 0xC000)
+    spec = OB.build("station", b"", 0xC000)
+    bd = spec.make()
+    bd.attach(e)
+    img = bd.side.data
+    B = PROFILE_BANK * owp.BANK
+    img[B + 0x100:B + 0x1000] = bytes(0xF00)
+    img[B + 0x1C:B + 0x20] = bytes(4)
 
-    h = r.handoff or 1_700_000
-    r = Run(board(setup=0x01), pads=[(h + 4_000_000, P_B), (h + 4_400_000, 0)], cycles=24_000_000,
-            until=lambda r: r.in_launcher())
-    check(f"a button skips the logo once setup is done (B at about frame 30: logo shown {r.ow(5)} frames)",
-          25 <= r.ow(5) < 40 and r.in_launcher())
-    r = Run(board(setup=0x07), cycles=5_000_000, until=lambda r: r.in_launcher())
-    check(f"settings 'logo off' and 'chime off': straight to the launcher ({(r.e.cyc - r.handoff) / 8000:.0f} ms after "
-          f"the hand-off), no sound at all", r.in_launcher() and r.ow(5) == 0 and r.ow(6) == 0 and
-          not any(a != 0x802F and f > 0 for f, a, v in r.psg if a < 0x8030))
-    r = Run(board(setup=0x05), cycles=24_000_000, until=lambda r: r.in_launcher())
-    check("setting 'chime off' alone: the logo runs its 120 frames in silence", r.ow(5) == 120 and r.ow(6) == 0 and
-          not any(a == 0x8021 for f, a, v in r.psg))
+    def call(n, **regs):
+        prog = ".org $0400\n" + "".join(f"ldi {r}, #{v}\n" for r, v in regs.items()) + \
+            f"ldi r2, #$C0\nldi r3, #{8 + 8 * n}\ncall p1\nhlt\n"
+        code = owfc.assemble(prog, base_addr=0x400)
+        e.mem[0x400:0x400 + len(code)] = code
+        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        e.run(max_cycles=3_000_000, max_instr=None)
+        return e.r[4]
+
+    def ctx(ok=1, flags=1, key=(1, 0, 0x55, 0)):
+        e.mem[0x260:0x270] = bytes([ok, 1, PROFILE_BANK, flags, *key]) + bytes(8)
+
+    ctx(ok=0)
+    check("save_place with no profile mounted: 0, nothing written", call(7, r0=6, r1=0) == 0 and
+          not any(img[B + 0x140:B + 0x180]))
+    ctx()
+    e.mem[0x600:0x620] = bytes(range(32))
+    r1 = call(7, r0=6, r1=0)
+    e.mem[0x700:0x720] = bytes(32)
+    r2 = call(8, r0=7, r1=0)
+    check("save_place then load_place under key (1, $55): 1 and 1, the 32 bytes come back; key, age 1 and the clock "
+          "on the card", r1 == 1 and r2 == 1 and bytes(e.mem[0x700:0x720]) == bytes(range(32)) and
+          bytes(img[B + 0x140:B + 0x144]) == bytes([1, 0, 0x55, 0]) and img[B + 0x180] == 1 and img[B + 0x1F] == 1)
+    ctx(key=(1, 0, 0x56, 0))
+    e.mem[0x700:0x720] = bytes([9] * 32)
+    check("load_place under a key with no record: 0, the destination untouched", call(8, r0=7, r1=0) == 0 and
+          bytes(e.mem[0x700:0x720]) == bytes([9] * 32))
+    for k in range(16):
+        ctx(key=(2, 0, k, 0))
+        e.mem[0x600] = k
+        call(7, r0=6, r1=0)
+    ctx(key=(3, 0, 0, 0))
+    call(7, r0=6, r1=0)
+    keys = [bytes(img[B + 0x140 + 4 * i:B + 0x144 + 4 * i]) for i in range(16)]
+    check("18 apps on 16 records: each new one takes the oldest (the first two keys are gone, the rest kept)",
+          bytes([1, 0, 0x55, 0]) not in keys and bytes([2, 0, 0, 0]) not in keys and bytes([2, 0, 1, 0]) in keys and
+          bytes([2, 0, 15, 0]) in keys and bytes([3, 0, 0, 0]) in keys)
+    ctx(flags=1)
+    r = call(9, r4=3, r5=0x82, r0=0, r1=85)
+    check("diary_log: 1; the event (verb, app, item, month, day, hour, minute) at the head, head and count move on",
+          r == 1 and bytes(img[B + 0x800:B + 0x808]) == bytes([3, 0x82, 85, 0, 12, 6, 9, 30]) and
+          bytes(img[B + 0x1C:B + 0x1F]) == bytes([1, 1, 0]), bytes(img[B + 0x800:B + 0x808]).hex())
+    for _ in range(256):
+        call(9, r4=1, r5=0, r0=0, r1=1)
+    check("the diary is a ring: after 257 events the head is back at 1 and the count stays 256",
+          bytes(img[B + 0x1C:B + 0x1F]) == bytes([1, 0, 1]))
+    ctx(flags=0)
+    check("diary_log while the diary is paused: 0, nothing written", call(9, r4=2, r5=0, r0=0, r1=0) == 0 and
+          bytes(img[B + 0x1C:B + 0x1F]) == bytes([1, 0, 1]))
+    e.mem[0x500:0x504] = b"WXYZ"
+    e.mem[0x680:0x68A] = struct.pack("<BBBBHHH", 1, 1, 2, 0, 0x1FFE, 0x0500, 4)
+    r = call(10, r0=6, r1=0x80)
+    check("card_io: a write that crosses from page 0 into page 1 of bank 2 lands; the mapper is as it was "
+          "(slots on board ROM, page 0 and 1, writes off)", r == 0 and bytes(img[2 * owp.BANK + 0x1FFE:2 * owp.BANK
+                                                                                 + 0x2002]) == b"WXYZ"
+          and [bd.reg_read(0xFFE0 + i) for i in range(7)] == [0, 0, 0, 0, 0, 1, 0],
+          str([bd.reg_read(0xFFE0 + i) for i in range(7)]))
+    check("the jump table reaches them: entries 7-10 jump to x_save_place, x_load_place, x_diary_log, x_card_io",
+          all(SYSROM[8 + 8 * n:8 + 8 * n + 8] == bytes(owfc.assemble(
+              f".org $C000\nldi r2, #{lab[f] >> 8}\nldi r3, #{lab[f] & 255}\njmp p1\nnop"))
+              for n, f in ((7, "x_save_place"), (8, "x_load_place"), (9, "x_diary_log"), (10, "x_card_io"))))
 
 
-def launcher_checks(r: Run, label: str):
-    check(f"{label} launcher: status bar 'OWL', 'CARD READY', the clock chip's time 09:30; lines under it and above "
-          f"the hints", r.text(1, 0, 20).strip() == "OWL    CARD READY" and r.text(1, 44, 5) == "09:30" and
-          set(r.m[0x7000 + 2 * 64:0x7000 + 2 * 64 + 50]) == {64}, repr(r.text(1)))
-    labels = []
-    for i, name in enumerate(LABELS):
-        c, row = ICON_COL[i & 3], ICON_ROW[i >> 2]
-        labels.append(r.text(row + 5, c + 2 - len(name) // 2, len(name)))
-    check(f"{label} launcher: eight icons in the settled order, names under them: " + ", ".join(LABELS),
-          labels == LABELS and all(r.m[0x7000 + (ICON_ROW[i >> 2] + 1) * 64 + ICON_COL[i & 3] + 1] >= 65 for i in range(8)),
-          str(labels))
-    check(f"{label} launcher: hints 'ARROWS: MOVE    A: OPEN' and, with a cart in, 'START: PLAY THE CART'",
-          r.text(23, 1, 23) == "ARROWS: MOVE    A: OPEN" and r.text(23, 29, 20) == "START: PLAY THE CART")
-    check(f"{label} launcher: the cursor (4 corner sprites) on Arcade, where a cart puts it; display, background and "
-          f"sprites on; navy backdrop", r.ow(2) == 5 and r.sprite(0)[:2] == [100, 132] and r.sprite(3)[:2] == [132, 164]
-          and r.e.ppu_ctrl == 0x8C and r.e.pals[0][0] == 0x01, f"{r.sprite(0)} {r.e.ppu_ctrl:02X}")
+# ---------------------------------------------------------------- 3. first-run setup
+def test_setup():
+    b = Box(board(setup=None))
+    saw_logo = b.until(lambda b: b.ow(3) == S_LOGO and b.has("OSTIE WORKS"), 200)
+    check("a new machine (no settings in the clock chip): the logo with OSTIE WORKS, the chime, no skipping",
+          saw_logo and b.until(lambda b: b.page() == PG["setup"] and b.has("HI! I'M POPPOL"), 300) and b.ow(5) == 120
+          and b.ow(6) == 1 and b.ow(0) == D_SETUP)
+    check("PopPol says hello: its sprites beside the words",
+          b.sprite(4)[0] == 30 and b.sprite(4)[2] == b.sprite(4)[2] and b.sprite(4)[1] == 16)
+    b.keys("A")
+    check("the button check lists the eight buttons", b.has("SETUP: BUTTONS") and all(
+        x.upper() in b.screen() for x in ("UP", "DOWN", "LEFT", "RIGHT", "SELECT", "START")))
+    b.keys("U D L R A B SEL")
+    still = b.has("SETUP: BUTTONS")
+    b.keys("ST")
+    b.frames(40)
+    check("it goes on only once all eight were pressed", still and b.has("SETUP: DATE AND TIME") and
+          b.has("2026-12-06   09:30"))
+    b.keys("U R R R D")                  # 2027, hour 08
+    b.keys("A")
+    r = b.rtc()
+    check("the date and time picker sets the clock chip: 2027-12-06 08:30, Monday, seconds 0",
+          (r[9], r[8], r[7], r[4], r[2], r[6]) == (27, 12, 6, 8, 30, 2), str((r[9], r[8], r[7], r[4], r[2], r[6])))
+    check("then the clock style", b.has("24-HOUR, LIKE 15:30") and b.has("12-HOUR"))
+    b.keys("D A")
+    r = b.rtc()
+    s = r[0x0E:0x2E]
+    check("the device settings in battery RAM: 'O', version 0, setup done + 12-hour, volume 5, a good Fletcher-16",
+          s[0] == ord("O") and s[1] == 0 and s[2] == 0x09 and s[3] == 5 and
+          struct.unpack_from("<H", s, 30)[0] == owp.fletcher16(s, 0, 30), s[:8].hex())
+    check("the card has a PROFILE box but no profile: the profile part", b.page() == PG["profile"] and
+          b.has("WHAT'S YOUR NAME?") and b.has("[A] B"))
+    # O W L: O = row 1 col 4; W = row 2 col 2; L = row 1 col 1
+    b.keys("D R R R R A D L L A U L A")
+    check("the keyboard types: OWL", b.text(9, 17, 16).startswith("OWL"), b.text(9))
+    b.keys("B")
+    check("B deletes: OW", b.text(9, 17, 16).startswith("OW_"), b.text(9))
+    b.keys("ST")
+    check("Start with a name goes on to the colours", b.has("PICK A COLOUR"))
+    b.keys("R R A")
+    check("then PopPol on or off", b.has("KEEP POPPOL ON"))
+    b.keys("A")
+    check("all set, with the name", b.has("ALL SET, OW!"), b.text(4))
+    p = b.prof(0, 32)
+    check("the profile on the card: OWLP, colour 2, chattiness 1, PopPol on, the name, the card's serial as owner",
+          p[0:4] == b"OWLP" and p[6] == 2 and p[7] == 1 and p[5] == 0 and p[8:24] == b"OW".ljust(16) and
+          p[0x18:0x1A] == b.side()[0x0C:0x0E], p.hex())
+    b.keys("A")
+    check("then the launcher: the name in the status bar, the clock in 12-hour style",
+          b.until(lambda b: b.in_launcher(), 120) and b.text(1, 0, 10) == " OWL  OW" and b.text(1, 44) == "08:30",
+          b.text(1))
+    d = b.diary()
+    check("the diary: setup finished, then boot 1", [x[0] for x in d][:2] == [1, 5] and d[0][2] == 1,
+          str([x.hex() for x in d]))
 
 
-# ---------------------------------------------------------------- 3. the boot decision
-def on_notice(r: Run) -> bool:
-    return r.ow(3) == 2 and r.text(18).strip() == "PRESS A TO GO ON."
-
-
+# ---------------------------------------------------------------- 4. the boot decision
 def test_decisions():
-    r = Run(board(), cycles=24_000_000, until=on_notice)
-    check("clock settings not valid (every test board): logo, then the notice 'FIRST-RUN SETUP COMES IN A LATER STAGE.'"
-          " and 'PRESS A TO GO ON.'", r.ow(0) == D_SETUP and r.text(11).strip() == "FIRST-RUN SETUP COMES IN A LATER STAGE."
-          and r.text(18).strip() == "PRESS A TO GO ON." and r.ow(5) == 120, r.text(11).strip())
-    c = r.e.cyc
-    # A goes down a little after the notice is seen (by then OWL has read the pad once, as a person would be later still)
-    r = Run(board(), pads=[(c + 100_000, P_A), (c + 500_000, 0)], cycles=c + 3_000_000, until=lambda r: r.in_launcher())
-    check("A on the notice goes on to the launcher (the A still held there opens nothing)",
-          r.in_launcher() and r.ow(8) == 255 and r.ow(3) == 3)
-    r = Run(board(side="blank", setup=0x07), cycles=5_000_000, until=on_notice)
-    check("a blank side card: notice 'THE CARD IS BLANK OR ITS HEADER IS BAD.' / 'REPAIR AND FORMAT COME IN A LATER "
-          "STAGE.'", r.ow(0) == D_CARD_BAD and r.text(11).strip() == "THE CARD IS BLANK OR ITS HEADER IS BAD." and
-          r.text(13).strip() == "REPAIR AND FORMAT COME IN A LATER STAGE.")
-    r = Run(board(setup=0x07), pad=P_START | P_SELECT, cycles=5_000_000, until=on_notice)
-    check("Start+Select held at power-on: notice 'THE SYSTEM SCREEN COMES IN A LATER STAGE.'",
-          r.ow(0) == D_SYSTEM and r.text(11).strip() == "THE SYSTEM SCREEN COMES IN A LATER STAGE.")
-    # polled finely: the test cart returns at once and OWL then records its next decision within a few thousand cycles
-    r = Run(board(setup=0x01), pad=P_A, cycles=4_000_000, until=lambda r: r.m[0x72] == 0x5E or r.in_launcher(), poll=1_000)
-    check("A held at power-on with a cart in: the cart starts at once, no logo (its marks $70-$72 = C8 E0 5E)",
-          r.ow(0) == D_CART_NOW and r.ow(5) == 0 and list(r.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E],
-          " ".join(f"{x:02X}" for x in r.m[0x70:0x73]))
-    r = Run(board("pocket", side="cart", setup=0x01), cycles=24_000_000, until=lambda r: r.m[0x72] == 0x5E)
-    check("a Pocket with only a game in its slot: logo, then the game starts (its marks)",
-          r.ow(0) == D_SLOT_GAME and r.ow(5) == 120 and list(r.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
+    b = Box(board(side="blank"))
+    check("a blank card: the card page offers Format or Start without card",
+          b.until(lambda b: b.page() == PG["card"] and b.has("FORMAT THE CARD"), 100) and b.ow(0) == D_CARD_BLANK)
+    b.keys("U A")
+    ok = b.until(lambda b: b.page() == PG["profile"] and b.has("WHAT'S YOUR NAME"), 200)
+    c = b.side()
+    check("Format: OWCD header (kind 2, chip $85, 4 banks found by probing, OWL flags), checksum good, a PROFILE box "
+          "at bank 1; then the profile part", ok and c[0:4] == b"OWCD" and c[5] == 2 and c[6] == 0x85 and c[8] == 4
+          and c[0x0B] == 3 and struct.unpack_from("<H", c, 0x3E)[0] == owp.fletcher16(c, 0, 0x3E) and
+          c[0x40] == 1 and c[0x42] == 1 and c[0x44:0x4C] == b"PROFILE " and c[0x4E] == 2 and c[0x4F] == 1,
+          c[:16].hex())
+
+    b = Box(board(side="blank"))
+    b.until(lambda b: b.page() == PG["card"] and b.has("FORMAT THE CARD"), 100)
+    b.keys("A")
+    check("Start without card: the launcher as a guest, saying nothing is kept; the blank card left blank",
+          b.until(lambda b: b.in_launcher(), 120) and b.has("NOTHING WILL BE KEPT") and b.text(1, 0, 20) ==
+          " OWL  GUEST - CARD N" and not any(b.side()[:64]))
+
+    card = profile_card()
+    card[0x10] ^= 1                      # the header's name: its checksum no longer fits
+    b = Box(board(side=card))
+    check("a damaged card header: Repair, Format or Start without card",
+          b.until(lambda b: b.page() == PG["card"] and b.has("REPAIR THE HEADER"), 100) and b.ow(0) == D_CARD_BAD)
+    b.keys("A")
+    c = b.side()
+    check("Repair: the checksum fits again, nothing else changed, and the profile mounts: the launcher",
+          b.until(lambda b: b.in_launcher(), 150) and struct.unpack_from("<H", c, 0x3E)[0] == owp.fletcher16(c, 0, 0x3E)
+          and c[0x10:0x3E] == bytes(card[0x10:0x3E]) and b.ow(12) == 1 and b.text(1, 0, 11) == " OWL  MASON")
+
+    b = Box(board(side="none"))
+    check("no card: the launcher as a guest ('Guest - no card')",
+          b.until(lambda b: b.in_launcher(), 100) and b.ow(0) == D_GUEST and b.text(1, 0, 22) == " OWL  GUEST - NO CARD")
+
+    b = Box(board(side=profile_card()), pad=0xC0)
+    check("Start+Select held: the System screen first", b.until(lambda b: b.page() == PG["system"] and
+                                                                b.has("ABOUT THIS OQ 85"), 100) and b.ow(0) == D_SYSTEM)
+    b.e.pad_in = 0
+    b.frames(5)
+    b.keys("D D D D D D D D A")
+    check("its Exit goes on with the boot: the launcher", b.until(lambda b: b.in_launcher(), 100))
+
+    b = Box(board(side=profile_card()), pad2=0x01)
+    b.frames(30)
+    b.e.pad_in2 = 0
+    check("OWL held at power-on (safe start): a guest launcher that says the card is left alone; the card untouched",
+          b.until(lambda b: b.in_launcher(), 100) and b.has("SAFE START") and b.ow(12) == 0 and
+          b.prof(0x1A)[0] == 0 and b.prof(0x1C)[0] == 0)
+
+    b = Box(board(side=profile_card()), pad=0x10)
+    b.until(lambda b: b.ow(1) == 0xA5 or b.in_launcher(), 100)
+    check("A held with a cart: it starts at once, no logo (the top cart's marks)", b.ow(0) == D_CART_NOW and
+          b.ow(5) == 0 and b.ow(4) == 3)
+
+    b = Box(board("pocket", side="cart"))
+    b.until(lambda b: b.ow(1) == 0xA5, 100)
+    check("a Pocket with only a game in its slot: started after the logo", b.ow(1) == 0xA5 and b.ow(4) == 2)
 
 
-# ---------------------------------------------------------------- 4. the launcher
+# ---------------------------------------------------------------- 5. the launcher and its pages
 def test_launcher():
-    base = Run(board(setup=0x07), cycles=5_000_000, until=lambda r: r.in_launcher(4))
-    t = base.e.cyc
-    step = 600_000                  # a press is held 2.25 frames (the pad is scanned once a frame), then 2.25 off
+    b = Box(board(side=profile_card(diary=[(9, 0, 7, 0, 12, 6, 9, 0)])))
+    ok = b.until(lambda b: b.in_launcher(4), 100)
+    check("a ready card: straight to the launcher (logo off), name, card, the clock; the eight icons and names in "
+          "the settled order; the cursor on Arcade (a cart is in)",
+          ok and b.text(1, 0, 11) == " OWL  MASON" and b.text(1, 44) == "09:30" and
+          b.text(10).split() == LABELS[:4] and b.text(18).split() == LABELS[4:] and b.ow(2) == 5 and
+          b.sprite(0)[:2] == [100, 132], b.text(1))
+    check("PopPol stands in the corner (4 sprites) and the hints say Select asks, holding OWL opens the Tray",
+          b.sprite(4)[1] == 376 & 255 and b.sprite(4)[3] & 0x10 and "SELECT: ASK" in b.text(22) and
+          "HOLD OWL: TRAY" in b.text(22) and "START: PLAY THE CART" in b.text(23))
+    check("the boot is counted on the card and in the diary", b.prof(0x1A)[0] == 1 and b.diary()[0][0] == 1)
+    b.keys("RB")
+    check("R puts the icon under the cursor in the Tray, on the card too", bytes(b.prof(0x100, 4)) ==
+          bytes([1, 5, 0, 0]) and b.has("ADDED TO THE TRAY"))
+    b.keys("L RB R")
+    b.hold_owl()
+    check("holding OWL opens the Tray: PopPol's strip (the last thing done) and the two entries",
+          b.page() == PG["tray"] and b.has("ARCADE") and b.has("LISTEN") and "LAST:" in b.text(4))
+    b.keys("ST")
+    check("Start in the Tray saves it as a bundle (name = date and time, 2 entries) and says so in the launcher",
+          b.until(lambda b: b.in_launcher(), 60) and b.prof(0x400, 13) == b"12-06 09:30 \x02" and
+          b.has("SAVED AS A BUNDLE"))
+    b.keys("SEL")
+    check("Select asks PopPol: five questions", b.page() == PG["ask"] and b.has("WHAT WAS I DOING?") and
+          b.has("GIVE ME A TIP."))
+    b.keys("D D A")
+    check("'What's in my Tray?': the two things", b.has("YOUR TRAY HOLDS 2:") and b.has("ARCADE, LISTEN"))
+    b.keys("U U A")
+    check("'What was I doing?' reads the diary", b.has("AT 12-06 09:30 YOU") and b.has("WORKED ON YOUR TRAY"))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("R A")
+    check("Spaces lists the diary, newest first, with dates and words", b.page() == PG["spaces"] and
+          b.has("[DIARY]") and "OPENED SPACES" in b.text(6) and b.has("TURNED ON (BOOT 1)") and
+          b.has("SCORED 7"))
+    b.keys("R")
+    check("right: the saved bundles", b.has("[BUNDLES]") and b.has("12-06 09:30   2 THINGS"))
+    b.keys("A")
+    check("A puts the bundle in the Tray and goes back to the launcher", b.until(lambda b: b.in_launcher(), 60) and
+          b.has("THE BUNDLE IS IN THE TRAY NOW"))
+    b.keys("R A")
+    check("Settings: this OQ 85, your card (diary), PopPol (on, chirp, how much it talks)", b.page() == PG["settings"]
+          and b.has("LOGO AT POWER-ON") and b.has("CLEAR THE DIARY") and b.has("POPPOL TALKS"))
+    b.keys("D D A D D A")
+    b.keys("B")
+    s = b.rtc()[0x0E:0x2E]
+    check("changing the clock style and pausing the diary: the clock chip (checksum good) and the card keep them",
+          b.until(lambda b: b.in_launcher(), 60) and s[2] & 8 and struct.unpack_from("<H", s, 30)[0] ==
+          owp.fletcher16(s, 0, 30) and b.prof(5)[0] & 1 and b.has("SETTINGS SAVED"))
+    n = len(b.diary())
+    b.keys("U L A")
+    check("Utilities opens the System screen; paused diary: opening it wrote nothing",
+          b.page() == PG["system"] and b.has("MEMORY CARD CHECK") and len(b.diary()) == n)
+    b.keys("D D D D A")
+    check("its memory card check reads the card: header good, the boxes", b.page() == PG["tests"] and
+          b.has("HEADER: GOOD") and b.has("PROFILE") and b.has("GAMES"))
+    b.keys("B")
+    b.until(lambda b: b.page() == PG["system"], 30)
+    b.keys("D D D D A")
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("D L A")
+    check("A on Arcade starts Ten 85 from board ROM bank 6, under its own key (author 1, number 85)",
+          b.until(lambda b: b.ow(1) == 0xA5 and 0x8100 <= b.e.pc < 0xC000, 60) and b.ow(4) == 1 and
+          list(b.m[0x264:0x268]) == [1, 0, 85, 0] and b.bd.reg_read(0xFFE1) == 6)
 
-    def presses(*keys):
-        out, c = [], t
-        for k in keys:
-            out += [(c, k), (c + step // 2, 0)]
-            c += step
-        return out, c
+    b = Box(board(side=profile_card()))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("ST")
+    check("Start plays the top cart; its program returns, OWL opens the launcher again (no logo), the cursor still on "
+          "Arcade, and the diary says played then back", b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100)
+          and b.ow(2) == 5 and b.ow(1) == 0 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E] and
+          [x[0] for x in b.diary()[:2]] == [4, 3])
 
-    seq, end = presses(P_RIGHT, P_DOWN, P_A)
-    r = Run(board(setup=0x07), pads=seq, cycles=end + 400_000)
-    check("Right from Arcade moves to Spaces, Down to Utilities; the cursor follows (sprite 0 at x 228, y 36)",
-          r.ow(2) == 2 and r.sprite(0)[:2] == [36, 228], f"cursor {r.ow(2)} sprite {r.sprite(0)}")
-    check("A on Utilities: 'UTILITIES COMES IN A LATER STAGE.' on row 20",
-          r.text(20).strip() == "UTILITIES COMES IN A LATER STAGE.", r.text(20).strip())
-    seq, end = presses(P_LEFT, P_LEFT, P_UP, P_LEFT, P_LEFT)
-    r = Run(board(setup=0x07), pads=seq, cycles=end + 200_000)
-    check("Left wraps within a row (Arcade, Listen, Settings), Up switches rows (Time), Left twice: Notebook",
-          r.ow(2) == 1, str(r.ow(2)))
-    seq, end = presses(P_A)
-    r = Run(board(setup=0x07), pads=seq, cycles=end + 3_000_000, until=lambda r: r.e.board.reg_read(0xFFE1) == 2
-            and r.e.cyc > end + 1_500_000)
-    tiles = (ROOT / "games" / "ten85" / "art" / "tiles.bin").read_bytes()
-    regs = [r.e.board.reg_read(0xFFE0 + i) for i in range(7)]
-    check("A on Arcade: Ten 85 starts from board ROM bank 2 (both slots base 2, slot B page 1), copies its tiles to "
-          "$4000 and runs", regs == [0, 2, 0, 0, 2, 1, 0] and bytes(r.m[0x4000:0x6000]) == tiles and
-          0x8100 <= r.e.pc < 0xC000 and r.ow(1) == 0xA5 and r.ow(4) == 1, f"{regs} pc ${r.e.pc:04X}")
-    seq, end = presses(P_START)
-    r = Run(board(setup=0x07), pads=seq, cycles=end + 3_000_000, until=lambda r: r.ow(0) == D_BACK and r.in_launcher())
-    check("Start plays the top cart (its marks $70-$72 = C8 E0 5E); its program returns, the system ROM goes back to "
-          "OWL, which opens the launcher again with no logo, the cursor still on Arcade and the mark cleared",
-          r.ow(0) == D_BACK and r.in_launcher() and r.ow(2) == 5 and r.ow(1) == 0 and r.ow(4) == 3 and
-          list(r.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E], f"{list(r.m[0x300:0x30A])}")
     bad = bytearray(BROM)
-    bad[2 * owp.BANK + 0x90] ^= 0xFF                 # Ten 85's program header: checksum no longer fits
-    seq, end = presses(P_A)
-    r = Run(board(setup=0x07, brom=bad), pads=seq, cycles=end + 600_000)
-    check("A on Arcade when Ten 85's header is damaged: the system ROM refuses, OWL stays and says 'THAT PROGRAM "
-          "CANNOT START.'", r.ow(4) & 0x80 and r.text(20).strip() == "THAT PROGRAM CANNOT START." and r.ow(3) == 4
-          and r.ow(1) == 0 and 0x8100 <= r.e.pc < 0xC000, f"{r.ow(4):02X} {r.text(20).strip()!r}")
-    r = Run(board("pocket", setup=0x07), cycles=5_000_000, until=lambda r: r.in_launcher(4))
-    check("Pocket, memory card, no cart: launcher with the cursor on Drives and no Start hint",
-          r.ow(2) == 0 and r.text(23, 29, 20) == "" and r.text(1, 0, 20).strip() == "OWL    CARD READY")
+    bad[6 * owp.BANK + 0x90] ^= 0xFF                 # Ten 85's program header: checksum no longer fits
+    b = Box(board(side=profile_card(), brom=bad))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("A")
+    check("A on Arcade when Ten 85's header is damaged: the system ROM refuses, OWL stays and says so",
+          b.ow(4) & 0x80 and b.has("THAT PROGRAM CANNOT START.") and b.ow(1) == 0)
+
+    # the place across a power-off
+    b = Box(board(side=profile_card()))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("R A")
+    b.until(lambda b: b.page() == PG["spaces"], 30)
+    b.keys("R")
+    b2 = power_cycle(b)
+    check("power off inside Spaces (bundles list): the next power-on opens Spaces again where it was",
+          b2.until(lambda b: b.page() == PG["spaces"] and b.has("[BUNDLES]"), 120) and b2.ow(2) == 6)
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+    b3 = power_cycle(b2, pad=0x20)
+    b3.until(lambda b: b.in_launcher(4), 120)
+    check("B held at power-on: the launcher, not the place (the cursor on Arcade, the cart's icon)",
+          b3.in_launcher() and b3.ow(2) == 5 and b3.page() == PG["boot"])
+
+    b = Box(board("pocket", side=profile_card()))
+    check("Pocket, memory card, no cart: launcher, cursor on Drives, no Start hint",
+          b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and b.text(23) == "")
 
 
-# ---------------------------------------------------------------- 5. RTL = emulator
+# ---------------------------------------------------------------- 6. RTL = emulator
 def test_rtl():
     import parity
-    spec = board(setup=0x07)
-    probe = Run(board(setup=0x07), cycles=5_000_000, until=lambda r: r.in_launcher(4))
+    spec = board(side=profile_card())
+    probe = Box(board(side=profile_card()))
+    probe.until(lambda b: b.in_launcher(4), 100)
     t = probe.e.cyc
     rom = OUT / "owl_sys.bin"
     rom.write_bytes(SYSROM)
     out = []
     cyc = t + 1_800_000
     d, n = parity.run_one(rom, cyc, 0x00, 1, OUT / "rtl", quiet=True, emu_out=out, board=spec,
-                          pad_seq=[(t, P_A), (t + 300_000, 0)])
+                          pad_seq=[(t, KEYS["A"]), (t + 300_000, 0)])
     e = out[0] if out else None
-    ok = e is not None and e.board.reg_read(0xFFE1) == 2 and e.mem[0x303] == 4
-    check(f"RTL: power-on, OWL's launcher ({t / 8000:.0f} ms), A on Arcade, Ten 85 starting: traces identical to the "
-          f"emulator ({n:,} lines, {cyc / 1e6:.1f} M cycles)", d == 0 and ok, f"{d} differences")
+    ok = e is not None and e.board.reg_read(0xFFE1) == 6 and e.mem[0x303] == S_STARTING
+    check(f"RTL: power-on with a ready card, the launcher ({t / 8000:.0f} ms), A on Arcade, Ten 85 starting: traces "
+          f"identical to the emulator ({n:,} lines, {cyc / 1e6:.1f} M cycles)", d == 0 and ok, f"{d} differences")
 
 
 def main():
+    print(f"(emulator: {'the fast C core' if FAST else 'Python'})")
     print("--- 1. the images")
     test_images()
-    print("--- 2. the logo and the chime")
-    test_logo()
-    print("--- 3. the boot decision")
+    print("--- 2. the system ROM's card routines")
+    test_card_routines()
+    print("--- 3. first-run setup")
+    test_setup()
+    print("--- 4. the boot decision")
     test_decisions()
-    print("--- 4. the launcher")
+    print("--- 5. the launcher and its pages")
     test_launcher()
     if not QUICK:
-        print("--- 5. RTL = emulator")
+        print("--- 6. RTL = emulator")
         test_rtl()
     print(f"\n{'ALL PASS' if fails == 0 else f'{fails} FAILED'}")
     sys.exit(1 if fails else 0)

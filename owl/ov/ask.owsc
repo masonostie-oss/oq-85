@@ -1,0 +1,193 @@
+// OWL page 11: Ask PopPol (decision 40: Select in the launcher, or from the Tray).  PopPol answers from what OWL keeps:
+// the diary, the Tray, the boot count.  The answers are rules over those, worked out here; nothing leaves the machine.
+//   command 1  the questions; A asks one, B (or OWL) goes back to the launcher
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/tray.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    let k: u8 = 0;
+    os.screen = S_TRAY;
+    page_frame("Ask PopPol");
+    if os.pp_on == 0 {
+        print(4, 5, "PopPol is off.");
+        print(4, 6, "You can turn PopPol on in Settings.");
+        print(1, 23, "B: back");
+        wait_press(P_B);
+        mmio_write(PPU_CTRL, 0);
+        return ACT_LAUNCHER;
+    }
+    print(8, 9, "What was I doing?");
+    print(8, 10, "What did I play today?");
+    print(8, 11, "What's in my Tray?");
+    print(8, 12, "How much have I used it?");
+    print(8, 13, "Give me a tip.");
+    print(1, 23, "A: ask  B: back");
+    loop {
+        guide("What would you like to know?", "");
+        k = choose(6, 9, 5, k);
+        if k >= 254 {
+            break;
+        }
+        answer(k);
+    }
+    mmio_write(PPU_CTRL, 0);
+    return ACT_LAUNCHER;
+}
+
+// PopPol's answer: rows 16-18
+fn say_at(r: u8, s: *u8) -> u8 {
+    return print(6, 16 + r, s);
+}
+
+fn answer(q: u8) {
+    fill_row(16, 0);
+    fill_row(17, 0);
+    fill_row(18, 0);
+    poppol_at(16, 128, 0);
+    if (os.prof[PF_FLAGS] & 4) == 0 && os.prof[PF_CHATTY] != 0 {
+        chirp();
+    }
+    if q == 2 {
+        tray_answer();
+    } else if q == 4 {
+        tip();
+    } else if ctx.ok == 0 {
+        say_at(0, "You're a guest, so nothing is kept.");
+        say_at(1, "Put a memory card in and I'll remember.");
+    } else if q == 3 {
+        let c: u8 = say_at(0, "You've turned it on with this card ");
+        c = print_num(c, 16, os.boots, 1);
+        print(c, 16, " times.");
+        if (ctx.flags & CTX_DIARY_ON) != 0 {
+            c = say_at(1, "Your diary holds ");
+            c = print_num(c, 17, diary_count(), 1);
+            print(c, 17, " things.");
+        }
+    } else if (ctx.flags & CTX_DIARY_ON) == 0 {
+        say_at(0, "Your diary is paused, so I can't look");
+        say_at(1, "back. Settings can turn it on again.");
+    } else if diary_count() == 0 {
+        say_at(0, "Your diary is empty so far.");
+    } else if q == 0 {
+        doing();
+    } else {
+        played();
+    }
+}
+
+// the newest event that is not turning on
+fn doing() {
+    let total: u16 = diary_count();
+    let n: u8 = 0;
+    diary_event(0);
+    while ev[0] == V_BOOT && (n as u16) + 1 < total && n < 255 {
+        n += 1;
+        diary_event(n);
+    }
+    if ev[0] == V_BOOT {
+        say_at(0, "You only turned it on so far.");
+        return;
+    }
+    let c: u8 = say_at(0, "At ");
+    c = print_when(c, 16);
+    print(c, 16, " you");
+    c = 8;
+    if ev[0] == V_OPEN {
+        c = print(c, 17, "opened ");
+        print(c, 17, icon_name(ev[1] & 7));
+    } else if ev[0] == V_START || ev[0] == V_BACK {
+        c = print(c, 17, "played ");
+        print(c, 17, prog_name(ev[1] & 3));
+    } else if ev[0] == V_TRAY || ev[0] == V_BUNDLE {
+        print(c, 17, "worked on your Tray.");
+    } else if ev[0] == V_SETUP {
+        print(c, 17, "finished setup.");
+    } else {
+        print(c, 17, "changed your settings.");
+    }
+    if ev[0] == V_OPEN || ev[0] == V_START || ev[0] == V_BACK {
+        say_at(2, "It's in your diary in Spaces: A reopens it.");
+    }
+}
+
+// programs started today (the clock's month and day), and the last one
+fn played() {
+    let total: u16 = diary_count();
+    let m: u8 = rtc(8);
+    let d: u8 = rtc(7);
+    let count: u8 = 0;
+    let last: u8 = 255;
+    let n: u16 = 0;
+    while n < total {
+        diary_event(n as u8);
+        if ev[4] == m && ev[5] == d {
+            if ev[0] == V_START {
+                count += 1;
+                if last == 255 {
+                    last = ev[1];
+                }
+            }
+        }
+        n += 1;
+    }
+    if count == 0 {
+        say_at(0, "Nothing yet today. Arcade has Ten 85!");
+        return;
+    }
+    let c: u8 = say_at(0, "You started games ");
+    c = print_num(c, 16, count, 1);
+    print(c, 16, " times today.");
+    c = say_at(1, "The last one: ");
+    print(c, 17, prog_name(last & 3));
+}
+
+fn tray_answer() {
+    let n: u8 = tray_count();
+    if n == 0 {
+        say_at(0, "Your Tray is empty. Press R on an icon");
+        say_at(1, "in the launcher to put it there.");
+        return;
+    }
+    let c: u8 = say_at(0, "Your Tray holds ");
+    c = print_num(c, 16, n, 1);
+    print(c, 16, ":");
+    c = 6;
+    let r: u8 = 17;
+    for i in 0..n {
+        if c > 38 {
+            if r == 18 {
+                print(c, r, "...");
+                return;
+            }
+            c = 6;
+            r += 1;
+        }
+        c = entry_name(c, r, os.tray[i << 2], os.tray[(i << 2) + 1]);
+        if i + 1 < n {
+            print(c, r, ",");
+        }
+        c += 2;
+    }
+}
+
+fn tip() {
+    let t: u8 = os.frames & 3;
+    os.frames += 1;
+    if t == 0 {
+        say_at(0, "Hold the OWL button to see your Tray.");
+        say_at(1, "R on an icon puts it there.");
+    } else if t == 1 {
+        say_at(0, "Spaces keeps your diary. A on a line");
+        say_at(1, "takes you back there.");
+    } else if t == 2 {
+        say_at(0, "In the Tray, Start saves it all as a");
+        say_at(1, "bundle you can open again from Spaces.");
+    } else {
+        say_at(0, "Hold Start and Select while turning on");
+        say_at(1, "for the System screen and its tests.");
+    }
+}
