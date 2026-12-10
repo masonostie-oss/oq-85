@@ -73,7 +73,13 @@ offers Repair, Format or Start without card.
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
 | 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
 | 12-76 | the OWL kit (v0.5; 67-71 the conventions, decision 52; 72-73 put_ext, put_char, decision 53; 74-76 music_play, music_stop, score_submit, decision 54) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
-| 72-127 | not in this ROM yet | | E9 |
+| 77-127 | not in this ROM yet | | E9 |
+
+Retired by decision 55 (the ROM plan): 24 entries of the kit moved into OWL (`owl/lib/local.owsc`, in the core and in
+each page that uses them). Their numbers stay reserved and go to E9: see the `retired` lines in
+`owl/sysrom/kit_abi.txt` (guide, go_on, step, done_words, settings_save, fl16, prof_save, ctx_flags, the Tray and diary
+helpers, open_entry, print_when, entry_name, prog_name, draw_mark, draw_icon, draw_block, fade_in, slide_in,
+icon_name). Games only ever used 11 (sys_exit) and 76 (score_submit).
 
 Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom.py` as a library at `$D000`, its own
 zero page `$0C-$2F` and parameters `$C0-$EF`; the kit's arguments are at `$F0-$FF`); their card layout is `owl/abi/card.owsc` (decision 45). They work on
@@ -83,8 +89,9 @@ These are a start; the Platform Contract's list (bank interface, card driver, in
 rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
 
 ## Space
-The system ROM (v0.4) uses 6,102 of its 16,384 bytes (5,846 of code, text, the 512-byte jump table and the 512-byte
-font, plus 256 bytes of fixed tables at `$FF00`); 10,282 are free. v0.2 used 3,672, stage 1 (v0.1) 3,604.
+The system ROM (v0.5, OWL 85 1.0) has about 4.4 KB free (`python3 tools/build_sysrom.py` prints the budget). The kit
+is entered through glue that copies the `$F0` block into each function's own parameters (decision 55). v0.4 had
+10,282 free before the kit; v0.2 used 3,672, stage 1 (v0.1) 3,604.
 
 ## Files
 | File | What |

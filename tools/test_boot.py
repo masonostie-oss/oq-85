@@ -157,7 +157,7 @@ def test_image():
           and ROM[6:8] == b"\x00\x05")
     want = {0: None, 1: "fletch", 2: "puts", 3: "font_load", 4: "sys_error", 5: "card_check", 6: "sys_launch",
             7: "x_save_place", 8: "x_load_place", 9: "x_diary_log", 10: "x_card_io", 11: "sys_exit",
-            **{n: f"k_{name}" for n, name in build_sysrom.KIT.items()}}
+            **{n: build_sysrom.kit_target(name) for n, name in build_sysrom.KIT.items()}}
     bad = []
     for n in range(build_sysrom.JT_ENTRIES):
         a = 8 * n + 8
