@@ -1,0 +1,256 @@
+// OWL page 2: the boot (owl/BOOT.md stages 2 and 3).  A page of OWL 85 (owl/owl.owsc runs it in slot B).
+//   command 1 (power-on): the device settings from the boot info block, the card, the boot decision; then the logo and
+//     chime (the OWL mark, the word OWL and "OSTIE WORKS" on black, a fade in, the chime, a fade out: about 2 s; once
+//     setup is done any button skips it; Settings can turn the logo or the chime off); then as command 2.
+//   command 2 (also after setup, a card dialog or the System screen): mount the card again and answer what comes next:
+//     setup, a card dialog, the System screen, a game to start, or the launcher (the boot counted once, the launcher's
+//     place read back, and the page that was open at power-off opened again).
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../lib/ui.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    if os.ov_cmd == 1 {
+        start();
+        mount();
+        os.decide = decide();
+        if os.decide == D_CART_NOW {
+            return go_launch(os.cart_src);
+        }
+        logo();
+    } else {
+        mount();
+    }
+    return next();
+}
+
+fn start() {
+    for i in 0..32 {
+        os.set[i] = bi.settings[i];
+    }
+    os.set_ok = (bi.flags & 2) != 0;
+    if os.set_ok == 0 {
+        for i in 0..32 {
+            os.set[i] = 0;
+        }
+    }
+    os.cursor = 0;
+    os.said = 0;
+    os.skip_card = 0;
+    os.msg = L_NONE;
+    os.ov_calls = 1;
+    os.boots = 0;
+    for i in 0..64 {
+        os.tray[i] = 0;
+    }
+    if os.cart_src != 0 {
+        os.cursor = I_ARCADE;
+    }
+}
+
+fn go_launch(src: u8) -> u8 {
+    os.req_src = src;
+    os.req_base = 0;
+    return ACT_LAUNCH;
+}
+
+fn go_page(pg: u8, cmd: u8) -> u8 {
+    os.ov_arg = pg;
+    os.ov_cmd = cmd;
+    return ACT_PAGE;
+}
+
+// ---- the card -----------------------------------------------------------------------------------------------------------
+fn is_magic(p: *u8, a: u8, b: u8, c: u8, d: u8) -> u8 {
+    return p[0] == a && p[1] == b && p[2] == c && p[3] == d;
+}
+
+// what is in the side slot, and the profile box when there is one (sets os.card, os.box, os.banks, ctx)
+fn mount() {
+    let sr: u8 = bi.side.result;
+    ctx.ok = 0;
+    ctx.src = 1;
+    ctx.bank = 0;
+    ctx.flags = 0;
+    os.card = C_NONE;
+    os.box = 255;
+    os.banks = 0;
+    os.pp_on = 1;
+    for i in 0..32 {
+        os.prof[i] = 0;
+    }
+    if (sr & 1) == 0 || bi.option == 4 {
+        return;                          // no card, or safe start (OWL held): the card is left alone
+    }
+    if (sr & 4) != 0 {
+        os.card = C_GAME;
+        return;
+    }
+    card_xfer(0, 1, 0, 0, &buf[0] as u16, 256);
+    for i in 0..64 {
+        os.hdr[i] = buf[i];
+    }
+    if is_magic(&buf[0], 'O', 'W', 'C', 'D') == 0 {
+        os.card = C_BLANK;
+        return;
+    }
+    if fl16(&buf[0], $3E) != (buf[$3E] as u16 | ((buf[$3F] as u16) << 8)) {
+        os.card = C_BADHDR;
+        return;
+    }
+    os.banks = buf[8];
+    if buf[9] != 0 {
+        os.banks = 255;
+    }
+    os.card = C_NOPROFILE;
+    for i in 0..8 {
+        let e: u8 = $40 + (i << 4);
+        if buf[e + 15] == OWL_BOX_PROFILE && (buf[e + 14] & 2) != 0 && os.box == 255 {
+            os.box = i;
+            ctx.bank = buf[e];
+        }
+    }
+    if os.box == 255 {
+        return;
+    }
+    prof_read(0, &os.prof[0] as u16, PF_HDR_LEN);
+    if is_magic(&os.prof[0], 'O', 'W', 'L', 'P') != 0 {
+        os.card = C_PROFILE;
+        ctx.ok = 1;
+        ctx_flags();
+        os.pp_on = (os.prof[PF_FLAGS] & 2) == 0;
+        prof_read(PF_TRAY, &os.tray[0] as u16, 64);
+    }
+}
+
+// ---- where to go next ---------------------------------------------------------------------------------------------------
+fn decide() -> u8 {
+    if (bi.option == 3 || (os.set[ST_CARTBOOT] & 1) != 0) && os.cart_src != 0 && os.booted == 0 {
+        return D_CART_NOW;
+    }
+    if bi.option == 1 {
+        return D_SYSTEM;
+    }
+    if os.set_ok == 0 || (os.set[ST_FLAGS] & 1) == 0 {
+        return D_SETUP;
+    }
+    if os.card == C_GAME && (bi.top.result & 6) != 6 {
+        return D_SLOT_GAME;
+    }
+    if os.skip_card == 0 {
+        if os.card == C_BLANK {
+            return D_CARD_BLANK;
+        }
+        if os.card == C_BADHDR {
+            return D_CARD_BAD;
+        }
+        if os.card == C_NOPROFILE {
+            return D_PROFILE;
+        }
+    }
+    if os.card != C_PROFILE {
+        return D_GUEST;
+    }
+    return D_LAUNCHER;
+}
+
+fn next() -> u8 {
+    let d: u8 = decide();
+    if d == D_SLOT_GAME {
+        return go_launch(1);
+    } else if d == D_CART_NOW {
+        return go_launch(os.cart_src);
+    } else if d == D_SYSTEM {
+        bi.option = 0;
+        return go_page(PG_SYSTEM, 1);
+    } else if d == D_SETUP {
+        return go_page(PG_SETUP, 1);
+    } else if d == D_PROFILE {
+        return go_page(PG_PROFILE, 1);
+    } else if d == D_CARD_BLANK {
+        return go_page(PG_CARD, 1);
+    } else if d == D_CARD_BAD {
+        return go_page(PG_CARD, 2);
+    }
+    if os.booted != 0 {
+        return ACT_LAUNCHER;
+    }
+    os.booted = 1;
+    if ctx.ok == 0 {
+        if bi.option == 4 {
+            os.msg = L_SAFE;
+        } else if os.card != C_GAME {
+            os.msg = L_GUEST;
+        }
+        return ACT_LAUNCHER;
+    }
+    // the boot counts, the diary says so, and the launcher's place comes back (B held at power-on: not the place)
+    let b: u16 = (os.prof[PF_BOOTS] as u16 | ((os.prof[PF_BOOTS + 1] as u16) << 8)) + 1;
+    os.prof[PF_BOOTS] = b as u8;
+    os.prof[PF_BOOTS + 1] = (b >> 8) as u8;
+    os.boots = b;
+    prof_save();
+    log(V_BOOT, 0, b);
+    set_key(KEY_LAUNCHER);
+    if bi.option != 2 && load_place(&place[0] as u16) != 0 {
+        os.cursor = place[0] & 7;
+        if place[1] >= PG_SPACES && place[1] <= PG_SETTINGS {
+            return go_page(place[1], place[2]);
+        }
+    }
+    return ACT_LAUNCHER;
+}
+
+let chime_i: u8;
+
+// called once a frame with the frame number; plays the events of that frame
+fn chime_step(cf: u8) {
+    while chime[chime_i] == cf {
+        poke($8000 + chime[chime_i + 1], chime[chime_i + 2]);
+        chime_i += 3;
+    }
+}
+
+fn logo() {
+    let fl: u8 = os.set[ST_FLAGS];
+    let skip_ok: u8 = fl & 1;
+    let quiet: u8 = fl & 4;
+    let lf: u8 = 0;
+    os.screen = S_LOGO;
+    os.logo = 0;
+    os.chime = 0;
+    if (fl & 2) != 0 {
+        return;
+    }
+    screen_setup();
+    draw_mark(22, 4);
+    draw_block(20, 11, 10, 3, &word_t[0]);
+    print_mid(17, "Ostie Works");
+    set_pal(0, 0);
+    mmio_write(PPU_CTRL, SHOW_BG);
+    chime_i = 0;
+    settle_pad();
+    while lf < 120 {
+        wait_vblank();
+        if lf < 16 {
+            set_pal(lf >> 2, 0);
+        }
+        if lf >= 104 {
+            set_pal((119 - lf) >> 2, 0);
+        }
+        if quiet == 0 {
+            chime_step(lf);
+        }
+        lf += 1;
+        if skip_ok != 0 && pressed() != 0 {
+            break;
+        }
+    }
+    os.logo = lf;
+    if quiet == 0 {
+        os.chime = 1;
+    }
+    mmio_write(PSG_MASTER, 0);
+    mmio_write(PPU_CTRL, 0);
+}

@@ -1,4 +1,4 @@
-; OWOS 85 system ROM, version 0.2: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; OWOS 85 system ROM, version 0.3: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
@@ -14,7 +14,7 @@
 .include "../../asm/oq85_mmio.inc"
 .include "sysram.inc"
 .equ ROM_MAJOR 0
-.equ ROM_MINOR 2
+.equ ROM_MINOR 3
 
 .org $C000
 reset:
@@ -60,24 +60,24 @@ reset:
     ldi r3, #(sys_launch & $FF)
     jmp p1
     nop
-;  7 $C040 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
+;  7 $C040 save_place (owl/sysrom/sysext.owsc)
+    ldi r2, #(x_save_place >> 8)
+    ldi r3, #(x_save_place & $FF)
     jmp p1
     nop
-;  8 $C048 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
+;  8 $C048 load_place
+    ldi r2, #(x_load_place >> 8)
+    ldi r3, #(x_load_place & $FF)
     jmp p1
     nop
-;  9 $C050 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
+;  9 $C050 diary_log
+    ldi r2, #(x_diary_log >> 8)
+    ldi r3, #(x_diary_log & $FF)
     jmp p1
     nop
-; 10 $C058 (not in this ROM: error E9)
-    ldi r2, #(unimpl >> 8)
-    ldi r3, #(unimpl & $FF)
+; 10 $C058 card_io
+    ldi r2, #(x_card_io >> 8)
+    ldi r3, #(x_card_io & $FF)
     jmp p1
     nop
 ; 11 $C060 (not in this ROM: error E9)
@@ -1476,7 +1476,7 @@ irq_stub:
 
 ; ==== text ==========================================================================================================
 s_oqsys:    .asciz "OQ SYSTEM"
-s_foot:     .asciz "OQ SYSTEM ROM V0.2"
+s_foot:     .asciz "OQ SYSTEM ROM V0.3"
 s_e1a:      .asciz "RAM TEST FAILED"
 s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
 s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"

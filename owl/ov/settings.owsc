@@ -1,0 +1,232 @@
+// OWL page 8: Settings, the last launcher icon.  Device settings live in the clock chip's battery RAM (they stay with
+// the machine); the diary and PopPol settings live in the profile on the card (they go where your card goes).
+//   command 1  the list; up and down pick a line, A or left/right change it.  B or OWL saves and goes back.
+// The PopPol section (decision 40): PopPol on or off, its chirp, how much it talks.  The diary (owl-vision P5): on or
+// paused, and Clear (asks first).
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+
+const N = 10;
+let dev0: u8;
+let prof0: u8;
+let chat0: u8;
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    let k: u8 = 0;
+    let sel: u8 = 0;
+    os.screen = S_SETTINGS;
+    dev0 = os.set[ST_FLAGS] ^ os.set[ST_CARTBOOT];
+    prof0 = os.prof[PF_FLAGS];
+    chat0 = os.prof[PF_CHATTY];
+    set_key(KEY_SETTINGS);
+    if load_place(&place[0] as u16) != 0 && place[0] < N {
+        sel = place[0];
+    }
+    page_frame("Settings");
+    print(4, 4, "This OQ 85");
+    print(4, 10, "Your card");
+    print(4, 16, "PopPol");
+    print(1, 23, "A or left/right: change  B: save and go back");
+    for i in 0..N {
+        line(i);
+    }
+    settle_pad();
+    loop {
+        let r: u8 = row_of(sel);
+        put_tile(4, r, '>' - 32);
+        wait_vblank();
+        k = pressed();
+        let k2: u8 = pressed2();
+        if (k | k2) == 0 {
+            continue;
+        }
+        put_tile(4, r, 0);
+        if (k & P_B) != 0 || (k2 & P2_OWL) != 0 {
+            break;
+        }
+        if (k & P_UP) != 0 {
+            if sel == 0 {
+                sel = N - 1;
+            } else {
+                sel -= 1;
+            }
+        }
+        if (k & P_DOWN) != 0 {
+            sel += 1;
+            if sel == N {
+                sel = 0;
+            }
+        }
+        if (k & (P_A | P_LEFT | P_RIGHT)) != 0 {
+            change(sel, (k & P_LEFT) != 0);
+            line(sel);
+        }
+    }
+    save(sel);
+    mmio_write(PPU_CTRL, 0);
+    return ACT_LAUNCHER;
+}
+
+data rows = [5, 6, 7, 8, 11, 12, 17, 18, 19, 21];
+
+fn row_of(i: u8) -> u8 {
+    return rows[i];
+}
+
+fn on_off(col: u8, r: u8, on: u8) {
+    if on != 0 {
+        print(col, r, "On ");
+    } else {
+        print(col, r, "Off");
+    }
+}
+
+fn line(i: u8) {
+    let r: u8 = row_of(i);
+    let f: u8 = os.set[ST_FLAGS];
+    let p: u8 = os.prof[PF_FLAGS];
+    fill_row(r, 0);
+    if i == 0 {
+        print(6, r, "Logo at power-on");
+        on_off(36, r, (f & 2) == 0);
+    } else if i == 1 {
+        print(6, r, "Chime at power-on");
+        on_off(36, r, (f & 4) == 0);
+    } else if i == 2 {
+        print(6, r, "Clock");
+        if (f & 8) != 0 {
+            print(36, r, "12-hour");
+        } else {
+            print(36, r, "24-hour");
+        }
+    } else if i == 3 {
+        print(6, r, "A cart starts at power-on");
+        if (os.set[ST_CARTBOOT] & 1) != 0 {
+            print(36, r, "Always");
+        } else {
+            print(36, r, "Hold A");
+        }
+    } else if ctx.ok == 0 && i < 9 {
+        if i == 4 || i == 6 {
+            print(6, r, "(needs your memory card)");
+        }
+    } else if i == 4 {
+        print(6, r, "Diary");
+        if (p & 1) != 0 {
+            print(36, r, "Paused");
+        } else {
+            print(36, r, "On");
+        }
+    } else if i == 5 {
+        print(6, r, "Clear the diary...");
+    } else if i == 6 {
+        print(6, r, "PopPol");
+        on_off(36, r, (p & 2) == 0);
+    } else if i == 7 {
+        print(6, r, "PopPol's chirp");
+        on_off(36, r, (p & 4) == 0);
+    } else if i == 8 {
+        print(6, r, "PopPol talks");
+        let c: u8 = os.prof[PF_CHATTY];
+        if c == 0 {
+            print(36, r, "Quietly");
+        } else if c == 1 {
+            print(36, r, "Normally");
+        } else {
+            print(36, r, "A lot");
+        }
+    } else {
+        print(6, r, "About OWL");
+    }
+}
+
+fn change(i: u8, left: u8) {
+    if i == 0 {
+        os.set[ST_FLAGS] ^= 2;
+    } else if i == 1 {
+        os.set[ST_FLAGS] ^= 4;
+    } else if i == 2 {
+        os.set[ST_FLAGS] ^= 8;
+    } else if i == 3 {
+        os.set[ST_CARTBOOT] ^= 1;
+    } else if i == 9 {
+        about();
+    } else if ctx.ok == 0 {
+        return;
+    } else if i == 4 {
+        os.prof[PF_FLAGS] ^= 1;
+        ctx_flags();
+    } else if i == 5 {
+        clear_diary();
+    } else if i == 6 {
+        os.prof[PF_FLAGS] ^= 2;
+        os.pp_on = (os.prof[PF_FLAGS] & 2) == 0;
+    } else if i == 7 {
+        os.prof[PF_FLAGS] ^= 4;
+    } else if i == 8 {
+        if left != 0 {
+            os.prof[PF_CHATTY] += 2;
+        } else {
+            os.prof[PF_CHATTY] += 1;
+        }
+        os.prof[PF_CHATTY] %= 3;
+    }
+}
+
+// asks first, on the bottom rows
+fn clear_diary() {
+    clear_rows(21, 25);
+    print(6, 21, "Clear every line of your diary?");
+    print(8, 22, "No");
+    print(8, 23, "Yes, clear it");
+    if choose(6, 22, 2, 0) == 1 {
+        os.prof[PF_DHEAD] = 0;
+        os.prof[PF_DCOUNT] = 0;
+        os.prof[PF_DCOUNT + 1] = 0;
+        prof_write(PF_DHEAD, &os.prof[PF_DHEAD] as u16, 3);
+    }
+    clear_rows(21, 25);
+    line(9);
+    print(1, 23, "A or left/right: change  B: save and go back");
+}
+
+fn about() {
+    clear_rows(21, 25);
+    let c: u8 = print(6, 22, "OWL ");
+    c = print_num(c, 22, OWL_MAJOR, 1);
+    put_tile(c, 22, '.' - 32);
+    c = print_num(c + 1, 22, OWL_MINOR, 1);
+    c = print(c, 22, " on OQ System ");
+    c = print_num(c, 22, bi.rom_ver[0], 1);
+    put_tile(c, 22, '.' - 32);
+    print_num(c + 1, 22, bi.rom_ver[1], 1);
+    print(6, 23, "Ostie Works.  Press A.");
+    wait_press(P_A | P_B);
+    clear_rows(21, 25);
+    line(9);
+    print(1, 23, "A or left/right: change  B: save and go back");
+}
+
+// what changed goes back: the clock chip, the card; the diary notes it; the launcher says so
+fn save(sel: u8) {
+    let changed: u8 = 0;
+    if (os.set[ST_FLAGS] ^ os.set[ST_CARTBOOT]) != dev0 {
+        settings_save();
+        changed = 1;
+    }
+    if os.prof[PF_FLAGS] != prof0 || os.prof[PF_CHATTY] != chat0 {
+        prof_save();
+        changed = 1;
+    }
+    if changed != 0 {
+        log(V_SETTING, 0, 0);
+        os.msg = L_SAVED;
+    }
+    set_key(KEY_SETTINGS);
+    mem_fill(&place[0] as u16, 32, 0);
+    place[0] = sel;
+    save_place(&place[0] as u16);
+}

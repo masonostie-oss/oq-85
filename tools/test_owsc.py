@@ -341,8 +341,9 @@ for src, want in (("let in: u8 = 1;", "reserved word"), ("fn poke() {}", "built-
 # ---- 9. the port check: every program in the repo means the same under the 0.x rules and the 1.0 rules ----
 gen_ok = (ROOT / "owl" / "gen" / "owl_cfg.owsc").exists() and (ROOT / "games" / "ten85" / "ui" / "_play_cfg.owsc").exists()
 same, diff, skipped = 0, [], 0
+WRITTEN_FOR_1_0 = ("owl/ov/", "owl/lib/", "owl/abi/", "docs/guide/")      # new since the freeze: 1.0 meaning only
 for p in sorted(ROOT.rglob("*.owsc")):
-    if "build" in p.parts:
+    if "build" in p.parts or str(p.relative_to(ROOT)).replace("\\", "/").startswith(WRITTEN_FOR_1_0):
         continue
     src = p.read_text()
     base, rb = (0x8100, 0x0300) if p.name == "owl.owsc" else (0xC000, 0x0200)
@@ -358,6 +359,33 @@ for p in sorted(ROOT.rglob("*.owsc")):
         diff.append(str(p.relative_to(ROOT)))
 check(f"owsc port check: {same} programs mean the same with 0.x and 1.0 operator rules ({skipped} library files skipped)"
       + (f"; DIFFERENT: {diff}" if diff else ""), not diff and same >= 6)
+
+# ---- 10. added 2026-12-10 (additive under decision 44): --library, --prune, the beginner's guide ----
+lib_src = "fn helper() -> u8 {\n    return 7;\n}\nfn entry() -> u8 in $A000..$BFFF {\n    return helper();\n}\n"
+lib_text, _ = owsc.compile_program_ex(lib_src, base_addr=0xA000, program="library")
+lib_labels: dict = {}
+lib_img = owfc.assemble(lib_text, base_addr=0xA000, labels_out=lib_labels)
+check("--library: no start code, no vector; the placed function first, at the base address",
+      lib_labels.get("entry") == 0xA000 and "owsc_entry" not in lib_labels and len(lib_img) < 0x100)
+check("--library: a top-level statement is an error",
+      "no start code" in (error_of("let x: u8 = 1;\nfn f() {\n}\n", program="library") or ""))
+pr_src = 'fn used() -> u8 {\n    return 1;\n}\nfn unused() {\n    poke($0300, "NEVER SHOWN"[0]);\n}\nfn main() {\n    poke($0300, used());\n}\n'
+full, _ = owsc.compile_program_ex(pr_src)
+pruned, pc = owsc.compile_program_ex(pr_src, prune=True)
+check("--prune: a function nothing calls and its string are left out; the rest is kept and runs",
+      "unused:" in full and "unused:" not in pruned and "used:" in pruned and pc.pruned == ["unused"] and
+      len(owfc.assemble(pruned.replace(".org $FFFE", ";").replace(".word owsc_entry", ";"))) <
+      len(owfc.assemble(full.replace(".org $FFFE", ";").replace(".word owsc_entry", ";")))
+      and run(pr_src, prune=True).mem[0x300] == 1)
+guide = sorted((ROOT / "docs" / "guide").glob("*.owsc"))
+bad = []
+for g in guide:
+    try:
+        owsc.compile_program_ex(g.read_text(), path=g, base_addr=0x8100 if "words" in g.name else 0xC000,
+                                program="words" in g.name)
+    except owsc.OWSCError as ex:
+        bad.append(f"{g.name}: {ex}")
+check(f"the beginner's guide: its {len(guide)} example programs compile (docs/guide/)", len(guide) >= 4 and not bad)
 
 print()
 print(f"== {fails} failure(s) ==" if fails else "ALL PASS")

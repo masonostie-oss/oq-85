@@ -1,0 +1,54 @@
+// a smiley tile in the middle of the screen; Left and Right move it
+data smile = [
+    $00, $11, $11, $00,
+    $01, $11, $11, $10,
+    $11, $21, $12, $11,
+    $11, $11, $11, $11,
+    $12, $11, $11, $21,
+    $11, $22, $22, $11,
+    $01, $11, $11, $10,
+    $00, $11, $11, $00
+];
+
+const LEFT = 4;
+const RIGHT = 8;
+
+fn wait_frame() {
+    mmio_write(PPU_STAT, 2);
+    while (mmio_read(PPU_STAT) & 2) == 0 {
+    }
+}
+
+fn put_tile(col: u8, row: u8, tile: u8) {
+    poke($7000 + (row as u16) * 64 + col, tile);
+}
+
+fn main() {
+    let col: u8 = 25;
+    let held: u8 = 0;
+    mmio_write(PPU_TILE_HI, $40);               // tiles at $4000
+    mmio_write(PPU_MAP_HI, $70);                // the map at $7000
+    mmio_write(PPU_OAM_HI, $78);                // sprites at $7800
+    for i in 0..32 {
+        poke($4020 + i, smile[i]);              // tile 1 = 32 bytes after tile 0
+    }
+    poke($8010, $01);                           // colour 0: dark blue
+    poke($8011, $3C);                           // colour 1: yellow
+    poke($8012, $00);                           // colour 2: black
+    put_tile(col, 12, 1);
+    mmio_write(PPU_CTRL, $84);                  // display on, background on
+    loop {
+        wait_frame();
+        held = mmio_read(PAD_STATE);
+        if (held & LEFT) != 0 && col > 0 {
+            put_tile(col, 12, 0);
+            col -= 1;
+            put_tile(col, 12, 1);
+        }
+        if (held & RIGHT) != 0 && col < 49 {
+            put_tile(col, 12, 0);
+            col += 1;
+            put_tile(col, 12, 1);
+        }
+    }
+}

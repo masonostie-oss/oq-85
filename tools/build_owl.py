@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
-"""Build OWL (owl/owl.owsc) and the board ROM image it lives in, plus the system ROM, for the thin OWL slice.
+"""Build OWL 85 (owl/owl.owsc and its pages owl/ov/<page>.owsc) and the board ROM image it lives in, plus the system ROM.
 
   python3 tools/build_owl.py [outdir]        default build/owl/
 
 Writes, in outdir:
-  board_rom.bin   128 KB (8 banks of 16 KB, the test boards' size): OWL in banks 0-1, Ten 85 in banks 2-3, the rest $FF
+  board_rom.bin   128 KB (8 banks of 16 KB, the test boards' size): OWL in banks 0-3, Ten 85 in banks 4-5, the rest $FF
   sysrom.bin      the system ROM (tools/build_sysrom.py), to run with it
-  owl.owp         OWL alone (type 2, an OWL app; 2 banks: pages 0-1 the code, page 2 the art tiles)
+  owl.owp         OWL alone (type 2, an OWL app; 4 banks = 8 pages of 8 KB, below)
   ten85.owp       Ten 85 play mode (type 1, a game; tools/build_ten85.py owl)
-  owl.map.json    OWL's symbol map (globals, arrays, functions)
+  owl.map.json    the symbol maps (core and pages)
 
-Board ROM layout of this slice (a directory of built-in programs comes later; for now OWL is told where Ten 85 is by a
-generated constant, TEN85_BANK in owl/gen/owl_cfg.owsc):
-  bank 0-1  OWL      the system ROM checks bank 0 at power-on (E4 if bad) and jumps to OWL's entry
-  bank 2-3  Ten 85   started from the launcher's Arcade icon through the system ROM's sys_launch (jump table 6)
+OWL's pages (8 KB each).  The core runs from slot A; every other page is mapped into slot B ($A000-$BFFF) when needed:
+  0  the core (owl/owl.owsc, $8100-$9FFF: the entry, card mount, boot decision, launcher, starting programs)
+  1  the art tiles (owl/gen/owl_tiles.bin), copied to tile RAM at start
+  2  boot      the logo and chime                     3  setup     first-run setup, format, repair, profile
+  4  system    the System screen (info, tests, clock)  5  spaces    Spaces: diary and saved bundles
+  6  settings  Settings (device, diary, PopPol)        7  tray      the Tray and Ask (PopPol)
+A page is an OWSC library (owsc --library: no start code) compiled for $A000 whose first function is
+`fn ov_main() -> u8 in $A000..$BFFF`.  Each page has its own copy of owl/lib/ui.owsc, so a page never calls the core.
+Its zero page is the same $30-$BF as the core's: the core saves its own to $0C80 while a page runs.  A page's arrays
+go from $0A00 (OS RAM); the core's from $0D40.  The last 8 bytes of page 7 hold the bank checksum table.
+
+Board ROM layout (a directory of built-in programs comes later; OWL is told where Ten 85 is by a generated constant,
+TEN85_BANK in owl/gen/owl_cfg.owsc):
+  bank 0-3  OWL      the system ROM checks bank 0 at power-on (E4 if bad) and jumps to OWL's entry
+  bank 4-5  Ten 85   started from the launcher's Arcade icon through the system ROM's sys_launch (jump table 6)
 
 Run it:  python3 emu/oq85_emu.py build/owl/sysrom.bin --board station --brom build/owl/board_rom.bin --window
 """
@@ -34,13 +45,45 @@ import owp           # noqa: E402
 import owsc          # noqa: E402
 
 SRC = ROOT / "owl" / "owl.owsc"
+OV = ROOT / "owl" / "ov"
 GEN = ROOT / "owl" / "gen"
 BASE = 0x8100
-RAM_BASE = 0x0300            # OWL's arrays: OS RAM ($0200-$0DFF), after the boot info block
-RAM_END = 0x0E00
+CORE_RAM = (0x0D40, 0x0E00)  # the core's own arrays
+PAGE_RAM = (0x0A00, 0x0BF0)  # a page's own arrays
+OS_RAM = (0x0200, 0x0E00)
+PAGES = {2: "boot", 3: "setup", 4: "profile", 5: "card", 6: "system", 7: "spaces", 8: "settings", 9: "tray", 10: "tests", 11: "ask"}
+OWL_BANKS = 6
 BANKS = 8
-TEN85_BANK = 2
-VERSION = (0, 1, 0)
+TEN85_BANK = 6
+VERSION = (1, 0, 0)
+FIXED = ("bi", "os", "ctx", "rq", "buf", "buf2", "place", "ov_ret", "zsave", "oam", "numbuf")
+
+
+def _arrays(comp) -> dict:
+    return {n: (a.base, comp.size_of(a.ty)) for n, a in comp.arrays.items() if not a.is_data}
+
+
+def _check_ram(name: str, arrays: dict, lo: int, hi: int) -> None:
+    for n, (a, ln) in arrays.items():
+        if n in FIXED:
+            continue
+        if n == "oam":
+            continue
+        assert lo <= a and a + ln <= hi, f"{name}: array {n} at ${a:04X} (+{ln}) is outside ${lo:04X}-${hi - 1:04X}"
+
+
+def build_page(n: int, stem: str) -> tuple[bytes, dict, dict]:
+    path = OV / f"{stem}.owsc"
+    text, comp = owsc.compile_program_ex(path.read_text(), base_addr=0xA000, path=path, ram_base=PAGE_RAM[0],
+                                         program="library", prune=True)
+    labels: dict = {}
+    img = bytes(owfc.assemble(text, base_addr=0xA000, base_dir=path.parent, labels_out=labels))
+    assert labels.get("ov_main") == 0xA000, f"page {stem}: ov_main must be the first function (at $A000)"
+    room = 0x2000 - (8 if n == 2 * OWL_BANKS - 1 else 0)
+    assert len(img) <= room, f"page {stem} is {len(img):,} bytes: over its {room:,}"
+    arrays = _arrays(comp)
+    _check_ram(f"page {stem}", arrays, *PAGE_RAM)
+    return img, labels, arrays
 
 
 def build(out: Path | str = ROOT / "build" / "owl") -> dict:
@@ -52,22 +95,29 @@ def build(out: Path | str = ROOT / "build" / "owl") -> dict:
         f"const TEN85_BANK = {TEN85_BANK};         // Ten 85 (play mode), 2 banks\n"
         f"const OWL_MAJOR = {VERSION[0]};\nconst OWL_MINOR = {VERSION[1]};\n")
 
-    # OWL
-    text, comp = owsc.compile_program_ex(SRC.read_text(), base_addr=BASE, path=SRC, ram_base=RAM_BASE)
+    # the core
+    text, comp = owsc.compile_program_ex(SRC.read_text(), base_addr=BASE, path=SRC, ram_base=CORE_RAM[0], prune=True)
     labels: dict = {}
     img = owfc.assemble(text, base_addr=BASE, base_dir=SRC.parent, labels_out=labels)
-    code, rest = img[:0xC000 - BASE], img[0xC000 - BASE:]
-    assert not any(rest[:-2]), "OWL is larger than the window ($8100-$BFFF)"
-    assert labels["owl_art_in_ram"] < 0xA000, "the art copy must run from slot A (page 0)"
-    arrays = {n: (a.base, comp.size_of(a.ty)) for n, a in comp.arrays.items() if not a.is_data}
-    for n, (lo, ln) in arrays.items():
-        if n not in ("bi", "oam"):
-            assert RAM_BASE <= lo and lo + ln <= RAM_END, f"OWL array {n} at ${lo:04X} is outside OS RAM"
+    code, rest = img[:0xA000 - BASE], img[0xA000 - BASE:]
+    assert not any(rest[:-2] if len(rest) >= 0x2000 else rest), "OWL's core is larger than slot A ($8100-$9FFF)"
+    assert labels["owl_art_in_ram"] < 0xA000
+    arrays = _arrays(comp)
+    _check_ram("core", arrays, *CORE_RAM)
     tiles = (GEN / "owl_tiles.bin").read_bytes()
-    window = bytes(0x100) + bytes(code)
-    owl_img = owp.build_owp({0: window[:0x2000], 1: window[0x2000:0x4000], 2: tiles, 3: b""}, name="OWL", entry=BASE,
-                            ptype=2, author="OSTIE WORKS", number=0, version=VERSION, b_page=1)
-    assert len(owl_img) == 2 * owp.BANK
+    assert len(tiles) <= 0x2000
+
+    pages = {0: bytes(0x100) + bytes(code), 1: tiles}
+    maps = {"core": {"labels": labels, "arrays": arrays}}
+    sizes = {"core": BASE + max(i for i, b in enumerate(code) if b) + 1 - BASE}
+    for n, stem in PAGES.items():
+        pimg, plab, parr = build_page(n, stem)
+        pages[n] = pimg
+        maps[stem] = {"labels": plab, "arrays": parr}
+        sizes[stem] = len(pimg)
+    owl_img = owp.build_owp(pages, name="OWL", entry=BASE, ptype=2, author="OSTIE WORKS", number=0, version=VERSION,
+                            b_page=1)
+    assert len(owl_img) == OWL_BANKS * owp.BANK
     (out / "owl.owp").write_bytes(owl_img)
 
     # Ten 85
@@ -82,23 +132,22 @@ def build(out: Path | str = ROOT / "build" / "owl") -> dict:
     (out / "board_rom.bin").write_bytes(rom)
     (out / "sysrom.bin").write_bytes(build_sysrom.build())
 
-    end = BASE + max(i for i, b in enumerate(code) if b) + 1
-    info = {"code_end": end, "labels": labels, "arrays": arrays, "art_tiles": len(tiles) // 32,
-            "board_rom": str(out / "board_rom.bin"), "sysrom": str(out / "sysrom.bin")}
     (out / "owl.map.json").write_text(json.dumps(
-        {"code": [BASE, end], "arrays": {n: [lo, ln] for n, (lo, ln) in arrays.items()},
-         "globals": {n: v.addr for n, v in comp.globals.items()} if hasattr(comp, "globals") else {},
-         "labels": {k: v for k, v in labels.items() if not k.startswith("_")}}, indent=1))
-    return info
+        {k: {"labels": {a: b for a, b in v["labels"].items() if not a.startswith("_")},
+             "arrays": {a: list(b) for a, b in v["arrays"].items()}} for k, v in maps.items()}, indent=1))
+    return {"code_end": BASE + sizes["core"], "labels": labels, "pages": {k: v["labels"] for k, v in maps.items()},
+            "sizes": sizes, "arrays": arrays, "art_tiles": len(tiles) // 32,
+            "board_rom": str(out / "board_rom.bin"), "sysrom": str(out / "sysrom.bin")}
 
 
 def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "owl"
     info = build(out)
-    free = 0xC000 - info["code_end"]
-    print(f"OWL {VERSION[0]}.{VERSION[1]}.{VERSION[2]}: code $8100-${info['code_end'] - 1:04X} ({info['code_end'] - BASE:,} bytes, "
-          f"{free:,} free in the window), {info['art_tiles']} art tiles in page 2")
-    print(f"board ROM: {BANKS} banks (OWL 0-1, Ten 85 {TEN85_BANK}-{TEN85_BANK + 1}) -> {info['board_rom']}")
+    s = info["sizes"]
+    print(f"OWL {VERSION[0]}.{VERSION[1]}.{VERSION[2]}: core $8100-${info['code_end'] - 1:04X} ({s['core']:,} bytes, "
+          f"{0xA000 - info['code_end']:,} free in slot A), {info['art_tiles']} art tiles in page 1")
+    print("pages: " + ", ".join(f"{n} {stem} {s[stem]:,} B" for n, stem in PAGES.items()))
+    print(f"board ROM: {BANKS} banks (OWL 0-{OWL_BANKS - 1}, Ten 85 {TEN85_BANK}-{TEN85_BANK + 1}) -> {info['board_rom']}")
     print(f"system ROM -> {info['sysrom']}")
 
 

@@ -1,0 +1,219 @@
+// System ROM routines written in OWSC (system ROM v0.3): the card routines of jump table entries 7-10.
+// Compiled by tools/build_sysrom.py as a library at $E000 (no start code), with its own zero page so a program that
+// calls it keeps all of its own: variables $0C-$2F (the OS part of page 0; the boot code uses $00-$0B) and parameters
+// $F0-$FF.  The jump table jumps straight to the x_ functions below, which take their inputs in registers.
+//
+//   7  save_place   p0 = a 32-byte resume record in RAM          r4 = 1 saved, 0 no profile mounted
+//   8  load_place   p0 = where to put the 32 bytes (RAM)          r4 = 1 found, 0 none (the 32 bytes are left as they were)
+//   9  diary_log    r4 = verb, r5 = app, p0 = item                r4 = 1 written, 0 diary off or no profile
+// (p1 is not used for inputs: the jump table's long jump goes through it.)
+//  10  card_io      p0 = a CardReq in RAM (owl/abi/card.owsc)     r4 = 0   (the request is copied to $0270 first)
+//
+// save_place and load_place file the record under the app now running (the card context's key, which OWL sets before
+// it starts a program), in the profile box of the mounted card: 16 records, the oldest reused when they are all taken.
+// The routines move slot B to the card and back; they run here in system ROM, so the caller may sit in either slot.
+
+include "../abi/card.owsc";
+
+let ctx: CardCtx @ $0260;
+let rq: CardReq @ $0270;
+let scr: u8[128] @ $0C00;        // scratch: keys at +0 (64), ages at +64 (16), a diary event at +80 (8), header at +96
+
+let in_p0: u16;
+let in_p1: u16;
+let in_r4: u8;
+let in_r5: u8;
+
+// ---- card transfers ---------------------------------------------------------------------------------------------------
+// the transfer in rq: slot B on the card at rq.bank, the page holding the offset; DMA copies between the window and RAM;
+// slot B back as it was
+fn card_rw() {
+    let o_src: u8 = peek($FFE3);
+    let o_base: u8 = peek($FFE4);
+    let o_page: u8 = peek($FFE5);
+    let o_ctrl: u8 = peek($FFE6);
+    let at: u16 = rq.off;
+    let mem: u16 = rq.ram;
+    let left: u16 = rq.len;
+    let n: u16 = 0;
+    let win: u16 = 0;
+    poke($FFE3, rq.src);
+    poke($FFE4, rq.bank);
+    if rq.op != 0 {
+        poke($FFE7, $5A);                    // UNLOCK, then CTRL: slot B may be written (decision 36)
+        poke($FFE6, (o_ctrl & $FC) | 2);
+    }
+    while left != 0 {
+        poke($FFE5, (at >> 13) as u8);
+        win = $A000 + (at & $1FFF);
+        n = $2000 - (at & $1FFF);            // what is left of this page
+        if n > left {
+            n = left;
+        }
+        if rq.op == 0 {
+            dma(win, mem, n);
+        } else {
+            dma(mem, win, n);
+        }
+        at += n;
+        mem += n;
+        left -= n;
+    }
+    poke($FFE6, o_ctrl);                     // writes off again (clearing needs no UNLOCK)
+    poke($FFE3, o_src);
+    poke($FFE4, o_base);
+    poke($FFE5, o_page);
+}
+
+fn dma(from: u16, to: u16, n: u16) {
+    poke($8070, from as u8);
+    poke($8071, (from >> 8) as u8);
+    poke($8072, to as u8);
+    poke($8073, (to >> 8) as u8);
+    poke($8074, n as u8);
+    poke($8075, (n >> 8) as u8);
+    poke($8076, $81);                        // copy; the CPU waits
+}
+
+// the profile box of the mounted card
+fn prof_rw(op: u8, off: u16, ram: u16, len: u16) {
+    rq.op = op;
+    rq.src = ctx.src;
+    rq.bank = ctx.bank;
+    rq.off = off;
+    rq.ram = ram;
+    rq.len = len;
+    card_rw();
+}
+
+// ---- 10: card_io ---------------------------------------------------------------------------------------------------
+fn x_card_io() -> u8 {
+    asm {
+        stz r1, @in_p0
+        stz r0, @in_p0+1
+    };
+    let r: *CardReq = in_p0 as *CardReq;
+    if r != &rq {
+        rq.op = r.op;
+        rq.src = r.src;
+        rq.bank = r.bank;
+        rq.off = r.off;
+        rq.ram = r.ram;
+        rq.len = r.len;
+    }
+    card_rw();
+    return 0;
+}
+
+// ---- 7 and 8: resume records ------------------------------------------------------------------------------------------
+// the slot for the running app's key: its own, else a free one (want_free), else the oldest; 255 = none (load only)
+fn find_place(want_free: u8) -> u8 {
+    let best: u8 = 255;
+    let free: u8 = 255;
+    let oldest: u8 = 0;
+    let age: u8 = 255;
+    let k: u8 = 0;
+    prof_rw(0, PF_PKEYS, &scr[0] as u16, 64 + 16);
+    for i in 0..PLACE_MAX {
+        k = i << 2;
+        if scr[k] == ctx.key[0] && scr[k + 1] == ctx.key[1] && scr[k + 2] == ctx.key[2] && scr[k + 3] == ctx.key[3] {
+            return i;
+        }
+        if free == 255 && (scr[k] | scr[k + 1] | scr[k + 2] | scr[k + 3]) == 0 {
+            free = i;
+        }
+        if scr[64 + i] < age {
+            age = scr[64 + i];
+            oldest = i;
+        }
+    }
+    if want_free == 0 {
+        return 255;
+    }
+    if free != 255 {
+        return free;
+    }
+    return oldest;
+}
+
+fn x_save_place() -> u8 {
+    asm {
+        stz r1, @in_p0
+        stz r0, @in_p0+1
+    };
+    if ctx.ok == 0 {
+        return 0;
+    }
+    let rec: u16 = in_p0;
+    let slot: u8 = find_place(1);
+    prof_rw(1, PF_PLACES + ((slot as u16) << 5), rec, PLACE_LEN);
+    for i in 0..4 {
+        scr[(slot << 2) + i] = ctx.key[i];
+    }
+    prof_rw(0, PF_PCLK, &scr[96] as u16, 1);
+    scr[96] += 1;
+    if scr[96] == 0 {                        // the clock wrapped: start every age again (all equal, slot order decides)
+        for i in 0..PLACE_MAX {
+            scr[64 + i] = 0;
+        }
+        scr[96] = 1;
+    }
+    scr[64 + slot] = scr[96];
+    prof_rw(1, PF_PKEYS, &scr[0] as u16, 64 + 16);
+    prof_rw(1, PF_PCLK, &scr[96] as u16, 1);
+    return 1;
+}
+
+fn x_load_place() -> u8 {
+    asm {
+        stz r1, @in_p0
+        stz r0, @in_p0+1
+    };
+    if ctx.ok == 0 {
+        return 0;
+    }
+    let dest: u16 = in_p0;
+    let slot: u8 = find_place(0);
+    if slot == 255 {
+        return 0;
+    }
+    prof_rw(0, PF_PLACES + ((slot as u16) << 5), dest, PLACE_LEN);
+    return 1;
+}
+
+// ---- 9: diary_log ----------------------------------------------------------------------------------------------------
+fn rtc(reg: u8) -> u8 {
+    poke($FFEC, reg);
+    return peek($FFED);
+}
+
+fn x_diary_log() -> u8 {
+    asm {
+        stz r4, @in_r4
+        stz r5, @in_r5
+        stz r1, @in_p1
+        stz r0, @in_p1+1
+    };
+    if ctx.ok == 0 || (ctx.flags & CTX_DIARY_ON) == 0 {
+        return 0;
+    }
+    prof_rw(0, PF_DHEAD, &scr[96] as u16, 3);              // head, count (2)
+    scr[80] = in_r4;
+    scr[81] = in_r5;
+    scr[82] = in_p1 as u8;
+    scr[83] = (in_p1 >> 8) as u8;
+    scr[84] = rtc(8);                                       // month
+    scr[85] = rtc(7);                                       // day
+    scr[86] = rtc(4);                                       // hour
+    scr[87] = rtc(2);                                       // minute
+    prof_rw(1, PF_DIARY + ((scr[96] as u16) << 3), &scr[80] as u16, 8);
+    scr[96] += 1;
+    if scr[98] == 0 {                                       // count below 256: one more
+        scr[97] += 1;
+        if scr[97] == 0 {
+            scr[98] = 1;
+        }
+    }
+    prof_rw(1, PF_DHEAD, &scr[96] as u16, 3);
+    return 1;
+}

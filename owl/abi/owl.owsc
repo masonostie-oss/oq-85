@@ -1,0 +1,193 @@
+// OWL's own ABI: the state the resident core (owl/owl.owsc) and its pages (owl/ov/<page>.owsc) share, at fixed OS-RAM
+// addresses, and the system ROM's jump table.  Constants, types and fixed-address variables only, so the pages, which
+// are built as libraries (no start code), can include it too.
+//
+// OS RAM ($0200-$0DFF; a program OWL starts never gets it, so all of this survives a game):
+//   $0200-$025F  the boot info block (the system ROM)          $0260  CardCtx      $0270  CardReq   (owl/abi/card.owsc)
+//   $0300-$03E4  OwlState (below)                              $0400-$09FF  scratch (buf, buf2)
+//   $0A00-$0BEF  a page's own arrays                            $0BF8  print_num's digits
+//   $0C00-$0C7F  the system ROM's card routines' scratch      $0C80-$0D0F  zero page saved while a page runs
+//   $0D10  a page's answer   $0D20-$0D3F  a resume record   $0D40-$0DFF  the core's own arrays
+
+include "card.owsc";
+
+// ---- the boot info block the system ROM filled (owl/BOOT.md) ----------------------------------------------------------
+struct CardRec { result: u8, kind: u8, entry: u16, b_page: u8, ptype: u8, banks: u16 }   // [0] present [1] card header [2] program header [3] bank 0
+struct BootInfo {
+    magic: u8, flags: u8, pad: u8[2], option: u8, sys: u8[4], mapper: u8[2], rom_ver: u8[2], _r1: u8[3],
+    settings: u8[32], warm: u8[4], _r2: u8[12],
+    board: CardRec, side: CardRec, top: CardRec, last: CardRec
+}
+
+// ---- OWL's state ----------------------------------------------------------------------------------------------------
+struct OwlState {
+    decide: u8,        // +0  the boot decision (D_*)
+    mark: u8,          // +1  MARK while a program OWL started is running (its return lands in the launcher)
+    cursor: u8,        // +2  the launcher's cursor, 0-7 (the icon last opened)
+    screen: u8,        // +3  what is showing (S_*)
+    launch: u8,        // +4  the last start: source + 1, or $80 + the result bits when the system ROM refused it
+    logo: u8,          // +5  frames the logo was shown
+    chime: u8,         // +6  1 when the chime played
+    notice: u8,        // +7  the last notice or dialog shown (N_*)
+    said: u8,          // +8  1 while the launcher's message line holds something
+    frames: u8,        // +9  launcher frames, counting (wraps)
+    ov_cmd: u8,        // +10 what the core asks a page to do
+    ov_arg: u8,        // +11 a page's answer's argument (an icon, a page)
+    card: u8,          // +12 the side card: C_*
+    guest: u8,         // +13 1 = no profile mounted (nothing is kept)
+    set_ok: u8,        // +14 the device settings are valid
+    cart_src: u8,      // +15 where a good game is: 2 top card, 1 side card, 0 none
+    req_src: u8,       // +16 a program a page asks the core to start: source,
+    req_base: u8,      // +17 first bank,
+    req_key: u8[4],    // +18 and its key (author, number) for its resume record
+    pad_prev: u8,      // +22 the buttons seen at the last look (pad 1)
+    pad2_prev: u8,     // +23 the same for PAD_STATE2 (OWL, L, R, X, Y)
+    hold: u8,          // +24 frames the OWL button has been held
+    pp_on: u8,         // +25 PopPol is on (profile flag, or on for a guest)
+    model: u8,         // +26 0 Station, 1 Pocket
+    ov_last: u8,       // +27 the page that ran last (tests)
+    boots: u16,        // +28 boots with this card
+    ov_calls: u16,     // +30 pages run (tests)
+    set: u8[32],       // +32 the device settings (clock chip battery RAM $0E-$2D), valid or not
+    prof: u8[32],      // +64 the profile header's first 32 bytes (name, colour, flags...)
+    tray: u8[64],      // +96 the Tray (16 x 4), a copy of the card's
+    hdr: u8[64],       // +160 the side card's header, as read at boot
+    skip_card: u8,     // +224 1 = "start without card" was picked: no card dialogs until the next power-on
+    msg: u8,           // +225 a message a page leaves for the launcher's message line (L_*)
+    box: u8,           // +226 the profile box's entry in the box table (255 none)
+    banks: u8,         // +227 the side card's size in banks (from its header; 0 unknown)
+    booted: u8         // +228 1 once this power-on's boot was counted (the boot page's command 2 does not count again)
+}
+let os: OwlState @ $0300;
+let bi: BootInfo @ $0200;
+let ctx: CardCtx @ $0260;
+let rq: CardReq @ $0270;
+let buf: u8[1024] @ $0400;       // scratch for the core and pages ($0400-$07FF)
+let buf2: u8[512] @ $0800;       // more scratch ($0800-$09FF); $0A00-$0BEF: a page's own arrays (build_owl.py)
+let place: u8[32] @ $0D20;       // a resume record being saved or loaded ($0BF8: print_num's digits)
+let ov_ret: u8 @ $0D10;          // a page's answer, kept here while the core's zero page comes back
+
+const MARK = $A5;
+
+const S_LOGO = 1;
+const S_NOTICE = 2;
+const S_LAUNCHER = 3;
+const S_STARTING = 4;
+const S_SETUP = 5;
+const S_SYSTEM = 6;
+const S_SPACES = 7;
+const S_SETTINGS = 8;
+const S_TRAY = 9;
+
+const D_BACK = 1;                // a program OWL started returned: straight to the launcher
+const D_CART_NOW = 2;            // A held at power-on and a cart is in: start it, no logo
+const D_SYSTEM = 3;              // Start + Select held: the System screen
+const D_SETUP = 4;               // the device settings are not valid: first-run setup (device part, then profile)
+const D_SLOT_GAME = 5;           // no top cart, a game in the side slot (a Pocket with only a game): start it after the logo
+const D_GUEST = 6;               // no card at all: the launcher in guest mode
+const D_CARD_BLANK = 7;          // a card with no OWL header (blank or foreign): offer to format it
+const D_CARD_BAD = 8;            // a card whose header checksum is bad (E5): Repair, Format or Start without card
+const D_PROFILE = 9;             // a formatted card with no profile: the profile part of setup
+const D_LAUNCHER = 10;           // the launcher
+
+const C_NONE = 0;                // the side card
+const C_PROFILE = 1;             //   an OWL profile is mounted
+const C_NOPROFILE = 2;           //   formatted, but no profile box with a profile in it
+const C_BLANK = 3;               //   no OWCD header
+const C_BADHDR = 4;              //   OWCD, but the checksum is wrong
+const C_GAME = 5;                //   a game card (a program, no memory)
+
+const N_SETUP = 1;
+const N_BLANK = 2;
+const N_BADHDR = 3;
+const N_INSERT = 4;
+const N_REFUSED = 5;
+
+// messages a page leaves for the launcher (os.msg)
+const L_NONE = 0;
+const L_LATER = 1;               // the icon's app comes in a later stage
+const L_REFUSED = 2;             // that program cannot start
+const L_TRAY_ADD = 3;            // added to the Tray
+const L_BUNDLE_SAVED = 4;        // the Tray was saved as a bundle
+const L_BUNDLE_OPEN = 5;         // a bundle was put in the Tray
+const L_GUEST = 6;               // no card: nothing is kept
+const L_SAVED = 7;               // settings saved
+const L_TRAY_FULL = 8;
+const L_SAFE = 9;                // safe start: the card is left alone
+
+// pages of the OWL .owp (each a library compiled at $A000 that starts with ov_main) and what they can be asked
+const PG_ART = 1;
+const PG_BOOT = 2;               // 1 power-on: the logo and chime, then 2;  2 mount the card, decide, count the boot
+const PG_SETUP = 3;              // 1 first-run setup, the device part
+const PG_PROFILE = 4;            // 1 the profile part of setup
+const PG_CARD = 5;               // 1 a blank card, 2 a damaged card header
+const PG_SYSTEM = 6;             // 1 the System screen at power-on (exit: ACT_RESTART), 2 from the launcher (Utilities)
+const PG_SPACES = 7;             // 1 Spaces
+const PG_SETTINGS = 8;           // 1 Settings
+const PG_TESTS = 10;             // (test << 4) | the System screen's command: 1 buttons, 2 colours, 3 sound, 4 card
+const PG_TRAY = 9;               // 1 the quick tray (OWL held), 3 add launcher icon ov_arg to the Tray (no screen)
+const PG_ASK = 11;               // 1 Ask PopPol (Select in the launcher, or from the Tray)
+
+// what a page answers
+const ACT_LAUNCHER = 0;          // back to the launcher
+const ACT_LAUNCH = 1;            // start the program in req_src / req_base / req_key
+const ACT_OPEN = 2;              // open launcher icon ov_arg
+const ACT_PAGE = 3;              // run page ov_arg with command ov_cmd
+const ACT_RESTART = 4;           // start OWL again from the top (after setup changed the card or the settings)
+
+// launcher icons
+const I_DRIVES = 0;
+const I_NOTEBOOK = 1;
+const I_UTILITIES = 2;
+const I_TIME = 3;
+const I_LISTEN = 4;
+const I_ARCADE = 5;
+const I_SPACES = 6;
+const I_SETTINGS = 7;
+
+// resume-record keys of OWL's own places (author 1 = Ostie Works, number $F0nn)
+const KEY_AUTHOR = 1;
+const KEY_LAUNCHER = $F0FF;      // the launcher: [0] cursor [1] the page open (0 none) [2] its command
+const KEY_SPACES = $F005;
+const KEY_SETTINGS = $F006;
+
+// Tray entries (4 bytes: kind, app, item low, item high)
+const T_ICON = 1;                // an OWL app: app = launcher icon
+const T_PROGRAM = 2;             // a program: app = source, item = first bank
+
+// buttons
+const R_PAD = $40;
+const R_PAD2 = $41;
+const P_UP = 1;
+const P_DOWN = 2;
+const P_LEFT = 4;
+const P_RIGHT = 8;
+const P_A = 16;
+const P_B = 32;
+const P_SELECT = 64;
+const P_START = 128;
+const P2_OWL = 1;
+const P2_L = 2;
+const P2_R = 4;
+const P2_X = 8;
+const P2_Y = 16;
+
+// device settings (clock chip battery RAM $0E-$2D, owl/sysrom/sysram.inc)
+const ST_FLAGS = 2;              // [0] setup done [1] logo off [2] chime off [3] 12-hour clock
+const ST_VOLUME = 3;
+const ST_BRIGHT = 4;
+const ST_ACCENT = 5;
+const ST_SCALE = 6;
+const ST_OVX = 7;
+const ST_OVY = 8;
+const ST_DATEFMT = 9;
+const ST_CARTBOOT = 10;          // [0] start a cart at power-on without holding A
+
+// the system ROM (owl/BOOT.md, owl/sysrom/sysext.owsc)
+extern fn fletcher16(from: u16 in p0, to: u16 in p2) -> u16 in p1 @ $C010;
+extern fn font_load(page: u8 in r4) @ $C020;
+extern fn sys_launch(src: u8 in r4, base: u8 in r5) -> u8 @ $C038;
+extern fn save_place(rec: u16 in p0) -> u8 @ $C040;
+extern fn load_place(rec: u16 in p0) -> u8 @ $C048;
+extern fn diary_log(verb: u8 in r4, app: u8 in r5, item: u16 in p0) -> u8 @ $C050;
+extern fn card_io(req: u16 in p0) -> u8 @ $C058;

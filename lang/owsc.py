@@ -354,8 +354,11 @@ class Compiler:
     def __init__(self, source: str, tokens: list[Token], base_addr: int = 0xC000,
                  frame_plan: tuple | None = None, ram_base: int = ARRAY_POOL_START, legacy: bool = False,
                  fold: bool = True, program: bool = False, zp: tuple[int, int] = (0x30, 0x7F),
-                 params: tuple[int, int] = (0x80, 0xBF), base_dir: Path | None = None) -> None:
+                 params: tuple[int, int] = (0x80, 0xBF), base_dir: Path | None = None, prune: bool = False) -> None:
         self.source = source
+        # prune=True: leave out functions nothing reaches (from the start code, main and placed functions), and the
+        # strings and data tables only they used, so a program can include a big shared file and pay for what it uses
+        self.prune = prune
         self.tokens = tokens
         self.pos = 0
         self.base_addr = base_addr
@@ -1630,8 +1633,7 @@ class Compiler:
             if name in self.consts:
                 return f"${(self.consts[name] + plus) & 0xFFFFFFFF:X}"
             if name in self.funcs:
-                if self.current_fn is not None:
-                    self.fn_calls.setdefault(self.current_fn.name, set()).add(name)
+                self.fn_calls.setdefault(self.current_fn.name if self.current_fn is not None else "", set()).add(name)
                 return f"{name}+{plus}" if plus else name
             if name in self.externs:
                 return f"${self.externs[name].addr + plus:04X}"
@@ -2240,11 +2242,14 @@ class Compiler:
         body_lines: list[str] = []
         placed_chunks: list[str] = []
         fn_chunks: list[str] = []
+        chunk_of: dict[str, tuple[bool, list[str]]] = {}     # function -> (placed, its lines), for prune
 
+        lib = self.program == "library"
         self.emit(f".org ${self.base_addr:04X}")
-        self.emit("owsc_entry:")
-        self.emit("    cli")
-        self.emit("    ldi r7, #$FF")
+        if not lib:
+            self.emit("owsc_entry:")
+            self.emit("    cli")
+            self.emit("    ldi r7, #$FF")
 
         self.predeclare()
         while self.peek() is not None:
@@ -2288,6 +2293,7 @@ class Compiler:
                     placed_chunks.extend(self.lines)
                 else:
                     fn_chunks.extend(self.lines)
+                chunk_of[fname] = (place is not None, self.lines)
                 self.lines = saved_lines
                 self.vars = saved_vars
             else:
@@ -2296,21 +2302,54 @@ class Compiler:
                 self.parse_statement()
                 self.lines = saved_lines
 
-        self.lines.extend(body_lines)
-        if "main" in self.funcs:
-            self.emit("    ldi r2, #(main >> 8)")
-            self.emit("    ldi r3, #(main & $FF)")
-            self.emit("    call p1")
-        self.emit("    wai")
-        self.emit("")
+        if lib:
+            # a library (an OWL overlay, system ROM routines): functions only, entered by their labels; the placed ones
+            # come first, so a single placed function starts at the base address
+            if any(ln.strip() and not ln.strip().startswith(";") for ln in body_lines):
+                raise OWSCError("a library has no start code: top-level statements (a global's '= value' too) are not "
+                                "allowed; give globals their values inside a function")
+        else:
+            self.lines.extend(body_lines)
+            if "main" in self.funcs:
+                self.emit("    ldi r2, #(main >> 8)")
+                self.emit("    ldi r3, #(main & $FF)")
+                self.emit("    call p1")
+            self.emit("    wai")
+            self.emit("")
+        data_lines = self.data_lines
+        strings = dict(self.strings)
+        if self.prune:
+            roots = {f for f, (placed, _) in chunk_of.items() if placed} | {"", "main"}
+            keep: set[str] = set()
+            todo = list(roots)
+            while todo:
+                f = todo.pop()
+                if f in keep:
+                    continue
+                keep.add(f)
+                todo.extend(self.fn_calls.get(f, ()))
+            placed_chunks = [ln for f, (pl, lines) in chunk_of.items() if pl and f in keep for ln in lines]
+            fn_chunks = [ln for f, (pl, lines) in chunk_of.items() if not pl and f in keep for ln in lines]
+            self.pruned = sorted(f for f in chunk_of if f not in keep)
+            used = "\n".join(self.lines + body_lines + placed_chunks + fn_chunks)
+            words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", used))
+            strings = {d: lb for d, lb in strings.items() if lb in words}
+            blocks: list[list[str]] = []
+            for ln in self.data_lines:
+                if ln and not ln[0].isspace() and ln.rstrip().endswith(":") or not blocks:
+                    blocks.append([])
+                blocks[-1].append(ln)
+            data_lines = [ln for b in blocks
+                          if not (b[0] and not b[0][0].isspace() and b[0].rstrip().endswith(":")) or b[0].rstrip()[:-1] in words
+                          for ln in b]
         self.lines.extend(placed_chunks)
         self.lines.extend(fn_chunks)
         if self.runtime:
             self.emit("")
             self.lines.extend(runtime_lines(self.runtime))
         self.emit("")
-        self.lines.extend(self.data_lines)
-        for data, label in self.strings.items():
+        self.lines.extend(data_lines)
+        for data, label in strings.items():
             self.lines.append(f"{label}:")
             for i in range(0, len(data), 16):
                 self.lines.append("    .byte " + ", ".join(f"${b:02X}" for b in data[i : i + 16]))
@@ -2699,6 +2738,8 @@ def expand_includes(source: str, path: Path | None = None) -> tuple[str, list[tu
                 origin.append((nm, n))
                 i = 0
                 while i < len(line):
+                    if not in_block and line.startswith("//", i):
+                        break                      # the rest is a line comment: a "/*" in it opens nothing
                     if not in_block and line.startswith("/*", i):
                         in_block = True; i += 2
                     elif in_block and line.startswith("*/", i):
@@ -2752,14 +2793,16 @@ def _name_the_file(err: OWSCError, origin: list[tuple[str, int]], main_name: str
 def compile_program_ex(source: str, base_addr: int = 0xC000, path: Path | None = None,
                        ram_base: int = ARRAY_POOL_START, legacy: bool = False, fold: bool = True,
                        program: bool = False, zp: tuple[int, int] = (0x30, 0x7F),
-                       params: tuple[int, int] = (0x80, 0xBF)) -> tuple[str, "Compiler"]:
+                       params: tuple[int, int] = (0x80, 0xBF), prune: bool = False) -> tuple[str, "Compiler"]:
     """Compile; returns the OWFC text and the Compiler (for the symbol map).  ram_base: where auto-placed arrays start
     ($0200 by default; a program started by OWL uses $0E00, the Platform Contract's program RAM).  program: leave out
-    the reset vector (for an .owp body).  zp / params: the zero-page areas for variables and for parameters."""
+    the reset vector (for an .owp body); program="library": no start code and no vector at all, only functions entered
+    by their labels (OWL's overlays, system ROM routines).  zp / params: the zero-page areas for variables and for parameters.
+    prune: leave out the functions nothing reaches, and the strings and data tables only they used."""
     text, origin = expand_includes(source, path)
     base_dir = path.resolve().parent if path else None
     kw = dict(base_addr=base_addr, ram_base=ram_base, legacy=legacy, fold=fold, program=program, zp=zp, params=params,
-              base_dir=base_dir)
+              base_dir=base_dir, prune=prune)
     try:
         tokens = tokenize(text)
         first = Compiler(text, tokens, **kw)        # pass 1: measure the frames
@@ -2817,14 +2860,19 @@ def main() -> None:
     parser.add_argument("--ram-base", type=lambda s: int(s.replace("$", "0x"), 0), default=ARRAY_POOL_START,
                         help="first address for auto-placed arrays (default $0200; $0E00 for a program OWL starts)")
     parser.add_argument("--program", action="store_true", help="no reset vector: the body of an .owp program")
+    parser.add_argument("--library", action="store_true",
+                        help="no start code and no vector: functions only (placed ones first), entered by their labels")
     parser.add_argument("--zp", type=_range, default=(0x30, 0x7F), help="zero page for variables (default $30-$7F)")
     parser.add_argument("--params", type=_range, default=(0x80, 0xBF), help="zero page for parameters (default $80-$BF)")
+    parser.add_argument("--prune", action="store_true",
+                        help="leave out functions nothing reaches (and strings and data tables only they used)")
     args = parser.parse_args()
 
     src = args.input.read_text(encoding="utf-8")
     try:
         owfc_text, comp = compile_program_ex(src, base_addr=args.base, path=args.input, ram_base=args.ram_base,
-                                             program=args.program, zp=args.zp, params=args.params)
+                                             program="library" if args.library else args.program, zp=args.zp, params=args.params,
+                                             prune=args.prune)
     except OWSCError as e:
         raise SystemExit(f"{args.input.name}: {e}")
     if args.map:
