@@ -367,6 +367,10 @@ class App:
         self.sysrom = tk.StringVar(value=s.get("sysrom", ""))          # "" = built in
         self.owl = tk.StringVar(value=s.get("owl", ""))                # "" = built in (or none if none shipped)
         self.cart = tk.StringVar(value=s.get("cart", ""))              # "" = no cart
+        if "ten85_cart" in self.roms:   # keep the app's own Ten 85 cart file up to date with the one it ships
+            mine = user_dir() / "carts" / "Ten 85.owp"
+            if mine.exists() and mine.read_bytes() != self.roms["ten85_cart"].read_bytes():
+                mine.write_bytes(self.roms["ten85_cart"].read_bytes())
         if not s.get("ten85_cart_given") and not self.cart.get() and "ten85_cart" in self.roms:
             # games are not built into OWL (decision 48): the first time, Ten 85 goes in the cart slot as a real file
             carts = user_dir() / "carts"

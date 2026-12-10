@@ -34,7 +34,7 @@ The app remembers what you picked last time. **Station 85** has two slots (memor
 | Start / Select | Enter (or Space) / Shift |
 | L / R | Q / E |
 | X / Y | C / V |
-| OWL button | O |
+| OWL button (hold it in a game to go back to OWL) | O |
 | Fast forward | Tab |
 | Sound on / off | M |
 | Reset switch | R |
