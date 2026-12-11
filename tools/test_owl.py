@@ -39,6 +39,7 @@ import oq85_boards as OB  # noqa: E402
 import oq85_emu       # noqa: E402
 import owfc           # noqa: E402
 import owp            # noqa: E402
+import owcard         # noqa: E402
 
 QUICK = "--quick" in sys.argv
 OUT = ROOT / "build" / "owl_test"
@@ -881,6 +882,24 @@ def test_apps():
     b.keys("ST D A D A")
     check("Start, Delete its saves (after a yes): gone from the card",
           b.until(lambda b: b.has("NONE YET"), 60) and b.side()[fb] == 0)
+
+    # tools/owcard.py (OQ85.exe's Card menu): a .txt put on the card from the PC is a note in Notebook; notes come back
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    c = bytearray(b.side())
+    tmp = OUT / "from pc.txt"
+    tmp.write_bytes(b"hello\r\nworld")
+    i, what = owcard.put_path(c, tmp)
+    b = Box(board(side=c))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L A")                                  # from Cart: up to Utilities, left to Notebook
+    ok = b.until(lambda b: b.page() == PG["notebook"] and b.has("FROM PC"), 60)
+    b.keys("D A")
+    check("a .txt put on the card by owcard: a note in Notebook, its two lines in the editor",
+          ok and what == "note" and b.until(lambda b: b.page() == PG["noteedit"] and b.has("WORLD"), 60), b.screen())
+    outs = owcard.export_notes(bytearray(b.side()), OUT / "notes")
+    check("owcard exports the notes as .txt files (PC line ends)",
+          len(outs) == 1 and outs[0].read_bytes() == b"hello\r\nworld", str(outs))
 
     # a card taken out and put back while the launcher is up
     b = Box(board(side=profile_card(banks=8)))

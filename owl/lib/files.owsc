@@ -243,6 +243,9 @@ fn fs_free_chain(k0: u8) {
 // are freed only once the new ones are written.  Returns the entry, or 255 if the card is full.
 fn fs_write(i: u8, name: *u8, ty: u8, key: u16, ram: u16, len: u16) -> u8 {
     let e: u8 = i;
+    if ctx.ok == 0 {
+        return FS_GONE;              // the card was taken out since this page read the directory
+    }
     if e == 255 {
         for j in 0..FS_ENTRIES {
             if e == 255 && fs_used(j) == 0 {
@@ -345,6 +348,9 @@ fn fs_flush_fat() {
 
 // a new name for file i (16 bytes, space padded)
 fn fs_rename(i: u8, name: *u8) -> u8 {
+    if ctx.ok == 0 {
+        return FS_GONE;
+    }
     for q in 0..16 {
         fs_dir[i].name[q] = name[q];
     }
@@ -430,7 +436,7 @@ fn fs_check_one(i: u8, seen: *u8) -> u8 {
 }
 
 fn fs_delete(i: u8) {
-    if fs_used(i) == 0 {
+    if fs_used(i) == 0 || ctx.ok == 0 {
         return;
     }
     let k: u8 = fs_dir[i].first;
