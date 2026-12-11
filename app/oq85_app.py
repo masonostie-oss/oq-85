@@ -160,7 +160,7 @@ def classify(path: Path) -> str:
     if len(data) >= 0x40 and data[0:4] == b"OWCD" and data[5] == 2:
         return "card"
     if path.suffix.lower() in (".txt", ".owa"):
-        return "onto_card"                 # a note or a song for the memory card's Files box (decision 56)
+        return "onto_card"                 # a note or a song for the memory card's Files box (decision 58)
     if is_system_rom(data):
         return "sysrom"
     if 0 < len(data) <= 0x8000:
@@ -348,7 +348,7 @@ class Machine:
                 self.frames_left_in_second = FRAMES_PER_SECOND
                 self.board.rtc_tick()
 
-    # ---- the memory card while the machine runs (the window's Card menu, decision 56)
+    # ---- the memory card while the machine runs (the window's Card menu, decision 58)
     def has_card(self) -> bool:
         """True when the memory card is in the side slot (Pocket 85 with a cart: the cart is there)."""
         return bool(self.card_path) and self.board is not None and (self.device == "station" or not self.cart_path)
@@ -586,7 +586,7 @@ class App:
         if start and kind in ("cart", "owl", "sysrom"):
             self.power_on()
 
-    # ---- memory cards (decision 56): new blank cards, files from the PC onto the card, notes back out
+    # ---- memory cards (decision 58): new blank cards, files from the PC onto the card, notes back out
     def ask_card_size(self, parent) -> int | None:
         """A small window: 64, 128 or 256 KB.  The size picked, or None."""
         tk, ttk = self.tk, self.ttk
@@ -745,7 +745,7 @@ class Game:
         self.win.focus_force()
         self.win.after(1, self.tick)
 
-    # ---- the Card menu (decision 56)
+    # ---- the Card menu (decision 58)
     def _card_menu(self, tk) -> None:
         bar = tk.Menu(self.win)
         self.cmenu = tk.Menu(bar, tearoff=0)

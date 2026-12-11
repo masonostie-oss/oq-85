@@ -10,6 +10,8 @@
 //   $0200 resume records: 16 x 32 bytes, written and read only through save_place / load_place
 //   $0400 saved bundles: 8 x 80 bytes (name 12, count 1, 3 spare, 16 Tray entries of 4)
 //   $0800 the diary: a ring of 256 events of 8 bytes (verb, app, item low, item high, month, day, hour, minute)
+//   $1200 scores: 32 records of 16 bytes (a game's key, its best six)
+//   $1400 game saves: a directory of 16 records of 8 bytes, then $1600-$35FF the saves, 512 bytes each
 
 const PF_MAGIC = $00;       // "OWLP"
 const PF_VER = $04;         // 0
@@ -31,6 +33,10 @@ const PF_PLACES = $0200;
 const PF_BUNDLES = $0400;
 const PF_DIARY = $0800;
 const PF_SCORES = $1200;      // 32 records of 16 bytes: a game's key (4), its best six scores (u16, highest first)
+const PF_SAVES = $1400;       // game saves: 16 directory records of 8 bytes (below), then the data
+const PF_SAVE_DATA = $1600;   // 16 saves of up to 512 bytes, one for each directory record ($1600-$35FF)
+const SAVE_RECS = 16;
+const SAVE_MAX = 512;
 const SCORE_RECS = 32;
 const TRAY_MAX = 16;
 const PLACE_MAX = 16;
@@ -51,7 +57,6 @@ const V_TRAY = 6;           // something went into the Tray
 const V_BUNDLE = 7;         // the Tray was saved as a bundle (item = bundle number)
 const V_SETTING = 8;        // a setting changed
 const V_SCORE = 9;          // a game reported a score (item = the score)
-const V_SAVED = 11;         // a game saved (app = $80 + source, item = the slot)
 const V_MADE = 10;          // an app kept a file it made or changed (app = its launcher slot, item = the file entry)
 
 // The card context OWL sets for the system ROM once a profile box is mounted (OS RAM $0260-$026F).  The system ROM's
@@ -62,6 +67,9 @@ const CTX_DIARY_ON = 1;     // flags bit 0: the diary is on (not paused)
 // A card transfer (card_io, jump table 10): op 0 reads the card into RAM, 1 writes RAM to the card.  off is inside the
 // bank (0-$3FFF); a transfer may cross from page 0 into page 1 of the bank.  RAM only: never a ROM address.
 struct CardReq { op: u8, src: u8, bank: u8, _r: u8, off: u16, ram: u16, len: u16 }
+
+// A game save's directory record (game_save / game_load, kit entries 78 and 79): the program's key, its slot + 1
+// (0 = a free record), 3 spare.
 
 const CTX_AT = $0260;
 const REQ_AT = $0270;

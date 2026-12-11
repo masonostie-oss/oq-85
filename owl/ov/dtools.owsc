@@ -1,4 +1,4 @@
-// OWL page 18: Drives' tools (decision 56), opened from Drives' Start menu; Drives opens again after.  The two that
+// OWL page 18: Drives' tools (decision 58), opened from Drives' Start menu; Drives opens again after.  The two that
 // type a name (rename the file, rename the card) are page 19 (owl/ov/dname.owsc).
 //   command: (tool << 6) | the file's entry for tools 0-2 (file info, rename, copy); 192 + tool for 3-6 (check the
 //   card, erase all its files, rename the card, the card's info).
@@ -74,10 +74,6 @@ fn file_info(f: u8) {
     put_char(c, 12, '-');
     c = print_num(c + 1, 12, d.day, 2);
     print_time(c + 2, 12, d.hour, d.min);
-    if d.ty == F_SAVE {
-        print(6, 13, "Slot");
-        print_num(16, 13, d.slot + 1, 1);
-    }
     hint_bar("{A} OK");
     wait_press(P_A | P_B);
 }

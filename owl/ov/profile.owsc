@@ -36,11 +36,12 @@ fn profile_part() {
     print(8, 10, "Turn PopPol off");
     let off: u8 = choose(6, 9, 2, 0);
 
-    // the profile: header, an empty Tray, no places, an empty diary, no scores
+    // the profile: header, an empty Tray, no places, an empty diary, no scores, no game saves
     mem_fill(&buf[0] as u16, 1024, 0);
     prof_write(0, &buf[0] as u16, 1024);
     prof_write($400, &buf[0] as u16, 1024);
     prof_write(PF_SCORES, &buf[0] as u16, 512);
+    prof_write(PF_SAVES, &buf[0] as u16, SAVE_RECS << 3);
     for i in 0..32 {
         os.prof[i] = 0;
     }
