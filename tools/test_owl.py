@@ -254,6 +254,11 @@ def test_images():
     check("the free OWL ROM pages (after Listen's songs page) are erased ($FF)", all(b == 0xFF for b in free))
     check("page 1 holds the art tiles the core copies at start", BROM[0x2000:0x2000 + 32 * INFO["art_tiles"]] ==
           (ROOT / "owl" / "gen" / "owl_tiles.bin").read_bytes())
+    import re
+    qs = [(f.name, m) for f in sorted((ROOT / "owl").rglob("*.owsc"))
+          for m in re.findall(r'confirm\("([^"]*)"', f.read_text())]
+    long = [q for q in qs if len(q[1]) > 32]
+    check(f"every confirm() question fits the dialog box (32 characters at most; {len(qs)} questions)", not long, str(long))
     arr = INFO["arrays"]
     check("the core's own arrays are in OS RAM ($0D40-$0DFF)",
           all(0x0D40 <= a and a + n <= 0x0E00 for k, (a, n) in arr.items() if k not in build_owl.FIXED), str(arr))
@@ -817,7 +822,13 @@ def test_apps():
           and bytes(b.m[0x70:0x73]) == bytes([0xC8, 0xE0, 0x5E]))
     b.keys("A")
     b.until(lambda b: b.page() == PG["arcade"], 60)
-    b.keys("D X D A")
+    b.keys("D X")
+    q = b.text(10)
+    end = q.find("?")
+    bar = [b.m[0x7000 + 9 * 64 + c] for c in range(0, 50)]
+    check("the remove question sits inside its box (the box's top bar reaches past the question mark)",
+          "REMOVE THIS GAME FROM YOUR CARD?" in q and end > 0 and bar[end] == 64 and bar[end + 1] == 64, f"{q!r} {end}")
+    b.keys("D A")
     box = b.side()[0x40:0x80]
     check("X removes it (after a yes): the banks go back to the Files box",
           box[0x12] == 6 and box[0x20:0x30] == bytes(16) and not b.has("ON YOUR CARD"), box.hex())
