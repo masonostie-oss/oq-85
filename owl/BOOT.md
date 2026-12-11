@@ -72,8 +72,8 @@ offers Repair, Format or Start without card.
 | 9 | diary_log (v0.3) | r4 verb, r5 app, p0 item | r4 1 written, 0 diary paused or no profile; the time from the clock chip |
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
 | 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
-| 12-76 | the OWL kit (v0.5; 67-71 the conventions, decision 52; 72-73 put_ext, put_char, decision 53; 74-76 music_play, music_stop, score_submit, decision 54) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
-| 77-127 | not in this ROM yet | | E9 |
+| 12-78 | the OWL kit (v0.5; 67-71 the conventions, decision 52; 72-73 put_ext, put_char, decision 53; 74-76 music_play, music_stop, score_submit, decision 54; v0.6: 77-78 game_save, game_load, decision 56) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
+| 79-127 | not in this ROM yet | | E9 |
 
 Retired by decision 55 (the ROM plan): 24 entries of the kit moved into OWL (`owl/lib/local.owsc`, in the core and in
 each page that uses them). Their numbers stay reserved and go to E9: see the `retired` lines in
@@ -127,11 +127,14 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |
 | 12 | `owl/ov/notebook.owsc` | Notebook: the list of notes (new, open, delete) |
-| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the launcher rings it) |
+| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the kit's frame wait rings it over any app, decision 56) |
 | 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
 | 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
 | 16 | `owl/ov/listen.owsc` | Listen: the three built-in songs (a ROM page of their own, from `owl/songs/*.txt` by `tools/owa.py`) and the card's songs; they play on behind OWL's other apps |
-| 17 | `owl/ov/arcade.owsc` | Arcade: the cart in the slot and the games installed on the card; best scores; install and remove |
+| 17 | `owl/ov/arcade.owsc` | Arcade: the cart in the slot and the games installed on the card; best scores, the game's saves; install and remove |
+| 18 | `owl/ov/dtools.owsc` | Drives' tools (decision 56): file info, copy, check the card, erase all files, card info |
+| 19 | `owl/ov/dname.owsc` | Drives' naming tools: rename a file, rename the card (the keyboard) |
+| 20 | `owl/ov/howto.owsc` | How do I...? (from Ask): ten short answers |
 
 Shared code: `owl/lib/ui.owsc` (screen, text, input, card helpers; every page has its own copy, the compiler's
 `--prune` leaves out what a page does not use), `owl/lib/clock.owsc`, `owl/lib/tray.owsc`, `owl/lib/cardfmt.owsc`, `owl/lib/files.owsc` (the Files box), `owl/lib/keyboard.owsc`.
