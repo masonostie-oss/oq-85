@@ -854,8 +854,8 @@ fn gs_open(slot: u8) -> u8 {
     }
     gs.bank = 0;
     gs_rw(0, $FF, $40, &gs_box as u16, 128);
-    let b: *BoxEnt = &gs_box[0];
     for e in 0..8 {
+        let b: *BoxEnt = &gs_box[e];
         if b.ty == OWL_BOX_FILES && b.len != 0 {
             gs.bank = b.start;
             gs.blocks = 255;
@@ -863,7 +863,6 @@ fn gs_open(slot: u8) -> u8 {
                 gs.blocks = b.len << 5;
             }
         }
-        b += 1;
     }
     if gs.bank == 0 {
         return 1;

@@ -339,9 +339,9 @@ def test_card_routines():
     def kit(n, args=b""):
         a = 0xC008 + 8 * n
         e.mem[0xF0:0xF0 + len(args)] = args
-        code = owfc.assemble(f".org $0400\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x400)
-        e.mem[0x400:0x400 + len(code)] = code
-        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        code = owfc.assemble(f".org $7F00\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x7F00)
+        e.mem[0x7F00:0x7F00 + len(code)] = code     # a game's own RAM (the kit's saves use OWL's scratch)
+        e.pc, e.r[7], e.halted = 0x7F00, 0xFF, False
         e.run(max_cycles=3_000_000, max_instr=None)
         return e.r[4]
 
@@ -356,6 +356,50 @@ def test_card_routines():
     check("another game gets the next record", r == 1 and bytes(img[B + 0x1210:B + 0x1216]) == bytes([1, 0, 0x78, 0, 7, 0]))
     ctx(ok=0)
     check("no profile mounted: 0", kit(76, struct.pack("<H", 9)) == 0)
+
+    # game_save / game_load (kit entries 77, 78, decision 56): a game's saves are files in the Files box
+    img[0x42] = 1                                     # the profile box keeps one bank; bank 2 becomes the Files box
+    img[0x60:0x70] = bytes([2, 0, 1, 0]) + b"FILES   " + bytes([0x78, 0x56, 2, 3])
+    F = 2 * owp.BANK
+    img[F:F + 0x0900] = bytes(0x0900)
+    img[F + 0x0800:F + 0x0805] = bytes([0xFE] * 5)
+
+    def kit16(n, args):
+        kit(n, args)
+        return e.r[4] | e.r[5] << 8
+
+    e.mem[0x300 + 16] = 1                             # the running program: on the side card from bank 3
+    e.mem[0x300 + 17] = 3
+    img[3 * owp.BANK + 0x98:3 * owp.BANK + 0xA8] = b"TEST GAME       "
+    ctx(key=(1, 0, 0x77, 0))
+    data = bytes((i * 7) & 255 for i in range(1300))
+    e.mem[0x2000:0x2000 + len(data)] = data
+    r = kit(77, struct.pack("<BHH", 2, 0x2000, len(data)))
+    ent = bytes(img[F:F + 32])
+    fat = bytes(img[F + 0x800:F + 0x820])
+    check("game_save: 0; one directory entry (type 3, 1,300 bytes, the game's key and slot 2), three blocks chained",
+          r == 0 and ent[16] == 3 and ent[18:20] == struct.pack("<H", 1300) and ent[27:32] == bytes([1, 0, 0x77, 0, 2])
+          and fat[5:8] == bytes([6, 7, 0xFF]) and bytes(img[F + 5 * 512:F + 5 * 512 + 1300]) == data,
+          f"{r} {ent.hex()} {fat.hex()}")
+    e.mem[0x3000:0x3600] = bytes(0x600)
+    n = kit16(78, struct.pack("<BHH", 2, 0x3000, 0x600))
+    check("game_load: the 1,300 bytes come back", n == 1300 and bytes(e.mem[0x3000:0x3000 + 1300]) == data, str(n))
+    data2 = bytes(range(200))
+    e.mem[0x2000:0x2000 + 200] = data2
+    r = kit(77, struct.pack("<BHH", 2, 0x2000, 200))
+    fat = bytes(img[F + 0x800:F + 0x820])
+    check("saving the slot again: the same entry, one new block, the old three given back",
+          r == 0 and img[F + 32] == 0 and img[F + 20] == 8 and fat[5:9] == bytes([0, 0, 0, 0xFF]), fat.hex())
+    check("another slot is empty: game_load gives 0", kit16(78, struct.pack("<BHH", 1, 0x3000, 0x600)) == 0)
+    ctx(key=(1, 0, 0x78, 0))
+    check("another game does not see it", kit16(78, struct.pack("<BHH", 2, 0x3000, 0x600)) == 0)
+    r = kit(77, struct.pack("<BHH", 0, 0x2000, 30 * 512))
+    check("a save bigger than the free blocks: 2 (card full), nothing changed",
+          r == 2 and img[F + 32] == 0 and bytes(img[F + 0x800:F + 0x820]) == fat)
+    bd.set_pins(0)
+    ctx(key=(1, 0, 0x77, 0))
+    check("the card taken out: 1", kit(77, struct.pack("<BHH", 2, 0x2000, 200)) == 1)
+    bd.set_pins(1)
 
 
 # ---------------------------------------------------------------- 3. first-run setup

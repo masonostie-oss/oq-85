@@ -1,0 +1,111 @@
+// OWL page 18: Drives' tools (decision 56), opened from Drives' Start menu; Drives opens again after.  The two that
+// type a name (rename the file, rename the card) are page 19 (owl/ov/dname.owsc).
+//   command: (tool << 6) | the file's entry for tools 0-2 (file info, rename, copy); 192 + tool for 3-6 (check the
+//   card, erase all its files, rename the card, the card's info).
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/files.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_DRIVES;
+    let c: u8 = os.ov_cmd;
+    page_frame("Drives");
+    if fs_mount() != 0 {
+        if c >= 192 {
+            card_tool(c - 192, 255);
+        } else {
+            card_tool(c >> 6, c & 63);
+        }
+    }
+    mmio_write(PPU_CTRL, 0);
+    os.ov_arg = PG_DRIVES;
+    os.ov_cmd = 1;
+    return ACT_PAGE;
+}
+
+// the Start menu's tools (m: its item); the first three work on the file under the cursor
+fn card_tool(m: u8, f: u8) {
+    if m < 3 && f == 255 {
+        say("Pick a file first.", "");
+        return;
+    }
+    if m == 0 {
+        file_info(f);
+    } else if m == 2 {
+        if fs_dir[f].size > $2000 {
+            say("That file is too big to copy here.", "");
+        } else if fs_ok(fs_copy(f, $1000, $2000)) != 0 {
+            say("Copied. The copy ends in 2.", "");
+        }
+    } else if m == 3 {
+        let n: u8 = fs_check();
+        if n == 0 {
+            say("The card is checked: all is well.", "");
+        } else {
+            say("The card is checked.", "Some lost space was given back.");
+        }
+    } else if m == 4 {
+        if confirm("Erase every file?", "Yes, erase them all") != 0 {
+            mem_fill($3000, 2048, 0);
+            for k in FS_FIRST..fs_blocks {
+                fs_fat[k] = B_FREE;
+            }
+            fs_flush();
+        }
+    } else if m == 6 {
+        card_info();
+    }
+}
+
+fn file_info(f: u8) {
+    let d: *FileEnt = &fs_dir[f];
+    clear_rows(3, 23);
+    print(4, 6, "File info");
+    fs_name(6, 8, f);
+    print(6, 10, "Kind");
+    print(16, 10, fs_type_name(d.ty));
+    print(6, 11, "Size");
+    print(print_num(16, 11, d.size, 1), 11, " bytes");
+    print(6, 12, "Kept");
+    let c: u8 = print_num(16, 12, d.mon, 2);
+    put_char(c, 12, '-');
+    c = print_num(c + 1, 12, d.day, 2);
+    print_time(c + 2, 12, d.hour, d.min);
+    if d.ty == F_SAVE {
+        print(6, 13, "Slot");
+        print_num(16, 13, d.slot + 1, 1);
+    }
+    hint_bar("{A} OK");
+    wait_press(P_A | P_B);
+}
+
+fn card_info() {
+    clear_rows(3, 24);
+    print(4, 6, "Card info");
+    let c: u8 = print(4, 8, "Serial  ");
+    for j in 0..4 {
+        c = print_hex(c, 8, os.hdr[$0F - j]);
+    }
+    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
+    print(4, 10, "Boxes:");
+    let r: u8 = 11;
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        if buf2[b + 2] != 0 {
+            for q in 0..8 {
+                put_char(6 + q, r, buf2[b + 4 + q]);
+            }
+            c = print(16, r, "banks ");
+            c = print_num(c, r, buf2[b], 1);
+            put_char(c, r, '+');
+            print_num(c + 1, r, buf2[b + 2], 1);
+            r += 1;
+        }
+    }
+    hint_bar("{A} OK");
+    wait_press(P_A | P_B);
+}
+

@@ -1,0 +1,45 @@
+// OWL page 19: Drives' naming tools (decision 56): a new name for a file or for the card, typed on the keyboard.
+//   command: (1 << 6) | the file's entry (rename it), or 197 (rename the card).  Drives opens again after.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+include "../lib/files.owsc";
+include "../lib/keyboard.owsc";
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_DRIVES;
+    let c: u8 = os.ov_cmd;
+    page_frame("Drives");
+    if fs_mount() != 0 {
+        if c < 192 {
+            let f: u8 = c & 63;
+            for q in 0..16 {
+                buf[$300 + q] = fs_dir[f].name[q];
+            }
+            print(4, 6, "The file's new name:");
+            if kb_name(8, &buf[$300]) != 0 {
+                fs_ok(fs_rename(f, &buf[$300]));
+            }
+        } else {
+            for q in 0..16 {
+                buf[$300 + q] = os.hdr[$10 + q];
+            }
+            print(4, 6, "The card's new name:");
+            if kb_name(8, &buf[$300]) != 0 {
+                for q in 0..16 {
+                    os.hdr[$10 + q] = buf[$300 + q];
+                }
+                let sum: u16 = fl16(&os.hdr[0], $3E);
+                os.hdr[$3E] = sum as u8;
+                os.hdr[$3F] = (sum >> 8) as u8;
+                card_xfer(1, 1, 0, 0, &os.hdr[0] as u16, 64);
+            }
+        }
+    }
+    mmio_write(PPU_CTRL, 0);
+    os.ov_arg = PG_DRIVES;
+    os.ov_cmd = 1;
+    return ACT_PAGE;
+}

@@ -192,18 +192,39 @@ fn draw_clock() {
     }
 }
 
-// the alarm set in Time: rings once in its minute while the launcher is up
-let rang: u8;
-fn alarm() {
-    let m: u8 = rtc(2);
-    if (rtc(R_AL_ON) & 1) == 0 || rtc(4) != rtc(R_AL_H) || m != rtc(R_AL_M) || rang == m + 1 {
+// a card taken out or put in while the launcher is up (the kit notices it: idle.chg, decision 56).  The same card back:
+// carry on.  Another card, or a card where there was none: the boot page mounts it as at power-on (setup, card
+// dialogs), without counting a boot.
+fn card_swap() {
+    let c: u8 = idle.chg;
+    idle.chg = 0;
+    if c == 1 {
+        message(L_CARD_OUT);
         return;
     }
-    rang = m + 1;
-    message(L_ALARM);
-    for n in 0..3 {
-        chirp();
-        wait_frames(15);
+    card_check(1);
+    find_cart();
+    card_xfer(0, 1, 0, $0C, &numbuf[0] as u16, 4);
+    if os.card == C_PROFILE && numbuf[0] == os.hdr[$0C] && numbuf[1] == os.hdr[$0D] && numbuf[2] == os.hdr[$0E] &&
+       numbuf[3] == os.hdr[$0F] {
+        ctx.ok = 1;
+        message(L_CARD_BACK);
+        return;
+    }
+    mmio_write(PPU_CTRL, 0);
+    pages(PG_BOOT, 2);
+    draw_launcher();
+    set_pal(3, 1);
+    mmio_write(PPU_CTRL, SHOW_ALL);
+    message(os.msg);
+}
+
+fn find_cart() {
+    os.cart_src = 0;
+    if (bi.top.result & 6) == 6 {
+        os.cart_src = 2;
+    } else if (bi.side.result & 6) == 6 {
+        os.cart_src = 1;
     }
 }
 
@@ -368,7 +389,12 @@ fn launcher() {
             poppol(os.frames);
             if (os.frames & 63) == 0 {
                 draw_clock();
-                alarm();
+            }
+            if idle.ring == 95 {
+                message(L_ALARM);    // the kit rings it (over any app)
+            }
+            if idle.chg != 0 {
+                card_swap();
             }
             lp = pressed();
             l2 = pressed2();
@@ -438,12 +464,9 @@ fn launcher() {
 fn main() {
     font_load($40);
     mu.on = 0;                   // the song's RAM is not kept across a power-on or a program
-    os.cart_src = 0;
-    if (bi.top.result & 6) == 6 {
-        os.cart_src = 2;
-    } else if (bi.side.result & 6) == 6 {
-        os.cart_src = 1;
-    }
+    find_cart();
+    idle.chg = 0;
+    poke($FFE8, $30);            // a card change from before OWL started is not news
     if os.mark == MARK {
         os.decide = D_BACK;
         os.mark = 0;
