@@ -10,6 +10,211 @@ fn wait_vblank() {
     mmio_write(PPU_STAT, 2);
     while (mmio_read(PPU_STAT) & 2) == 0 {
     }
+    if mu.on != 0 {
+        music_tick();
+    }
+}
+
+// ==== music (decision 54) =============================================================================================
+// A song (.owa, made by tools/owa.py): 32 bytes of header ("OWA", version, the name in 16 bytes at +4), then rows: the
+// row's length in frames (0 ends the song), a count, then that many (PSG register, value) pairs, the register as its
+// offset from $8000 ($20-$3F).  A write to $2F (master) gets the listener's volume.  The level of a channel (for
+// Listen's bars) jumps to 15 when its trigger register is written and falls by one a frame.
+
+fn music_tick() {
+    let n: u8 = 0;
+    let t: u8 = 0;
+    asm {
+        ldi r0, #$03
+        ldi r1, #$F0                ; p0 = mu
+        ld r6, [p0 + 12]
+        addi r6, #1
+        st r6, [p0 + 12]
+        ld r6, [p0 + 13]
+        ldi r5, #0
+        adc r6, r5
+        st r6, [p0 + 13]            ; frames + 1
+        ld r6, [p0 + 8]
+        beq mt_l1
+        subi r6, #1
+        st r6, [p0 + 8]
+mt_l1:
+        ld r6, [p0 + 9]
+        beq mt_l2
+        subi r6, #1
+        st r6, [p0 + 9]
+mt_l2:
+        ld r6, [p0 + 10]
+        beq mt_l3
+        subi r6, #1
+        st r6, [p0 + 10]
+mt_l3:
+        ld r6, [p0 + 11]
+        beq mt_l4
+        subi r6, #1
+        st r6, [p0 + 11]            ; the levels fall
+mt_l4:
+        ld r6, [p0 + 3]
+        subi r6, #1
+        st r6, [p0 + 3]
+        jne mt_end                  ; still waiting
+        ld r3, [p0 + 4]
+        ld r2, [p0 + 5]             ; p1 = pos
+        ld r6, [p1 + 0]
+        bne mt_row
+        ld r6, [p0 + 2]
+        bne mt_loop
+        ldi r6, #0
+        st r6, [p0 + 0]             ; the end, no loop: off
+        ldi r4, #$80
+        ldi r5, #$2F
+        st r6, [p2 + 0]
+        jra mt_end
+mt_loop:
+        ld r3, [p0 + 6]
+        ld r2, [p0 + 7]             ; back to the start
+        ldi r6, #0
+        st r6, [p0 + 12]
+        st r6, [p0 + 13]
+        ld r6, [p1 + 0]
+mt_row:
+        st r6, [p0 + 3]             ; wait = the row's length
+        ld r6, [p1 + 1]
+        stz r6, @n
+        addi r3, #2
+        ldi r6, #0
+        adc r2, r6
+        ldz r6, @n
+        jeq mt_done
+mt_w:
+        ldi_p r5, [p1]+             ; the register
+        ldi_p r6, [p1]+             ; the value
+        ldi r4, #$80                ; p2 = $8000 + the register
+        cmpi r5, #$2F
+        bne mt_nm
+        andi r6, #$8F
+        stz r6, @t
+        ld r6, [p0 + 1]
+        shl r6
+        shl r6
+        shl r6
+        shl r6
+        ldz r4, @t
+        or r6, r4
+        ldi r4, #$80
+        jra mt_st
+mt_nm:
+        mov r4, r5
+        andi r4, #$13
+        cmpi r4, #1
+        bne mt_nl
+        stz r6, @t
+        mov r6, r5
+        shr r6
+        shr r6
+        andi r6, #3
+        addi r6, #$F8
+        ldi r4, #$03
+        mov r1, r6
+        ldi r6, #15
+        st r6, [p0 + 0]             ; the channel's level
+        ldi r1, #$F0
+        ldz r6, @t
+mt_nl:
+        ldi r4, #$80
+mt_st:
+        st r6, [p2 + 0]
+        ldz r6, @n
+        subi r6, #1
+        stz r6, @n
+        jne mt_w
+mt_done:
+        st r3, [p0 + 4]
+        st r2, [p0 + 5]
+mt_end:
+    };
+}
+
+// plays the song at MU_SONG from its start (mu.loop and mu.vol as set)
+fn music_play() {
+    mu.on = 0;
+    mu.start = MU_SONG + 32;
+    mu.pos = mu.start;
+    mu.wait = 1;
+    mu.frames = 0;
+    if mu.vol > 7 {
+        mu.vol = 5;
+    }
+    if peek(mu.start) != 0 {
+        mu.on = 1;
+    }
+}
+
+// ==== scores (decision 54) ============================================================================================
+// A game reports a score: kept in the profile box's score table under the running program's key (best six, highest
+// first), and a diary line.  Returns its place (1-6), 0 when it is not among the best or no profile is mounted.
+fn score_submit(score: u16) -> u8 {
+    if ctx.ok == 0 {
+        return 0;
+    }
+    prof_read(PF_SCORES, &buf2[0] as u16, 512);
+    let at: u16 = score_find();
+    let rank: u8 = score_put(at, score);
+    if rank != 0 {
+        prof_write(PF_SCORES + at, &buf2[at] as u16, 16);
+    }
+    log(V_SCORE, $80 | os.req_src, score);
+    return rank;
+}
+
+// the record in buf2 for the running program: its own, else the first empty one, else the last; made its own
+fn score_find() -> u16 {
+    let q: *u8 = &buf2[0];
+    let n: u8 = 0;
+    while n < 31 && key_is(q) == 0 && (q[0] | q[1] | q[2] | q[3]) != 0 {
+        q += 16;
+        n += 1;
+    }
+    if key_is(q) == 0 {
+        mem_fill(q as u16, 16, 0);
+        for k in 0..4 {
+            q[k] = ctx.key[k];
+        }
+    }
+    return (n as u16) << 4;
+}
+
+fn key_is(q: *u8) -> u8 {
+    for k in 0..4 {
+        if q[k] != ctx.key[k] {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// the score into the record's best six; its place (1-6) or 0
+fn score_put(at: u16, score: u16) -> u8 {
+    let w: *u16 = &buf2[at + 4] as *u16;
+    let rank: u8 = 0;
+    while rank < 6 && score <= w[rank] {
+        rank += 1;
+    }
+    if rank == 6 {
+        return 0;
+    }
+    let j: u8 = 5;
+    while j > rank {
+        w[j] = w[j - 1];
+        j -= 1;
+    }
+    w[rank] = score;
+    return rank + 1;
+}
+
+fn music_stop() {
+    mu.on = 0;
+    mmio_write(PSG_MASTER, 0);
 }
 
 fn wait_frames(n: u8) {
@@ -174,26 +379,6 @@ fn rule(row: u8) {
     fill_row(row, T_BAR);
 }
 
-// ---- art --------------------------------------------------------------------------------------------------------------
-// w x h tiles from a layout table
-fn draw_block(col: u8, row: u8, w: u8, h: u8, t: *u8) {
-    let k: u8 = 0;
-    for y in 0..h {
-        for x in 0..w {
-            put_tile(col + x, row + y, t[k]);
-            k += 1;
-        }
-    }
-}
-
-fn draw_mark(col: u8, row: u8) {
-    draw_block(col, row, 6, 5, &logo_t[0]);
-}
-
-fn draw_icon(col: u8, row: u8, i: u8) {
-    draw_block(col, row, 4, 4, &icon_t[(i as u16) << 4]);
-}
-
 // palette: fade step 0 (black) to 3 (full); navy = colour 0 the launcher's navy instead of black
 fn set_pal(k: u8, navy: u8) {
     let base: u8 = k << 4;
@@ -203,13 +388,6 @@ fn set_pal(k: u8, navy: u8) {
             c = bg_fade[k];
         }
         poke($8010 + i, c);
-    }
-}
-
-fn fade_in(navy: u8) {
-    for k in 0..4 {
-        set_pal(k, navy);
-        wait_frames(2);
     }
 }
 
@@ -226,39 +404,6 @@ fn screen_setup() {
     mmio_write($0C, 1);              // attribute map on, LYC at the start of the line
     clear_map();
     hide_sprites();
-}
-
-// ---- the slide: a new screen settles in from one side in 3 frames, under a pinned status bar ----------------------------
-// The status bar (rows 0-2) never moves: each frame the scroll is 0 down to line 23, then the slide's offset (a raster
-// split on the LYC flag, at the start of line 24's blank).  dir 0 from the right, 1 from the left.
-fn split_scroll(x: u16) {
-    mmio_write($02, 0);
-    mmio_write($09, 0);
-    mmio_write(PPU_LYC, 23);
-    mmio_write(PPU_STAT, 4);
-    while (mmio_read(PPU_STAT) & 4) == 0 {
-    }
-    while (mmio_read(PPU_STAT) & $40) == 0 {
-    }
-    mmio_write($02, x as u8);
-    mmio_write($09, (x >> 8) as u8 & 1);
-}
-
-data slide_r: u16 = [24, 16, 8];
-data slide_l: u16 = [488, 496, 504];
-
-fn slide_in(dir: u8) {
-    for k in 0..3 {
-        wait_vblank();
-        if dir == 0 {
-            split_scroll(slide_r[k]);
-        } else {
-            split_scroll(slide_l[k]);
-        }
-    }
-    wait_vblank();
-    mmio_write($02, 0);
-    mmio_write($09, 0);
 }
 
 // ---- the clock chip ----------------------------------------------------------------------------------------------------
@@ -302,61 +447,8 @@ fn prof_write(off: u16, ram: u16, len: u16) {
     card_xfer(1, ctx.src, ctx.bank, off, ram, len);
 }
 
-// the profile header copy in os.prof back to the card: the fields OWL owns ($00-$1B); the diary head and count and
-// the place clock after them belong to the system ROM's routines, which keep them on the card
-fn prof_save() {
-    if ctx.ok != 0 {
-        prof_write(0, &os.prof[0] as u16, PF_DHEAD);
-    }
-}
-
-fn tray_save() {
-    if ctx.ok != 0 {
-        prof_write(PF_TRAY, &os.tray[0] as u16, 64);
-    }
-}
-
-// the diary flag in the card context follows the profile's Pause flag
-fn ctx_flags() {
-    ctx.flags = 0;
-    if (os.prof[PF_FLAGS] & 1) == 0 {
-        ctx.flags = CTX_DIARY_ON;
-    }
-}
-
 fn log(verb: u8, app: u8, item: u16) {
     diary_write(verb, app, item);
-}
-
-// ---- device settings ----------------------------------------------------------------------------------------------------
-// os.set back to the clock chip, with its Fletcher-16 (sum1 at +30, sum2 at +31, both mod 255, over +0..+29)
-// Fletcher-16 of n bytes at p: (sum2 << 8) | sum1, both mod 255 (docs/MAPPER_CARD_LINK.md)
-fn fl16(p: *u8, n: u8) -> u16 {
-    let s1: u16 = 0;
-    let s2: u16 = 0;
-    for i in 0..n {
-        s1 += p[i];
-        if s1 >= 255 {
-            s1 -= 255;
-        }
-        s2 += s1;
-        if s2 >= 255 {
-            s2 -= 255;
-        }
-    }
-    return (s2 << 8) | s1;
-}
-
-fn settings_save() {
-    os.set[0] = 'O';
-    os.set[1] = 0;
-    let f: u16 = fl16(&os.set[0], 30);
-    os.set[30] = f as u8;
-    os.set[31] = (f >> 8) as u8;
-    for i in 0..32 {
-        rtc_set($0E + i, os.set[i]);
-    }
-    os.set_ok = 1;
 }
 
 // the slot of the running app's resume record under key (author KEY_AUTHOR, number n)
@@ -426,39 +518,15 @@ fn poppol_at(x: u16, y: u8, blink: u8) {
     sprite(7, x + 8, y + 8, poppol_t[t + 3], 0);
 }
 
-// PopPol says two lines (rows 4-5, from column 6), standing at the left; a short chirp unless the profile says quiet
-fn guide(a: *u8, b: *u8) {
-    fill_row(4, 0);
-    fill_row(5, 0);
-    poppol_at(16, 30, 0);
-    print(6, 4, a);
-    print(6, 5, b);
-    if (os.prof[PF_FLAGS] & 4) == 0 {
-        chirp();
-    }
-}
-
 // PopPol's chirp: one short high note on pulse channel 1 (it fades by itself)
 fn chirp() {
-    mmio_write(PSG_MASTER, $F7);
+    if mu.on == 0 {
+        mmio_write(PSG_MASTER, $F7);
+    }
     mmio_write(PSG_P1_ENV, $A2);
     mmio_write(PSG_P1_SWP, 0);
     mmio_write(PSG_P1_LO, $40);
     mmio_write(PSG_P1_HI, $C6);
-}
-
-// "press A" and wait for it (B also goes on)
-fn go_on(row: u8) {
-    print_mid(row, "Press A to go on.");
-    wait_press(P_A | P_B);
-}
-
-// the two things setup asks you to remember
-fn done_words() {
-    print(6, 13, "Two things to remember:");
-    print(6, 15, "Hold the OWL button any time for your Tray.");
-    print(6, 16, "Press Select in the launcher to ask me.");
-    go_on(20);
 }
 
 // n bytes from `to` set to v (DMA fill; the CPU waits)
@@ -489,134 +557,8 @@ fn print_hex(col: u8, row: u8, v: u8) -> u8 {
 }
 
 // ==== the Tray and the diary (was owl/lib/tray.owsc) ===================================================================
-fn icon_name(i: u8) -> *u8 {
-    if i == I_DRIVES {
-        return "Drives";
-    } else if i == I_NOTEBOOK {
-        return "Notebook";
-    } else if i == I_UTILITIES {
-        return "Utilities";
-    } else if i == I_TIME {
-        return "Time";
-    } else if i == I_LISTEN {
-        return "Listen";
-    } else if i == I_ARCADE {
-        return "Arcade";
-    } else if i == I_CART {
-        return "Cart";
-    }
-    return "Settings";
-}
-
-// a program by where it is (source 0 board ROM, 1 side card, 2 top card)
-fn prog_name(src: u8) -> *u8 {
-    if src == 1 {
-        return "the card game";
-    }
-    return "the cart";
-}
-
-// a Tray entry's name at col, row; returns the column after it
-fn entry_name(col: u8, row: u8, kind: u8, app: u8) -> u8 {
-    if kind == T_ICON {
-        return print(col, row, icon_name(app & 7));
-    }
-    return print(col, row, prog_name(app & 3));
-}
-
-fn tray_count() -> u8 {
-    let n: u8 = 0;
-    for i in 0..TRAY_MAX {
-        if os.tray[i << 2] != 0 {
-            n += 1;
-        }
-    }
-    return n;
-}
-
-// an entry into the Tray (no copies; when it is full the oldest goes); os.msg says what happened
-fn tray_add(kind: u8, app: u8, item: u16) {
-    let at: u8 = 255;
-    for i in 0..TRAY_MAX {
-        let k: u8 = i << 2;
-        if os.tray[k] == kind && os.tray[k + 1] == app && os.tray[k + 2] == item as u8 {
-            at = i;
-        }
-    }
-    os.msg = L_TRAY_ADD;
-    if at != 255 {
-        return;
-    }
-    if tray_count() == TRAY_MAX {
-        for i in 0..60 {
-            os.tray[i] = os.tray[i + 4];
-        }
-        os.tray[60] = 0;
-        os.msg = L_TRAY_FULL;
-    }
-    at = tray_count();
-    let w: u8 = at << 2;
-    os.tray[w] = kind;
-    os.tray[w + 1] = app;
-    os.tray[w + 2] = item as u8;
-    os.tray[w + 3] = (item >> 8) as u8;
-    tray_save();
-    log(V_TRAY, app, item);
-}
-
-// the Tray without entry n (the rest move up)
-fn tray_remove(n: u8) {
-    for i in (n << 2)..60 {
-        os.tray[i] = os.tray[i + 4];
-    }
-    for i in 60..64 {
-        os.tray[i] = 0;
-    }
-    tray_save();
-}
-
-// what a page answers to open a Tray entry (or a diary event): ACT_OPEN an icon, ACT_LAUNCH a program
-fn open_entry(kind: u8, app: u8) -> u8 {
-    if kind == T_ICON {
-        os.ov_arg = app & 7;
-        return ACT_OPEN;
-    }
-    os.req_src = app & 3;
-    os.req_base = 0;
-    if os.req_src == 0 {                // board ROM holds no games now: the cart that is in, through Cart
-        os.ov_arg = I_CART;
-        return ACT_OPEN;
-    }
-    return ACT_LAUNCH;
-}
 
 // ---- the diary ------------------------------------------------------------------------------------------------------------
-
-fn diary_count() -> u16 {
-    prof_read(PF_DHEAD, &dhead[0] as u16, 3);
-    return dhead[1] as u16 | ((dhead[2] as u16) << 8);
-}
-
-// event n, counting back from the newest (0); call diary_count first
-fn diary_event(n: u8) {
-    let slot: u8 = dhead[0] - 1 - n;
-    prof_read(PF_DIARY + ((slot as u16) << 3), &ev[0] as u16, 8);
-}
-
-// "12-06 09:31" at col, row
-fn print_when(col: u8, row: u8) -> u8 {
-    let c: u8 = print_num(col, row, ev[4], 2);
-    put_tile(c, row, '-' - 32);
-    c = print_num(c + 1, row, ev[5], 2);
-    return print_time(c + 1, row, ev[6], ev[7]);
-}
-
-// a setup or card screen: the page frame with this title, the notice cleared
-fn step(title: *u8) {
-    page_frame(title);
-    os.notice = 0;
-}
-
 
 // ---- shared conventions (decision 52) -----------------------------------------------------------------------------------
 // the hint bar, row 24: the buttons that do something here, at most four.  A button's name in braces is drawn as a

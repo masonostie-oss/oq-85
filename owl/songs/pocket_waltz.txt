@@ -1,0 +1,115 @@
+name: Pocket Waltz
+step: 10
+# melody  harmony  bass  drum   ('.' holds, '-' stops)
+# bar 1
+C5       A4       F2    k
+.        .        .     .
+F5       F4       F3    h
+.        .        .     .
+A5       F4       C3    s
+.        .        .     .
+# bar 2
+G5       G4       C3    k
+.        .        .     .
+E5       E4       C4    h
+.        .        .     .
+C5       E4       G3    s
+.        .        .     .
+# bar 3
+D5       A4       D3    k
+.        .        .     .
+F5       F4       D4    h
+.        .        .     .
+A5       F4       A3    s
+.        .        .     .
+# bar 4
+Bb4      Bb4      A#2   k
+.        .        .     .
+D5       F4       A#3   h
+.        .        .     .
+F5       F4       F3    s
+.        .        .     .
+# bar 5
+A5       A4       F2    k
+.        .        .     .
+C6       F4       F3    h
+.        .        .     .
+A5       F4       C3    s
+.        .        .     .
+# bar 6
+G5       G4       C3    k
+.        .        .     .
+E5       E4       C4    h
+.        .        .     .
+G5       E4       G3    s
+.        .        .     .
+# bar 7
+F5       Bb4      A#2   k
+.        .        .     .
+D5       F4       A#3   h
+.        .        .     .
+Bb4      F4       F3    s
+.        .        .     .
+# bar 8
+G5       G4       C3    k
+.        .        .     .
+.        E4       C4    h
+F5       F4       F2    .
+.        F4       C3    s
+.        .        .     .
+# bar 9
+D5       Bb4      A#2   k
+.        .        .     .
+F5       F4       A#3   h
+.        .        .     .
+Bb5      F4       F3    s
+.        .        .     .
+# bar 10
+A5       A4       F2    k
+.        .        .     .
+F5       F4       F3    h
+.        .        .     .
+C5       F4       C3    s
+.        .        .     .
+# bar 11
+Bb4      Bb4      G2    k
+.        .        .     .
+D5       G4       G3    h
+.        .        .     .
+G5       G4       D3    s
+.        .        .     .
+# bar 12
+E5       G4       C3    k
+.        .        .     .
+G5       E4       C4    h
+.        .        .     .
+C6       E4       G3    s
+.        .        .     .
+# bar 13
+Bb5      Bb4      A#2   k
+.        .        .     .
+A5       F4       A#3   h
+.        .        .     .
+G5       F4       F3    s
+.        .        .     .
+# bar 14
+F5       A4       F2    k
+.        .        .     .
+C5       F4       F3    h
+.        .        .     .
+A4       F4       C3    s
+.        .        .     .
+# bar 15
+G4       G4       C3    k
+.        .        .     .
+E5       E4       C4    h
+.        .        .     .
+G5       E4       G3    s
+.        .        .     .
+# bar 16
+F5       A4       F2    k
+.        .        .     .
+.        F4       F3    h
+-        .        .     .
+.        F4       C3    s
+.        .        .     .
