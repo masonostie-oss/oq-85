@@ -1,0 +1,57 @@
+// OWL page 20: How do I...? (decision 56), from Ask PopPol: a short built-in guide, one answer per question, the same
+// words on every OQ 85.  B goes back to Ask.
+
+include "../abi/owl.owsc";
+include "../gen/owl_art.owsc";
+include "../gen/owl_cfg.owsc";
+include "../lib/ui.owsc";
+
+const N_TOPICS = 10;
+
+data topic_t: *u8 = ["save my game?", "leave a game?", "write a note?", "rename or copy a file?",
+                     "make room on my card?", "set an alarm?", "play music?", "swap memory cards?",
+                     "fix a card that acts up?", "use the Tray?"];
+data answer_t: *u8 = [
+    "Games keep their saves on your memory card.", "Arcade lists them; Start there deletes them.",
+    "Hold the OWL button for a moment.", "You land back in the launcher.",
+    "Open Notebook and pick + New note.", "A opens the keyboard. B keeps the note.",
+    "Open Drives, pick the file, press Start.", "Then pick Rename file or Copy file.",
+    "Drives shows what is on your card.", "X deletes a file; Arcade removes games.",
+    "Open Time and press R until Alarm.", "It rings even while an app is open.",
+    "Open Listen and press A on a song.", "It keeps playing while you use OWL.",
+    "Go to the launcher, then swap the card.", "OWL sees the new card and sets it up.",
+    "In Drives press Start: Check the card.", "OWL checks it each time it starts too.",
+    "Press Y on an app to put it in the Tray.", "Hold the OWL button to see the Tray."];
+
+fn ov_main() -> u8 in $A000..$BFFF {
+    os.screen = S_TRAY;
+    page_frame("How do I...");
+    for i in 0..N_TOPICS {
+        print(print(6, 4 + i, "How do I "), 4 + i, topic_t[i]);
+    }
+    hint_bar("{A} Ask  {B} Back");
+    let k: u8 = 0;
+    loop {
+        k = choose(4, 4, N_TOPICS, k);
+        if k >= 254 {
+            break;
+        }
+        clear_rows(16, 20);
+        poppol_at(16, 132, 0);
+        print(6, 17, answer_t[k << 1]);
+        print(6, 18, answer_t[(k << 1) + 1]);
+        if (os.prof[PF_FLAGS] & 4) == 0 {
+            chirp();
+        }
+    }
+    for n in 4..8 {
+        sprite(n, 0, 240, 0, 0);
+    }
+    mmio_write(PPU_CTRL, 0);
+    if k == 254 {
+        return ACT_LAUNCHER;
+    }
+    os.ov_arg = PG_ASK;
+    os.ov_cmd = 1;
+    return ACT_PAGE;
+}

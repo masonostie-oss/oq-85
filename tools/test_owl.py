@@ -58,7 +58,7 @@ OW = 0x300
 D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
 S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_DRIVES, S_SETTINGS, S_TRAY = range(1, 10)
 PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tray=9, tests=10, ask=11, notebook=12,
-          time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19)
+          time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
 IDLE = 0x03E5                      # the kit's frame jobs (decision 56): frames, ring, rang, navy, tick, chg
@@ -849,6 +849,38 @@ def test_apps():
     b.keys("U")
     check("no button for 3 minutes: the screen dims; a press brings it back",
           dim == 10800 and b.m[IDLE] | b.m[IDLE + 1] << 8 < 100, str(dim))
+
+    # How do I...? (Ask, then its sixth line) and a game's saves in Arcade
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    c = bytearray(b.side())
+    fb = next(c[0x40 + 16 * i] * owp.BANK for i in range(8) if c[0x40 + 16 * i + 15] == 3)
+    key = bytes(b.bd.top.data[0x90:0x94]) if hasattr(b.bd, "top") and b.bd.top else bytes(4)
+    ent = b"TOP TEST CART   " + bytes([3, 0]) + struct.pack("<H", 10) + bytes([5, 12, 9, 9, 30]) + bytes(2) + key + \
+        bytes([1])
+    c[fb:fb + 32] = ent
+    c[fb + 0x800 + 5] = 0xFF
+    spec = board(side=c)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("SEL")
+    b.until(lambda b: b.page() == PG["ask"], 60)
+    b.keys("D D D D D A")
+    b.until(lambda b: b.page() == PG["howto"], 60)
+    b.keys("A")
+    check("Ask, How do I...?: ten questions; A on the first answers how saves work",
+          b.has("HOW DO I USE THE TRAY?") and b.has("GAMES KEEP THEIR SAVES"))
+    b.keys("B")
+    check("B goes back to Ask", b.until(lambda b: b.page() == PG["ask"], 60))
+    b.hold_owl(5)
+    b.press(KEYS["B"])
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("L A")                                    # the cursor is on Cart: L, Arcade
+    check("Arcade lists the cart's saves on your card: slot 2, the day it was made",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("SAVES       2 (12-09)"), b.screen())
+    b.keys("ST D A D A")
+    check("Start, Delete its saves (after a yes): gone from the card",
+          b.until(lambda b: b.has("NONE YET"), 60) and b.side()[fb] == 0)
 
     # a card taken out and put back while the launcher is up
     b = Box(board(side=profile_card(banks=8)))
