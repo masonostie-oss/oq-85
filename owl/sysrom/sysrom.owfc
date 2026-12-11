@@ -1,4 +1,4 @@
-; OWOS 85 system ROM, version 0.5: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; OWOS 85 system ROM, version 0.6: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
@@ -14,7 +14,7 @@
 .include "../../asm/oq85_mmio.inc"
 .include "sysram.inc"
 .equ ROM_MAJOR 0
-.equ ROM_MINOR 5
+.equ ROM_MINOR 6
 
 .org $C000
 reset:
@@ -1234,7 +1234,7 @@ irq_stub:
 
 ; ==== text ==========================================================================================================
 s_oqsys:    .asciz "OQ SYSTEM"
-s_foot:     .asciz "OQ SYSTEM ROM V0.5"
+s_foot:     .asciz "OQ SYSTEM ROM V0.6"
 s_e1a:      .asciz "RAM TEST FAILED"
 s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
 s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"
