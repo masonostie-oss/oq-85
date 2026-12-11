@@ -100,6 +100,22 @@ def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearra
     return card
 
 
+def top_drive() -> bytearray:
+    """A 64 KB memory card for the top slot used as a drive (decision 63): a Files box over banks 1-3 with one note,
+    SHOPPING (10 bytes in block 5)."""
+    card = owp.memory_card(4, "TOP DRIVE", 0x0BADCAFE, boxes=[(1, 3, "FILES", 1, 0x02, 3)])
+    d = owp.BANK
+    card[d:d + 16] = b"SHOPPING".ljust(16, b" ")
+    card[d + 16] = 1                                  # a note
+    struct.pack_into("<H", card, d + 18, 10)
+    card[d + 20] = 5                                  # its first block
+    card[d + 21:d + 25] = bytes([12, 9, 9, 30])
+    fat = bytearray([0xFE] * 5 + [0xFF] + [0] * 90 + [0xFE] * 160)
+    card[d + 0x800:d + 0x900] = fat
+    card[d + 5 * 512:d + 5 * 512 + 10] = b"eggs, milk"
+    return card
+
+
 def board(kind="station", setup=0x07, side=None, brom=None, pins=None):
     spec = OB.build(kind, b"", 0xC000)
     spec.brom = bytearray(BROM if brom is None else brom)
@@ -751,7 +767,7 @@ def test_apps():
     b2.keys("D A")
     check("X deletes a file after a yes: the list no longer has it", not b2.has("HI") and b2.page() == PG["drives"])
     b2.keys("RB")
-    check("R switches to the Cart tab: the cart's name", b2.has("TOP TEST CART"))
+    check("R switches to the Top tab: the game in the top slot, its name", b2.has("[TOP]") and b2.has("TOP TEST CART"))
     b2.keys("B")
     b2.until(lambda b: b.in_launcher(), 60)
 
@@ -837,7 +853,7 @@ def test_apps():
     # Arcade: the cart, install it on the card, play the installed copy, remove it
     b.keys("R A")
     check("Arcade: the cart in the slot on the shelf, its maker, no scores yet",
-          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("TOP TEST CART") and b.has("IN THE CART SLOT")
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("TOP TEST CART") and b.has("IN THE TOP SLOT")
           and b.has("BY OSTIE WORKS") and b.has("NO SCORES YET"))
     b.keys("ST A D A")
     b.frames(30)
@@ -864,6 +880,48 @@ def test_apps():
     box = b.side()[0x40:0x80]
     check("X removes it (after a yes): the banks go back to the Files box",
           box[0x12] == 6 and box[0x20:0x30] == bytes(16) and not b.has("ON YOUR CARD"), box.hex())
+
+    # two slots (decision 63): a drive in the top slot shows in Drives with its files; X deletes there
+    spec = board(side=profile_card())
+    spec.top, spec.top_ram = top_drive(), 0
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("A")
+    check("two slots: Drives opens on the Side tab, your card", b.until(lambda b: b.page() == PG["drives"], 60)
+          and b.has("[SIDE]") and b.has("MASON CARD"))
+    b.keys("RB")
+    check("a drive in the top slot: the Top tab shows its name, size, free space and its files",
+          b.has("[TOP]") and b.has("TOP DRIVE") and b.has("64 KB CARD") and b.has("45 KB FREE") and b.has("SHOPPING"),
+          b.screen())
+    b.keys("X D A")
+    top = bytes(b.bd.top.data)
+    check("X deletes a file on the top drive (after a yes): gone from its directory, its block free again",
+          not b.has("SHOPPING") and top[owp.BANK:owp.BANK + 16] == bytes(16) and top[owp.BANK + 0x805] == 0,
+          top[owp.BANK:owp.BANK + 16].hex())
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("D R A")
+    check("a drive is not a game: Arcade's shelf is empty", b.until(lambda b: b.page() == PG["arcade"], 60)
+          and b.has("PUT IN A GAME CART"))
+
+    # a game in each slot: Arcade shows both and plays either; Drives shows the side slot's game
+    spec = board(side="cart")
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("L A")
+    check("a game in each slot: Arcade's shelf has the top slot's game, then the side slot's",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.text(5).endswith("IN THE TOP SLOT")
+          and b.text(6).endswith("IN THE SIDE SLOT"), b.screen())
+    b.keys("D A")
+    check("A on the side slot's game starts it from the side slot; it returns to OWL",
+          b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 200) and b.ow(4) == 2
+          and bytes(b.m[0x70:0x73]) == bytes([0xC8, 0xE0, 0x5E]))
+    b.keys("U L A")
+    check("Drives: the Side tab shows the game in the side slot", b.until(lambda b: b.page() == PG["drives"], 60)
+          and b.has("[SIDE]") and b.has("A GAME:") and b.has("TOP TEST CART"), b.screen())
+    b.keys("A")
+    check("A on it plays it from the side slot",
+          b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 200) and b.ow(4) == 2)
 
     # the alarm rings on the launcher in its minute
     spec = board(side=profile_card())

@@ -27,6 +27,7 @@ let fs_dir: FileEnt[64] @ $3000;
 let fs_fat: u8[256] @ $3800;
 let fs_bank: u8;                 // the box's first bank (0: no Files box)
 let fs_blocks: u8;               // blocks in the box
+let fs_src: u8;                  // the card it is on: 1 the side card (yours), 2 a drive in the top slot (decision 63)
 
 // where block k is: its bank and the offset in that bank
 fn fs_at(k: u8) -> u16 {
@@ -41,6 +42,7 @@ fn fs_bank_of(k: u8) -> u8 {
 // Reads the directory and block table into app RAM.  1 when there is one.
 fn fs_mount() -> u8 {
     fs_bank = 0;
+    fs_src = 1;
     if ctx.ok == 0 || os.card != C_PROFILE {
         return 0;
     }
@@ -99,6 +101,27 @@ fn fs_mount() -> u8 {
     return 1;
 }
 
+// a drive in the top slot (decision 63): its Files box, if it has one (none is made there; a card is set up in the
+// side slot).  1 when there is one.
+fn fs_mount_top() -> u8 {
+    fs_bank = 0;
+    fs_src = 2;
+    card_xfer(0, 2, 0, $40, &buf2[0] as u16, 128);
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        if buf2[b + 15] == OWL_BOX_FILES && buf2[b + 2] != 0 && fs_bank == 0 {
+            fs_bank = buf2[b];
+            fs_set_blocks(buf2[b + 2]);
+        }
+    }
+    if fs_bank == 0 {
+        return 0;
+    }
+    card_xfer(0, 2, fs_bank, 0, $3000, 2048);
+    card_xfer(0, 2, fs_bank, $0800, $3800, 256);
+    return 1;
+}
+
 fn fs_set_blocks(banks: u8) {
     let n: u16 = (banks as u16) << 5;
     fs_blocks = 255;
@@ -138,8 +161,8 @@ fn fs_make(e: u8, bank: u8, banks: u8) {
 
 // the directory and block table back to the card (the last step of every change)
 fn fs_flush() {
-    card_xfer(1, 1, fs_bank, 0, $3000, 2048);
-    card_xfer(1, 1, fs_bank, $0800, $3800, 256);
+    card_xfer(1, fs_src, fs_bank, 0, $3000, 2048);
+    card_xfer(1, fs_src, fs_bank, $0800, $3800, 256);
 }
 
 fn fs_used(i: u8) -> u8 {
@@ -194,7 +217,7 @@ fn fs_read(i: u8, ram: u16, max: u16) -> u16 {
         if left < 512 {
             n = left;
         }
-        card_xfer(0, 1, fs_bank_of(k), fs_at(k), at, n);
+        card_xfer(0, fs_src, fs_bank_of(k), fs_at(k), at, n);
         at += n;
         left -= n;
         k = fs_fat[k];
@@ -267,7 +290,7 @@ fn fs_write(i: u8, name: *u8, ty: u8, key: u16, ram: u16, len: u16) -> u8 {
             n = left;
         }
         if n != 0 {
-            card_xfer(1, 1, fs_bank_of(b), fs_at(b), at, n);
+            card_xfer(1, fs_src, fs_bank_of(b), fs_at(b), at, n);
         }
         at += n;
         left -= n;

@@ -11,8 +11,8 @@ not: they grow by **adding**, never by moving or changing what has shipped.
 ## 1. The two machines
 | | Station 85 | Pocket 85 |
 |---|---|---|
-| Side slot | memory card (or a game card) | one slot: a memory card or a game card |
-| Top slot | game cart | none (reads `$FF`, STATUS bit 2 is 0) |
+| Side slot | a game or a drive (memory card), at most 512 KB; your profile is on the drive here | one slot: a memory card or a game card |
+| Top slot | a game or a drive, at most 1 MB (decision 64) | none (reads `$FF`, STATUS bit 2 is 0) |
 | Board ROM | 256 KB, OWL 85 | the same |
 | Device RAM | 32 KB, battery backed | the same |
 | Clock chip | MC146818 style, battery RAM holds the device settings | the same |
@@ -116,6 +116,10 @@ filed under it.
 **The memory card is 128 KB** (8 banks) at 1.0: OQ85.exe makes new cards that size and grows an older 64 KB card to
 128 KB without losing anything on it. OWL formats it with a profile box and a Files box in the free banks; Arcade
 installs a game as a program box whose banks come from the end of the Files box when no file uses them.
+Either slot takes a game or a drive (decision 64): OWL's Drives shows each slot by what is in it (a drive's Files box,
+or a game), Cart and Arcade play a game from either slot (Cart and Start take the top slot's when both hold one), and
+Arcade installs either slot's game on your card. The profile stays on the drive in the side slot; a drive in the top
+slot is files only (OWL makes no box there: a card is set up in the side slot).
 
 **The profile box** (box type 1, first bank; `owl/abi/card.owsc`): `$0000` profile header, `$0100` the Tray
 (16 x 4), `$0140` place keys (16 x 4), `$0180` place ages, `$0200` places (16 x 32), `$0400` saved bundles (8 x 80,

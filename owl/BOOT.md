@@ -126,7 +126,7 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 4 | `owl/ov/profile.owsc` | the profile part: name (keyboard), colour, PopPol on or off |
 | 5 | `owl/ov/card.owsc` | a blank card (Format) and a damaged header (Repair, Format), or Start without card |
 | 6 | `owl/ov/system.owsc` | the System screen: about, the clock, the power-on options, reset settings |
-| 7 | `owl/ov/drives.owsc` | Drives: the card (size, free space, its files: open, delete, card info) and the cart (name, play) |
+| 7 | `owl/ov/drives.owsc` | Drives: a tab per slot, by what is in it (decision 64): a drive (size, free space, its files: open, delete, card info) or a game (name, play) |
 | 8 | `owl/ov/settings.owsc` | Settings: this OQ 85, your card (diary), PopPol |
 | 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top) |
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
@@ -136,7 +136,7 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
 | 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
 | 16 | `owl/ov/listen.owsc` | Listen: the three built-in songs (a ROM page of their own, from `owl/songs/*.txt` by `tools/owa.py`) and the card's songs; they play on behind OWL's other apps |
-| 17 | `owl/ov/arcade.owsc` | Arcade: the cart in the slot and the games installed on the card; best scores; install and remove |
+| 17 | `owl/ov/arcade.owsc` | Arcade: the games in the top and side slots and the games installed on the card; best scores; install and remove |
 
 Shared code: `owl/lib/ui.owsc` (screen, text, input, card helpers; every page has its own copy, the compiler's
 `--prune` leaves out what a page does not use), `owl/lib/clock.owsc`, `owl/lib/tray.owsc`, `owl/lib/cardfmt.owsc`, `owl/lib/files.owsc` (the Files box), `owl/lib/keyboard.owsc`.
