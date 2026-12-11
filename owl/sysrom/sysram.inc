@@ -30,6 +30,8 @@
 .equ BI_STATUS  $020A   ; mapper STATUS at boot
 .equ BI_ROMVER  $020B   ; system ROM version: major, minor ($020B-$020C)
 .equ BI_CYC     $020D   ; reserved
+.equ BI_IRQ     $020E   ; 2 bytes: the running program's interrupt handler (irq_set, kit entry 80, v0.7), low then
+                        ; high; a high byte of 0 means none.  sys_launch and a program's return clear it.
 .equ BI_SET     $0210   ; 32 bytes: copy of the clock chip's settings (registers $0E-$2D), valid when BI_FLAGS bit 1
 .equ BI_WARM    $0230   ; 4 bytes: "OWL" + $85, written just before the hand-off; found at reset = warm boot
 .equ BI_CARD    $0240   ; 4 records of 8 bytes: source 0 board ROM ($0240), 1 side card ($0248), 2 top card ($0250),
