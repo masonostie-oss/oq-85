@@ -18,6 +18,11 @@
 `timescale 1ns/1ps
 `default_nettype none
 
+// File scope, not inside the module, so Yosys can read the RTL as it is (Yosys rejects an import inside a module).
+/* verilator lint_off IMPORTSTAR */
+import oq85_pkg::*;
+/* verilator lint_on IMPORTSTAR */
+
 module oq_sys (
     input  logic        clk,
     input  logic        reset_n,
@@ -28,7 +33,6 @@ module oq_sys (
     input  logic        mmio_we,
     input  logic [5:0]  irq_src        // {reserved (was SPI), timer, link, dma, lyc, vblank}
 );
-    import oq85_pkg::*;
 
     logic [5:0] cause;
 

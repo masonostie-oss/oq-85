@@ -5,6 +5,11 @@
 `timescale 1ns/1ps
 `default_nettype none
 
+// File scope, not inside the module, so Yosys can read the RTL as it is (Yosys rejects an import inside a module).
+/* verilator lint_off IMPORTSTAR */
+import oq85_pkg::*;
+/* verilator lint_on IMPORTSTAR */
+
 module oq_core8 (
     input  logic        clk,
     input  logic        ce,            // 1 system-cycle advance pulse
@@ -18,7 +23,6 @@ module oq_core8 (
     output logic        bus_req,
     output logic        halted
 );
-    import oq85_pkg::*;
 
     // ------------------------------------------------------------------------
     // Architectural State: R0-R7 (R7 = SP into $0100-$01FF), PC, FLAGS

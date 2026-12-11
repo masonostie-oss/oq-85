@@ -1,0 +1,7 @@
+# Area and flop count of each block, mapped to GF180MCU 7-track 5 V cells (typical corner).
+script scripts/synth/read_rtl.ys
+synth -top oq_top
+dfflibmap -liberty build/synth/lib/gf180_tt_025C_5v00.lib
+abc -liberty build/synth/lib/gf180_tt_025C_5v00.lib
+opt_clean
+tee -o build/synth/blocks_area.txt stat -liberty build/synth/lib/gf180_tt_025C_5v00.lib
