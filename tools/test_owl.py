@@ -58,9 +58,10 @@ OW = 0x300
 D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
 S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_DRIVES, S_SETTINGS, S_TRAY = range(1, 10)
 PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tray=9, tests=10, ask=11, notebook=12,
-          time=13, util=14, noteedit=15, listen=16, arcade=17)
+          time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
+IDLE = 0x03E5                      # the kit's frame jobs (decision 56): frames, ring, rang, navy, tick, chg
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
@@ -667,6 +668,48 @@ def test_apps():
     check("Drives after a power-off: the card's size and free space, the note in the file list",
           b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
           and b2.has("HI"))
+    # Drives' tools (decision 56): Start, then the menu
+    b2.keys("ST A")
+    check("Start, File info: the note's kind and size",
+          b2.until(lambda b: b.has("FILE INFO"), 60) and b2.has("NOTE") and b2.has("2 BYTES"))
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["drives"] and b.has("KB FREE"), 60)
+    b2.keys("ST D D A")
+    check("Copy file: a copy whose name ends in 2", b2.until(lambda b: b.has("COPIED"), 60))
+    b2.keys("A")
+    check("both are in the list", b2.until(lambda b: b.page() == PG["drives"] and b.has("HI 2"), 60))
+    b2.keys("ST D A")
+    b2.until(lambda b: b.page() == PG["dname"], 60)
+    b2.keys("X X R A ST")
+    check("Rename file: the keyboard, the old name rubbed out, a new one typed, Start keeps it",
+          b2.until(lambda b: b.page() == PG["drives"], 60) and b"w               \x01" in b2.side())
+    b2.keys("ST D D D A")
+    check("Check the card: all is well", b2.until(lambda b: b.has("ALL IS WELL"), 60))
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["drives"], 60)
+    b2.keys("ST D D D D D A")
+    b2.until(lambda b: b.page() == PG["dname"], 60)
+    b2.keys("D A ST")
+    hdr = b2.side()[:64]
+    check("Rename the card: the header's name and its checksum written",
+          b2.until(lambda b: b.page() == PG["drives"], 60) and hdr[0x10:0x1B] == b"MASON CARDa" and
+          struct.unpack("<H", hdr[0x3E:0x40])[0] == owp.fletcher16(hdr, 0, 0x3E), hdr[0x10:0x20])
+    b2.keys("ST D D D D A D A")
+    check("Erase all files (after a yes): the list is empty",
+          b2.until(lambda b: b.page() == PG["drives"] and b.has("NO FILES YET"), 60))
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+    b2.keys("L A")
+    b2.until(lambda b: b.page() == PG["notebook"], 60)
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["noteedit"], 60)
+    b2.keys("A")
+    b2.keys("D R R R R R A U R R A ST B")
+    b2.until(lambda b: b.page() == PG["notebook"], 60)
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+    b2.keys("R A")
+    b2.until(lambda b: b.page() == PG["drives"] and b.has("HI"), 60)
     b2.keys("X")
     b2.keys("D A")
     check("X deletes a file after a yes: the list no longer has it", not b2.has("HI") and b2.page() == PG["drives"])
@@ -786,7 +829,47 @@ def test_apps():
     spec.rtc = bytes(r)
     b = Box(spec)
     b.until(lambda b: b.in_launcher(4), 100)
-    check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 200))
+    check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 400))
+
+    # decision 56: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
+    spec = board(side=profile_card())
+    r = bytearray(spec.rtc)
+    r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1        # this minute: the kit looks every 256 frames, Time is open by then
+    spec.rtc = bytes(r)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("R A")                                    # the cursor is on Cart: R, Settings
+    b.until(lambda b: b.page() == PG["settings"], 60)
+    check("the alarm rings while an app is open (Settings; not only on the launcher)",
+          b.until(lambda b: b.m[IDLE + 2] != 0, 400) and b.page() == PG["settings"] and b.ow(3) != S_LAUNCHER)
+    b.m[IDLE] = (10790 & 255)
+    b.m[IDLE + 1] = 10790 >> 8
+    b.frames(20)
+    dim = b.m[IDLE] | b.m[IDLE + 1] << 8
+    b.keys("U")
+    check("no button for 3 minutes: the screen dims; a press brings it back",
+          dim == 10800 and b.m[IDLE] | b.m[IDLE + 1] << 8 < 100, str(dim))
+
+    # a card taken out and put back while the launcher is up
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.bd.set_pins(0)
+    check("the card taken out: the launcher says so and nothing is written to it",
+          b.until(lambda b: b.has("THE MEMORY CARD WAS TAKEN OUT"), 30) and b.m[0x260] == 0)
+    b.bd.set_pins(1)
+    check("the same card back: carry on", b.until(lambda b: b.has("YOUR CARD IS BACK"), 30) and b.m[0x260] == 1)
+
+    # the Files box is checked at every mount: blocks no file holds (a write cut off) are given back
+    c = bytearray(b.side())
+    fb = None
+    for e_ in range(8):
+        if c[0x40 + 16 * e_ + 15] == 3:
+            fb = c[0x40 + 16 * e_] * owp.BANK
+    c[fb + 0x800 + 9] = 0xFF                      # block 9 taken, but no file holds it
+    spec = board(side=c)
+    b = Box(spec)
+    check("power-on with a lost block in the Files box: put right, and the launcher says so",
+          b.until(lambda b: b.has("YOUR FILES WERE CHECKED AND PUT RIGHT"), 200) and b.side()[fb + 0x800 + 9] == 0)
 
 
 # ---------------------------------------------------------------- 7. RTL = emulator

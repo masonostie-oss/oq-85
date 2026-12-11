@@ -465,7 +465,11 @@ fn main() {
     font_load($40);
     mu.on = 0;                   // the song's RAM is not kept across a power-on or a program
     find_cart();
-    idle.chg = 0;
+    let rang: u8 = idle.rang;
+    mem_fill(&idle as u16, 11, 0);   // the kit's frame jobs start afresh (OS RAM is not cleared at power-on)
+    if os.mark == MARK {
+        idle.rang = rang;            // back from a program: the alarm that rang stays rung
+    }
     poke($FFE8, $30);            // a card change from before OWL started is not news
     if os.mark == MARK {
         os.decide = D_BACK;
