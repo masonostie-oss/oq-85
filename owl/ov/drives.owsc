@@ -1,7 +1,7 @@
 // OWL page 7: Drives, what is on your cards (the Master Bible's OWL '85 Work app; OWL 85 design "Drives").
 //   command 1  two tabs, L and R switch: Card (the memory card in the side slot: its name, size, free space and the
 //              files in its Files box) and Cart (the game cart in the top slot).
-// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (decision 56): the
+// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (decision 58): the
 // file's info, rename it, copy it; check the card (fs_check), erase all its files, rename the card, the card's info.
 // Cart: A plays it.  Its place (the tab) is kept.
 
@@ -93,10 +93,7 @@ fn draw_card() {
     for k in 0..nfiles {
         if k < ROWS {
             let f: u8 = fs_nth(0, k);
-            let nc: u8 = fs_name(4, 8 + k, f);
-            if fs_dir[f].ty == F_SAVE && nc < 20 {
-                put_char(nc + 1, 8 + k, '1' + fs_dir[f].slot);
-            }
+            fs_name(4, 8 + k, f);
             print(21, 8 + k, fs_type_name(fs_dir[f].ty));
             print(print_num(30, 8 + k, fs_dir[f].size, 1), 8 + k, " B");
             print_num(39, 8 + k, fs_dir[f].mon, 2);

@@ -62,7 +62,7 @@ PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tr
           time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
-IDLE = 0x03E5                      # the kit's frame jobs (decision 56): frames, ring, rang, navy, tick, chg
+IDLE = 0x03E5                      # the kit's frame jobs (decision 58): frames, ring, rang, navy, tick, chg
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
@@ -87,7 +87,7 @@ def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearra
     else:
         card = owp.memory_card(banks, "MASON CARD", 0x12345678, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)])
     b = PROFILE_BANK * owp.BANK
-    card[b:b + 0x1400] = bytes(0x1400)
+    card[b:b + 0x1480] = bytes(0x1480)           # what setup clears: header to the scores, and the save directory
     h = bytearray(32)
     h[0:4] = b"OWLP"
     h[5], h[6], h[7] = flags, 2, 1
@@ -364,49 +364,91 @@ def test_card_routines():
     ctx(ok=0)
     check("no profile mounted: 0", kit(76, struct.pack("<H", 9)) == 0)
 
-    # game_save / game_load (kit entries 77, 78, decision 56): a game's saves are files in the Files box
-    img[0x42] = 1                                     # the profile box keeps one bank; bank 2 becomes the Files box
-    img[0x60:0x70] = bytes([2, 0, 1, 0]) + b"FILES   " + bytes([0x78, 0x56, 2, 3])
-    F = 2 * owp.BANK
-    img[F:F + 0x0900] = bytes(0x0900)
-    img[F + 0x0800:F + 0x0805] = bytes([0xFE] * 5)
+    # game saves (kit entries 78 game_save, 79 game_load): 16 saves of up to 512 bytes in the profile box, $1400 on
+    D, S = B + 0x1400, B + 0x1600
+    img[D:D + 128] = bytes(128)              # a profile made by OWL's setup starts with an empty save directory
+    def save(slot, ram, n):
+        return kit(78, struct.pack("<BHH", slot, ram, n))
 
-    def kit16(n, args):
-        kit(n, args)
-        return e.r[4] | e.r[5] << 8
+    def load(slot, ram, n):
+        return kit(79, struct.pack("<BHH", slot, ram, n))
+    ctx(ok=0)
+    check("game_save with no profile mounted: 0, nothing written", save(0, 0x1000, 16) == 0 and not any(img[D:D + 128]))
+    ctx(key=(1, 0, 0x90, 0))
+    e.mem[0x1000:0x1200] = bytes((i * 7) & 255 for i in range(512))
+    r1 = save(0, 0x1000, 512)
+    e.mem[0x2000:0x2200] = bytes(512)
+    r2 = load(0, 0x2000, 512)
+    check("game_save then game_load, 512 bytes: 1 and 1, the bytes come back; the record holds the key and slot + 1, "
+          "the data is at $1600", r1 == 1 and r2 == 1 and e.mem[0x2000:0x2200] == e.mem[0x1000:0x1200] and
+          bytes(img[D:D + 5]) == bytes([1, 0, 0x90, 0, 1]) and bytes(img[S:S + 512]) == bytes(e.mem[0x1000:0x1200]))
+    e.mem[0x2000:0x2010] = bytes([9] * 16)
+    check("game_load of a slot never saved: 0, RAM untouched", load(1, 0x2000, 16) == 0 and
+          bytes(e.mem[0x2000:0x2010]) == bytes([9] * 16))
+    check("a save longer than 512 bytes: 3, nothing written", save(1, 0x1000, 513) == 3 and img[D + 12] == 0)
+    e.mem[0x1000:0x1004] = b"NEW!"
+    r = save(0, 0x1000, 4)
+    check("saving slot 0 again takes the same record (no second one)", r == 1 and bytes(img[S:S + 4]) == b"NEW!" and
+          img[D + 8 + 4] == 0)
+    ctx(key=(1, 0, 0x91, 0))
+    e.mem[0x1000:0x1004] = b"GAM2"
+    r1 = save(0, 0x1000, 4)
+    e.mem[0x2000:0x2004] = bytes(4)
+    r2 = load(0, 0x2000, 4)
+    check("another game's slot 0 is its own: the next record, and each game reads back its own",
+          r1 == 1 and r2 == 1 and bytes(e.mem[0x2000:0x2004]) == b"GAM2" and
+          bytes(img[D + 8:D + 13]) == bytes([1, 0, 0x91, 0, 1]) and bytes(img[S + 512:S + 516]) == b"GAM2")
+    ctx(key=(1, 0, 0x90, 0))
+    e.mem[0x2000:0x2004] = bytes(4)
+    load(0, 0x2000, 4)
+    first = bytes(e.mem[0x2000:0x2004])
+    for k in range(2, 16):
+        save(k, 0x1000, 4)
+    full = save(16, 0x1000, 4)
+    again = save(0, 0x1000, 4)
+    check("16 saves fill the card's records: the 17th gets 2 (no room) and takes nothing from another game; "
+          "a save that has a record still works", first == b"NEW!" and full == 2 and again == 1 and
+          bytes(img[D + 8:D + 12]) == bytes([1, 0, 0x91, 0]))
+    check("the mapper is as it was after the saves (slots on board ROM, page 0 and 1, writes off)",
+          [bd.reg_read(0xFFE0 + i) for i in range(7)] == [0, 0, 0, 0, 0, 1, 0])
 
-    e.mem[0x300 + 16] = 1                             # the running program: on the side card from bank 3
-    e.mem[0x300 + 17] = 3
-    img[3 * owp.BANK + 0x98:3 * owp.BANK + 0xA8] = b"TEST GAME       "
-    ctx(key=(1, 0, 0x77, 0))
-    data = bytes((i * 7) & 255 for i in range(1300))
-    e.mem[0x2000:0x2000 + len(data)] = data
-    r = kit(77, struct.pack("<BHH", 2, 0x2000, len(data)))
-    ent = bytes(img[F:F + 32])
-    fat = bytes(img[F + 0x800:F + 0x820])
-    check("game_save: 0; one directory entry (type 3, 1,300 bytes, the game's key and slot 2), three blocks chained",
-          r == 0 and ent[16] == 3 and ent[18:20] == struct.pack("<H", 1300) and ent[27:32] == bytes([1, 0, 0x77, 0, 2])
-          and fat[5:8] == bytes([6, 7, 0xFF]) and bytes(img[F + 5 * 512:F + 5 * 512 + 1300]) == data,
-          f"{r} {ent.hex()} {fat.hex()}")
-    e.mem[0x3000:0x3600] = bytes(0x600)
-    n = kit16(78, struct.pack("<BHH", 2, 0x3000, 0x600))
-    check("game_load: the 1,300 bytes come back", n == 1300 and bytes(e.mem[0x3000:0x3000 + 1300]) == data, str(n))
-    data2 = bytes(range(200))
-    e.mem[0x2000:0x2000 + 200] = data2
-    r = kit(77, struct.pack("<BHH", 2, 0x2000, 200))
-    fat = bytes(img[F + 0x800:F + 0x820])
-    check("saving the slot again: the same entry, one new block, the old three given back",
-          r == 0 and img[F + 32] == 0 and img[F + 20] == 8 and fat[5:9] == bytes([0, 0, 0, 0xFF]), fat.hex())
-    check("another slot is empty: game_load gives 0", kit16(78, struct.pack("<BHH", 1, 0x3000, 0x600)) == 0)
-    ctx(key=(1, 0, 0x78, 0))
-    check("another game does not see it", kit16(78, struct.pack("<BHH", 2, 0x3000, 0x600)) == 0)
-    r = kit(77, struct.pack("<BHH", 0, 0x2000, 30 * 512))
-    check("a save bigger than the free blocks: 2 (card full), nothing changed",
-          r == 2 and img[F + 32] == 0 and bytes(img[F + 0x800:F + 0x820]) == fat)
-    bd.set_pins(0)
-    ctx(key=(1, 0, 0x77, 0))
-    check("the card taken out: 1", kit(77, struct.pack("<BHH", 2, 0x2000, 200)) == 1)
-    bd.set_pins(1)
+    # a cart with its own save memory (kind 3; the top test cart has 3 ROM banks and 1 of save RAM): save n at n x 512
+    # there, whichever slot it runs from, profile or not; the card's save directory untouched
+    top = bd.top.data
+    R = 3 * owp.BANK
+    dir_before = bytes(img[D:D + 128])
+    bd.bus_write(0xFFE0, 2)                  # slot A on the top cart, base 0: "the running program"
+    bd.bus_write(0xFFE1, 0)
+    ctx(ok=0)
+    e.mem[0x1000:0x1100] = bytes((i * 3 + 1) & 255 for i in range(256))
+    r1 = save(5, 0x1000, 256)
+    e.mem[0x2000:0x2100] = bytes(256)
+    r2 = load(5, 0x2000, 256)
+    check("a cart with save memory: game_save and game_load use it (save 5 at 5 x 512 after the ROM banks), with no "
+          "profile mounted; the card's save directory untouched", r1 == 1 and r2 == 1
+          and bytes(top[R + 5 * 512:R + 5 * 512 + 256]) == bytes(e.mem[0x1000:0x1100])
+          and e.mem[0x2000:0x2100] == e.mem[0x1000:0x1100] and bytes(img[D:D + 128]) == dir_before, f"{r1} {r2}")
+    check("past the end of the cart's save memory (32 saves in one bank): 2, nothing written",
+          save(32, 0x1000, 16) == 2 and save(31, 0x1000, 513) == 3)
+    check("the mapper is as it was (slot A still on the cart, slot B on board ROM page 1, writes off)",
+          [bd.reg_read(0xFFE0 + i) for i in range(7)] == [2, 0, 0, 0, 0, 1, 0])
+    bd.bus_write(0xFFE0, 0)
+
+    # call_bank (kit entry 77): slot A on another page of the running program, a call, slot A back
+    bd.bus_write(0xFFE0, 1)                  # slot A on the side card, base bank 3, page 0: "the running program"
+    bd.bus_write(0xFFE1, 3)
+    bd.bus_write(0xFFE2, 0)
+    rt = owfc.assemble(".org $8100\nldi r0, #$0E\nldi r1, #$00\nldi r4, #$AB\nst r4, [p0 + 0]\nldi r0, #$FF\n"
+                       "ldi r1, #$E2\nld r4, [p0 + 0]\nldi r0, #$0E\nldi r1, #$01\nst r4, [p0 + 0]\nret\n", base_addr=0x8100)
+    img[3 * owp.BANK + 0x2100:3 * owp.BANK + 0x2100 + len(rt)] = rt
+    bd.refresh()
+    e.mem[0x0E00:0x0E02] = bytes(2)
+    kit(77, struct.pack("<BH", 1, 0x8100))
+    check("call_bank: the routine on page 1 ran (it saw PAGE_A = 1), and slot A is back on page 0",
+          bytes(e.mem[0x0E00:0x0E02]) == bytes([0xAB, 1]) and bd.reg_read(0xFFE2) == 0,
+          f"{bytes(e.mem[0x0E00:0x0E02]).hex()} page {bd.reg_read(0xFFE2)}")
+    bd.bus_write(0xFFE0, 0)
+    bd.bus_write(0xFFE1, 0)
 
 
 # ---------------------------------------------------------------- 3. first-run setup
@@ -456,6 +498,7 @@ def test_setup():
     check("the profile on the card: OWLP, colour 2, chattiness 1, PopPol on, the name, the card's serial as owner",
           p[0:4] == b"OWLP" and p[6] == 2 and p[7] == 1 and p[5] == 0 and p[8:24] == b"OW".ljust(16) and
           p[0x18:0x1A] == b.side()[0x0C:0x0E], p.hex())
+    check("and an empty save directory (the card held other bytes there before)", not any(b.prof(0x1400, 128)))
     b.keys("A")
     check("then the launcher: the name in the status bar, the clock in 12-hour style",
           b.until(lambda b: b.in_launcher(), 120) and b.text(1, 0, 10) == " OWL  OW" and b.text(1, 44) == "08:30",
@@ -674,7 +717,7 @@ def test_apps():
     check("Drives after a power-off: the card's size and free space, the note in the file list",
           b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
           and b2.has("HI"))
-    # Drives' tools (decision 56): Start, then the menu
+    # Drives' tools (decision 58): Start, then the menu
     b2.keys("ST A")
     check("Start, File info: the note's kind and size",
           b2.until(lambda b: b.has("FILE INFO"), 60) and b2.has("NOTE") and b2.has("2 BYTES"))
@@ -843,7 +886,7 @@ def test_apps():
     b.until(lambda b: b.in_launcher(4), 100)
     check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 400))
 
-    # decision 56: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
+    # decision 58: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
     spec = board(side=profile_card())
     r = bytearray(spec.rtc)
     r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1        # this minute: the kit looks every 256 frames, Time is open by then
@@ -866,12 +909,9 @@ def test_apps():
     b = Box(board(side=profile_card(banks=8)))
     b.until(lambda b: b.in_launcher(4), 100)
     c = bytearray(b.side())
-    fb = next(c[0x40 + 16 * i] * owp.BANK for i in range(8) if c[0x40 + 16 * i + 15] == 3)
-    key = bytes(b.bd.top.data[0x90:0x94]) if hasattr(b.bd, "top") and b.bd.top else bytes(4)
-    ent = b"TOP TEST CART   " + bytes([3, 0]) + struct.pack("<H", 10) + bytes([5, 12, 9, 9, 30]) + bytes(2) + key + \
-        bytes([1])
-    c[fb:fb + 32] = ent
-    c[fb + 0x800 + 5] = 0xFF
+    key = bytes(b.bd.top.data[0x90:0x94])
+    P = PROFILE_BANK * owp.BANK
+    c[P + 0x1400:P + 0x1408] = key + bytes([2, 0, 0, 0])      # a save record (decision 57): the cart's key, slot 1
     spec = board(side=c)
     b = Box(spec)
     b.until(lambda b: b.in_launcher(4), 100)
@@ -881,18 +921,18 @@ def test_apps():
     b.until(lambda b: b.page() == PG["howto"], 60)
     b.keys("A")
     check("Ask, How do I...?: ten questions; A on the first answers how saves work",
-          b.has("HOW DO I USE THE TRAY?") and b.has("GAMES KEEP THEIR SAVES"))
+          b.has("HOW DO I USE THE TRAY?") and b.has("A GAME SAVES TO ITS CART"))
     b.keys("B")
     check("B goes back to Ask", b.until(lambda b: b.page() == PG["ask"], 60))
     b.hold_owl(5)
     b.press(KEYS["B"])
     b.until(lambda b: b.in_launcher(), 60)
     b.keys("L A")                                    # the cursor is on Cart: L, Arcade
-    check("Arcade lists the cart's saves on your card: slot 2, the day it was made",
-          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("SAVES       2 (12-09)"), b.screen())
+    check("Arcade lists the cart's saves on your card (its save records)",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("SAVES       SLOT 2"), b.screen())
     b.keys("ST D A D A")
-    check("Start, Delete its saves (after a yes): gone from the card",
-          b.until(lambda b: b.has("NONE YET"), 60) and b.side()[fb] == 0)
+    check("Start, Delete its saves (after a yes): the records are freed",
+          b.until(lambda b: b.has("SAVES       NONE YET"), 60) and b.prof(0x1400, 8) == bytes(8))
 
     # tools/owcard.py (OQ85.exe's Card menu): a .txt put on the card from the PC is a note in Notebook; notes come back
     b = Box(board(side=profile_card(banks=8)))

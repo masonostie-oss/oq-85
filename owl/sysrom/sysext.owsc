@@ -1,4 +1,4 @@
-// System ROM routines written in OWSC (system ROM v0.5): the card routines of jump table entries 7-10, and the OWL kit
+// System ROM routines written in OWSC (system ROM v0.6): the card routines of jump table entries 7-10, and the OWL kit
 // (entries 12 on).
 // Compiled by tools/build_sysrom.py as a library at $E000 (no start code), with its own zero page so a program that
 // calls it keeps all of its own: variables $0C-$2F (the OS part of page 0; the boot code uses $00-$0B) and parameters

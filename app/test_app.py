@@ -175,7 +175,7 @@ def main():
           and w.on_error_screen(w.error_lo) and not w.on_error_screen(m2.emu.pc),
           f"{list(w.recent)[-3:]}")
 
-    # the Card menu (decision 56): the card out and back in while OWL runs, a note from the PC, another card
+    # the Card menu (decision 58): the card out and back in while OWL runs, a note from the PC, another card
     import owcard
     m2.set_card_present(False)
     for _ in range(30):

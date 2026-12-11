@@ -16,24 +16,9 @@ let mu: Music @ $03F0;
 const MU_SONG = $3A00;           // a song in RAM (.owa, at most MU_MAX bytes): app pages keep clear of $3A00-$3FFF
 const MU_MAX = 1536;
 
-// every frame while OWL runs (decision 56): idle dimming, the alarm, a card taken out or put in.  OS RAM $03E5-$03EF
+// every frame while OWL runs (decision 58): idle dimming, the alarm, a card taken out or put in.  OS RAM $03E5-$03EF
 // (after OwlState, before mu)
 struct Idle { frames: u16, ring: u8, rang: u8, navy: u8, tick: u8, chg: u8, _r: u8[4] }   // dim: frames = IDLE_DIM
 let idle: Idle @ $03E5;
 const IDLE_DIM = 10800;          // 3 minutes at 60 frames a second
 
-// a Files box directory entry (owl/lib/files.owsc); a game's save keeps the game's key in gkey and its slot in slot
-struct FileEnt { name: u8[16], ty: u8, flags: u8, size: u16, first: u8, mon: u8, day: u8, hour: u8, min: u8,
-                 key: u16, gkey: u8[4], slot: u8 }
-struct BoxEnt { start: u8, _s: u8, len: u8, _l: u8, name: u8[8], owner: u16, flags: u8, ty: u8 }
-
-// game saves (decision 56): what gs_open found, and its scratch in OWL's buffers (free while a game runs)
-struct GameSaves { bank: u8, blocks: u8, e: u8, free: u8, old: u8, size: u16, _r: u8 }
-let gs: GameSaves @ $0BF0;
-const GS_DIR = $0400;              // 512 bytes of the directory at a time (buf)
-let gs_box: BoxEnt[8] @ $0A40;     // the card's box table
-let gs_new: FileEnt @ $0AC0;       // the entry being written
-let gs_back: FileEnt @ $0AE0;      // and as read back
-const OWL_BOX_FILES = 3;         // box table type of the Files box (owl/lib/files.owsc)
-const F_SAVE = 3;                // a game's save in the Files box
-const FS_FIRST = 5;              // the Files box's first block for files

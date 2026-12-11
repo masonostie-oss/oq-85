@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""owcard: the Files box of an OQ 85 memory card image (.owc), from the PC side (decision 56).
+"""owcard: the Files box of an OQ 85 memory card image (.owc), from the PC side (decision 58).
 
 The layout is OWL's (owl/lib/files.owsc): a box table entry of type 3; in its first bank a directory of 64 entries of
 32 bytes, a block table of 256 bytes at $0800 (0 free, $FF last block, $FE not usable, else the next block), and 512-byte

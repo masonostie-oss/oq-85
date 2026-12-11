@@ -41,7 +41,7 @@ KIT_ALL = {n + 12: name for n, name in enumerate([
     "icon_name", "prog_name", "entry_name", "tray_count", "tray_add", "tray_remove", "open_entry",
     "diary_count", "diary_event", "print_when", "step",
     "hint_bar", "box", "menu", "confirm", "help", "put_ext", "put_char", "music_play", "music_stop", "score_submit",
-    "game_save", "game_load",
+    "call_bank", "game_save", "game_load",
 ])}
 KIT = {n: name for n, name in KIT_ALL.items() if name not in RETIRED}
 

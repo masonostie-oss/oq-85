@@ -1,4 +1,4 @@
-// OWL page 20: How do I...? (decision 56), from Ask PopPol: a short built-in guide, one answer per question, the same
+// OWL page 20: How do I...? (decision 58), from Ask PopPol: a short built-in guide, one answer per question, the same
 // words on every OQ 85.  B goes back to Ask.
 
 include "../abi/owl.owsc";
@@ -12,7 +12,7 @@ data topic_t: *u8 = ["save my game?", "leave a game?", "write a note?", "rename 
                      "make room on my card?", "set an alarm?", "play music?", "swap memory cards?",
                      "fix a card that acts up?", "use the Tray?"];
 data answer_t: *u8 = [
-    "Games keep their saves on your memory card.", "Arcade lists them; Start there deletes them.",
+    "A game saves to its cart or to your card.", "Arcade lists a game's saves; Start deletes.",
     "Hold the OWL button for a moment.", "You land back in the launcher.",
     "Open Notebook and pick + New note.", "A opens the keyboard. B keeps the note.",
     "Open Drives, pick the file, press Start.", "Then pick Rename file or Copy file.",

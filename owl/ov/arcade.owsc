@@ -1,7 +1,7 @@
 // OWL page 17: Arcade, the game shelf (the Master Bible's OWL '85 Play app; decision 54).
 //   command 1  the shelf: the game cart in the slot first, then the games installed on your memory card.  The game
 //              under the cursor shows its maker and your best six scores (games report them with score_submit).
-// The game's saves on your card are listed (decision 56: games keep them with game_save); Start can delete them.
+// The game's saves on your card are listed (games keep them with game_save, decision 57); Start can delete them.
 // A plays.  Start: install the cart's game on your card (Station; its banks come from the end of the Files box, which
 // must have them free) or remove an installed one (X does too; asks first; the banks go back to the Files box).
 // Its place (the game under the cursor) is kept.
@@ -152,46 +152,42 @@ fn detail() {
     }
 }
 
-// a save of the game under the cursor (game_save puts the game's key in gkey)?
-fn is_save(i: u8) -> u8 {
-    let d: *FileEnt = &fs_dir[i];
-    return fs_used(i) != 0 && d.ty == F_SAVE && d.gkey[0] == hdr[$10] && d.gkey[1] == hdr[$11] &&
-           d.gkey[2] == hdr[$12] && d.gkey[3] == hdr[$13];
+// a save record (profile box, decision 57) of the game under the cursor?  The records are in buf2.
+fn is_save(r: u8) -> u8 {
+    let q: u8 = r << 3;
+    return buf2[q + 4] != 0 && buf2[q] == hdr[$10] && buf2[q + 1] == hdr[$11] && buf2[q + 2] == hdr[$12] &&
+           buf2[q + 3] == hdr[$13];
 }
 
-// row 17: the game's saves on your card, by slot, with the day each was made
+// row 17: the game's saves on your card (game_save keeps them in the profile box), by slot
 fn saves_line() {
-    if has_fs == 0 {
-        return;
-    }
-    let c: u8 = print(4, 17, "Saves");
-    let n: u8 = 0;
-    c = 16;
-    for i in 0..FS_ENTRIES {
-        if is_save(i) != 0 && c < 44 {
-            c = print_num(c, 17, (fs_dir[i].slot + 1) as u16, 1);
-            c = print(c, 17, " (");
-            c = print_num(c, 17, fs_dir[i].mon as u16, 2);
-            put_char(c, 17, '-');
-            c = print_num(c + 1, 17, fs_dir[i].day as u16, 2);
-            c = print(c, 17, ")  ");
-            n += 1;
+    prof_read(PF_SAVES, &buf2[0] as u16, SAVE_RECS * 8);
+    print(4, 17, "Saves");
+    let c: u8 = 16;
+    for r in 0..SAVE_RECS {
+        if is_save(r) != 0 && c < 46 {
+            c = print(c, 17, "slot ");
+            c = print_num(c, 17, buf2[(r << 3) + 4] as u16, 1);
+            c += 2;
         }
     }
-    if n == 0 {
+    if c == 16 {
         print(16, 17, "none yet");
     }
 }
 
+// Start, Delete its saves: the game's records are freed (asks first)
 fn delete_saves() {
     if confirm("Delete this game's saves?", "Yes, delete them") == 0 {
         return;
     }
-    for i in 0..FS_ENTRIES {
-        if is_save(i) != 0 {
-            fs_delete(i);
+    prof_read(PF_SAVES, &buf2[0] as u16, SAVE_RECS * 8);
+    for r in 0..SAVE_RECS {
+        if is_save(r) != 0 {
+            mem_fill(&buf2[r << 3] as u16, 8, 0);
         }
     }
+    prof_write(PF_SAVES, &buf2[0] as u16, SAVE_RECS * 8);
 }
 
 fn run() -> u8 {
@@ -262,7 +258,7 @@ fn run() -> u8 {
                     m = 1;
                 }
             }
-            if m == 1 && has_fs != 0 {
+            if m == 1 && ctx.ok != 0 {
                 read_hdr(g_src[sel], g_base[sel]);
                 delete_saves();
             }

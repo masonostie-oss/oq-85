@@ -45,8 +45,8 @@ program runs unchanged on the board. Try it: `python3 tools/parity.py <rom> --bo
   table cover the image from `$0100` (the tag holds the headers and their own checksums).
 - **Save RAM of a kind 3 cart** follows its ROM banks.
 - **System ROM entries a program may call** (decision 55): 11 `sys_exit` and 76 `score_submit` (score in `$F0-$F1`);
-  from system ROM 0.6 (decision 56) also 77 `game_save` (slot `$F0`, RAM address `$F1-$F2`, length `$F3-$F4`; r4 0 saved,
-  1 no card, 2 card full, 3 card taken out) and 78 `game_load` (slot, RAM address, most bytes; r4:r5 the size, 0 none).
+  from system ROM 0.6 also 37 `card_xfer`, 77 `call_bank`, 78 `game_save`, 79 `game_load` (decision 57,
+  docs/PLATFORM_CONTRACT.md).
   The OWL kit entries retired by the ROM plan (owl/sysrom/kit_abi.txt, `retired`) go to error E9; no game used them.
 
 ## Measured
