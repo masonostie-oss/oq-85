@@ -224,6 +224,12 @@ fn status_bar() {
     draw_clock();
 }
 
+data msg_t: *u8 = ["", "", "That program cannot start.", "Added to the Tray. Hold OWL to see it.", "",
+                   "", "No card: nothing will be kept.", "Settings saved.", "The Tray is full: the oldest made room.",
+                   "Safe start: your card is left alone.", "Put in a game cart to play.",
+                   "Your files were checked and put right.", "The memory card was taken out.",
+                   "Your card is back. Carry on."];
+
 fn message(id: u8) {
     fill_row(19, 0);
     os.said = id != L_NONE;
@@ -231,22 +237,10 @@ fn message(id: u8) {
     if id == L_LATER {
         let c: u8 = print(10, 19, icon_name(os.cursor));
         print(c + 1, 19, "comes in a later stage.");
-    } else if id == L_REFUSED {
-        print_mid(19, "That program cannot start.");
-    } else if id == L_TRAY_ADD {
-        print_mid(19, "Added to the Tray. Hold OWL to see it.");
-    } else if id == L_GUEST {
-        print_mid(19, "No card: nothing will be kept.");
-    } else if id == L_SAVED {
-        print_mid(19, "Settings saved.");
-    } else if id == L_TRAY_FULL {
-        print_mid(19, "The Tray is full: the oldest made room.");
-    } else if id == L_SAFE {
-        print_mid(19, "Safe start: your card is left alone.");
     } else if id == L_ALARM {
         print_time(print(17, 19, "Alarm! It is "), 19, rtc(4), rtc(2));
-    } else if id == L_NO_CART {
-        print_mid(19, "Put in a game cart to play.");
+    } else if id <= L_CARD_BACK {
+        print_mid(19, msg_t[id]);
     }
 }
 

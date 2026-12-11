@@ -13,6 +13,72 @@ fn wait_vblank() {
     if mu.on != 0 {
         music_tick();
     }
+    frame_jobs();
+}
+
+// ==== every frame while OWL runs (decision 56) ===========================================================================
+// The screen dims after 3 minutes with no button down and wakes on the next press; the alarm set in Time rings over
+// any app (a look at the clock every 256 frames, six chirps, os.msg = L_ALARM for the launcher); a card taken out or
+// put in is noticed (idle.chg 1 out, 2 in): the profile stops being written at once; the launcher carries on if the
+// same card comes back and mounts anything else.  Games never call this (they have their own frame wait).
+fn frame_jobs() {
+    if (mmio_read(R_PAD) | (mmio_read(R_PAD2) & $1F)) != 0 {
+        if idle.frames == IDLE_DIM {
+            set_pal(3, idle.navy);
+        }
+        idle.frames = 0;
+    } else if idle.frames < IDLE_DIM {
+        idle.frames += 1;
+        if idle.frames == IDLE_DIM {
+            set_pal(1, idle.navy);
+        }
+    }
+    if idle.ring != 0 {
+        idle.ring -= 1;
+        if (idle.ring & 15) == 0 {
+            chirp();
+        }
+    }
+    idle.tick += 1;
+    if idle.tick == 0 {
+        alarm_check();
+    }
+    if (peek($FFE8) & $10) != 0 {
+        poke($FFE8, $10);
+        card_changed(peek($FFE8) & 1);
+    }
+}
+
+fn alarm_check() {
+    let m: u8 = rtc(2);
+    if (rtc(R_AL_ON) & 1) != 0 && rtc(4) == rtc(R_AL_H) && m == rtc(R_AL_M) && idle.rang != m + 1 {
+        idle.rang = m + 1;
+        idle.ring = 96;
+        if idle.frames == IDLE_DIM {
+            set_pal(3, idle.navy);
+        }
+        idle.frames = 0;
+        os.msg = L_ALARM;
+    }
+}
+
+// taken out: the profile is not written again until it is back (os.hdr keeps its serial); put in: the launcher looks
+fn card_changed(here: u8) {
+    if here == 0 {
+        ctx.ok = 0;
+        idle.chg = 1;
+    } else {
+        idle.chg = 2;
+    }
+}
+
+fn key_at(a: *u8, b: *u8) -> u8 {
+    for k in 0..4 {
+        if a[k] != b[k] {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 // ==== music (decision 54) =============================================================================================
@@ -185,12 +251,7 @@ fn score_find() -> u16 {
 }
 
 fn key_is(q: *u8) -> u8 {
-    for k in 0..4 {
-        if q[k] != ctx.key[k] {
-            return 0;
-        }
-    }
-    return 1;
+    return key_at(q, &ctx.key[0]);
 }
 
 // the score into the record's best six; its place (1-6) or 0
@@ -382,6 +443,9 @@ fn rule(row: u8) {
 // palette: fade step 0 (black) to 3 (full); navy = colour 0 the launcher's navy instead of black
 fn set_pal(k: u8, navy: u8) {
     let base: u8 = k << 4;
+    if k == 3 {
+        idle.navy = navy;
+    }
     for i in 0..16 {
         let c: u8 = pal_fade[base + i];
         if i == 0 && navy != 0 {
@@ -667,4 +731,197 @@ fn help(line: *u8) -> u8 {
         return 1;
     }
     return 0;
+}
+
+// ==== game saves (decision 56) ============================================================================================
+// A game keeps its saves as files in the card's Files box (layout: owl/lib/files.owsc): type 3, named after the game
+// and the slot ("TEN 85 1"), the game's key at +27 and the slot (0-7) at +31.  Arcade lists a game's saves, Drives
+// shows them as files.  The write is safe against a pulled card or a power cut: the data blocks, then the block table
+// with the new blocks taken, then the directory entry, then the old blocks freed; a cut between leaves the old save or
+// the new one and some blocks taken for nothing, which OWL's next look at the Files box gives back (fs_check).
+// While a game runs OWL's scratch is free: the block table goes in buf2, the directory 512 bytes at a time in buf.
+
+// 0 saved, 1 no card or no Files box, 2 the card is full, 3 the card was taken out (or did not keep the data)
+fn game_save(slot: u8, ram: u16, len: u16) -> u8 {
+    if gs_open(slot) != 0 {
+        return 1;
+    }
+    let e: u8 = gs.e;
+    if e == 255 {
+        e = gs.free;
+    }
+    let first: u8 = gs_take(len);
+    if e == 255 || first == 0 {
+        return 2;                    // nothing on the card has changed
+    }
+    gs_chain(1, first, ram, len);
+    gs_fat();
+    gs_entry(slot, len, first);
+    gs_rw(1, 0, (e as u16) << 5, &gs_new as u16, 32);
+    gs_free(gs.old);
+    gs_fat();
+    if card_here() == 0 {
+        return 3;
+    }
+    log(V_SAVED, $80 | os.req_src, slot as u16);
+    return 0;
+}
+
+// takes free blocks for len bytes in the block table (buf2) and chains them; the first, or 0 when they do not fit
+fn gs_take(len: u16) -> u8 {
+    let need: u8 = ((len + 511) >> 9) as u8;
+    let first: u8 = 0;
+    let prev: u8 = 0;
+    let k: u8 = FS_FIRST;
+    if len > 32768 {
+        return 0;
+    }
+    while k < gs.blocks && need != 0 {
+        if buf2[k] == 0 {
+            if first == 0 {
+                first = k;
+            } else {
+                buf2[prev] = k;
+            }
+            buf2[k] = $FF;
+            prev = k;
+            need -= 1;
+        }
+        k += 1;
+    }
+    if need != 0 {
+        return 0;
+    }
+    return first;
+}
+
+data stamp_t: u8 = [8, 7, 4, 2];
+
+// the new directory entry (gs_new): the game's name (from its program header; Drives adds the slot), the time
+fn gs_entry(slot: u8, len: u16, first: u8) {
+    card_xfer(0, os.req_src, os.req_base, $98, &gs_new as u16, 16);
+    gs_new.ty = F_SAVE;
+    gs_new.flags = 0;
+    gs_new.size = len;
+    gs_new.first = first;
+    let t: *u8 = &gs_new.mon;
+    for z in 0..4 {
+        t[z] = rtc(stamp_t[z]);      // mon, day, hour, min
+    }
+    gs_new.key = ctx.key[2] as u16 | ((ctx.key[3] as u16) << 8);
+    dma(&ctx.key[0] as u16, &gs_new.gkey[0] as u16, 4);
+    gs_new.slot = slot;
+}
+
+fn gs_free(k0: u8) {
+    let k: u8 = k0;
+    let guard: u8 = 0;
+    while k >= FS_FIRST && k < gs.blocks && guard < 255 {
+        let nx: u8 = buf2[k];
+        buf2[k] = 0;
+        k = nx;
+        guard += 1;
+    }
+}
+
+// the save in this slot into RAM at ram (at most max bytes); its size, 0 when there is none
+fn game_load(slot: u8, ram: u16, max: u16) -> u16 {
+    if gs_open(slot) != 0 || gs.e == 255 {
+        return 0;
+    }
+    let n: u16 = gs.size;
+    if n > max {
+        n = max;
+    }
+    gs_chain(0, gs.old, ram, n);
+    return n;
+}
+
+// 1 when the card the profile is on is in its slot
+fn card_here() -> u8 {
+    let st: u8 = peek($FFE8);
+    if ctx.src == 2 {
+        st = st >> 2;
+    }
+    return st & 1;
+}
+
+// finds the Files box, reads its block table into buf2 and looks for the running game's save in this slot (gs.e,
+// gs.old its first block, gs.size) and a free entry (gs.free).  0 when it is there.
+fn gs_open(slot: u8) -> u8 {
+    if ctx.ok == 0 || card_here() == 0 {
+        return 1;
+    }
+    gs.bank = 0;
+    gs_rw(0, $FF, $40, &gs_box as u16, 128);
+    let b: *BoxEnt = &gs_box[0];
+    for e in 0..8 {
+        if b.ty == OWL_BOX_FILES && b.len != 0 {
+            gs.bank = b.start;
+            gs.blocks = 255;
+            if b.len < 8 {
+                gs.blocks = b.len << 5;
+            }
+        }
+        b += 1;
+    }
+    if gs.bank == 0 {
+        return 1;
+    }
+    gs_rw(0, 0, $0800, &buf2[0] as u16, 256);
+    gs.e = 255;
+    gs.free = 255;
+    for c in 0..4 {
+        gs_rw(0, 0, (c as u16) << 9, GS_DIR, 512);
+        for j in 0..16 {
+            gs_look(slot, (c << 4) + j, (GS_DIR + ((j as u16) << 5)) as *FileEnt);
+        }
+    }
+    return 0;
+}
+
+fn gs_look(slot: u8, i: u8, d: *FileEnt) {
+    if d.name[0] == 0 {
+        if gs.free == 255 {
+            gs.free = i;
+        }
+    } else if d.ty == F_SAVE && d.slot == slot && key_at(&d.gkey[0], &ctx.key[0]) != 0 {
+        gs.e = i;
+        gs.old = d.first;
+        gs.size = d.size;
+    }
+}
+
+fn gs_chain(op: u8, k0: u8, ram: u16, len: u16) {
+    let k: u8 = k0;
+    let at: u16 = ram;
+    let left: u16 = len;
+    while left != 0 && k >= FS_FIRST && k < gs.blocks {
+        let n: u16 = 512;
+        if left < 512 {
+            n = left;
+        }
+        gs_rw(op, k >> 5, ((k & 31) as u16) << 9, at, n);
+        at += n;
+        left -= n;
+        k = buf2[k];
+    }
+}
+
+fn gs_fat() {
+    gs_rw(1, 0, $0800, &buf2[0] as u16, 256);
+}
+
+// a transfer with the profile's card, in bank gs.bank + b (b = $FF: bank 0)
+fn gs_rw(op: u8, b: u8, off: u16, ram: u16, len: u16) {
+    rq.op = op;
+    rq.src = ctx.src;
+    rq.bank = gs.bank + b;
+    if b == $FF {
+        rq.bank = 0;
+    }
+    rq.off = off;
+    rq.ram = ram;
+    rq.len = len;
+    card_rw();
 }

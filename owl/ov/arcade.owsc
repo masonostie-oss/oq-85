@@ -234,16 +234,9 @@ fn files_entry() -> u8 {
     return 255;
 }
 
-fn say(s: *u8) {
-    clear_rows(15, 23);
-    print(4, 18, s);
-    hint_bar("{A} OK");
-    wait_press(P_A | P_B);
-}
-
 fn install() {
     if os.card != C_PROFILE || has_fs == 0 {
-        say("Installing needs your memory card.");
+        say("Installing needs your memory card.", "");
         return;
     }
     read_hdr(2, 0);
@@ -258,7 +251,7 @@ fn install() {
         }
     }
     if fe == 255 || free_e == 255 || hdr[9] != 0 || need == 0 || buf2[fe + 2] <= need {
-        say("Not enough room on your card.");
+        say("Not enough room on your card.", "");
         return;
     }
     // the Files box gives up its last `need` banks: their blocks must be free
@@ -267,7 +260,7 @@ fn install() {
     let k: u16 = first;
     while k < 256 && k < fs_blocks as u16 {
         if fs_fat[k] != B_FREE && fs_fat[k] != B_NONE {
-            say("Not enough room: your files use it.");
+            say("Not enough room: your files use it.", "");
             return;
         }
         k += 1;
@@ -312,7 +305,7 @@ fn install() {
     buf2[free_e + 15] = 2;
     card_xfer(1, 1, 0, $40, &buf2[0] as u16, 128);
     log(V_MADE, I_ARCADE, 0);
-    say("Installed. It plays without the cart.");
+    say("Installed. It plays without the cart.", "");
 }
 
 fn remove() {

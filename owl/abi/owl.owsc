@@ -119,6 +119,9 @@ const L_SAVED = 7;               // settings saved
 const L_TRAY_FULL = 8;
 const L_SAFE = 9;                // safe start: the card is left alone
 const L_NO_CART = 10;            // Cart with no game cart in
+const L_FIXED = 11;              // the Files box was put right at mount (decision 56)
+const L_CARD_OUT = 12;           // the memory card was taken out
+const L_CARD_BACK = 13;          // the same card is back
 
 // the alarm, in the clock chip's battery RAM (set in Time, rung by the launcher)
 const R_AL_H = $2E;

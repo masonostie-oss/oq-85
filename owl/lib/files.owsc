@@ -6,22 +6,23 @@
 //   $0800 the block table: one byte per 512-byte block: 0 free, $FF the last block of a file, $FE not usable,
 //         else the next block of the file
 //   blocks 5 and up hold the files ($0A00 on); a box of n banks has n x 32 blocks (at most 255)
-// A write puts the data blocks first and the directory and block table last, so a power cut leaves the old file or
-// the new one, never half of one.  The directory and block table are kept in app RAM while a page runs.
+// A write (decision 56) puts the data blocks first, then the block table with the new blocks taken, then the one
+// directory entry, then the block table with the old blocks freed: a power cut or a pulled card leaves the old file or
+// the new one, never half of one, and at worst some blocks taken for nothing, which fs_check gives back at the next
+// mount.  A game's saves (the kit's game_save) are written the same way.  The directory and block table are kept in app RAM while a page runs.
 
-struct FileEnt { name: u8[16], ty: u8, flags: u8, size: u16, first: u8, mon: u8, day: u8, hour: u8, min: u8,
-                 key: u16, _r: u8[5] }
+// struct FileEnt (32 bytes) is in owl/kit/kit_decl.owsc
 
-const OWL_BOX_FILES = 3;            // box table type (1 is the profile box, 2 a program box)
+// OWL_BOX_FILES (3), F_SAVE (3) and FS_FIRST (5) are in owl/kit/kit_decl.owsc (game saves use them too)
 const F_NOTE = 1;
 const F_SONG = 2;
-const F_SAVE = 3;
 const F_PICTURE = 4;
 const FS_ENTRIES = 64;
-const FS_FIRST = 5;              // the first block for files
 const B_FREE = 0;
 const B_END = $FF;
 const B_NONE = $FE;
+const FS_FULL = 255;             // fs_write: no room (nothing on the card changed)
+const FS_GONE = 254;             // fs_write: the card was taken out (or did not keep it)
 
 let fs_dir: FileEnt[64] @ $3000;
 let fs_fat: u8[256] @ $3800;
@@ -37,13 +38,44 @@ fn fs_bank_of(k: u8) -> u8 {
     return fs_bank + (k >> 5);
 }
 
-// finds the Files box (and makes one on a card that has none yet, in the banks after the profile box).
-// Reads the directory and block table into app RAM.  1 when there is one.
+// the Files box's entry in the card's box table (read into buf2), or 255
+fn fs_find() -> u8 {
+    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
+    for e in 0..8 {
+        let b: u8 = e << 4;
+        if buf2[b + 15] == OWL_BOX_FILES && buf2[b + 2] != 0 {
+            return b;
+        }
+    }
+    return 255;
+}
+
+// finds the Files box and reads its directory and block table into app RAM; 1 when there is one (the boot page makes
+// it: fs_prepare)
 fn fs_mount() -> u8 {
     fs_bank = 0;
     if ctx.ok == 0 || os.card != C_PROFILE {
         return 0;
     }
+    let fe: u8 = fs_find();
+    if fe == 255 {
+        return 0;
+    }
+    fs_bank = buf2[fe];
+    fs_set_blocks(buf2[fe + 2]);
+    card_xfer(0, 1, fs_bank, 0, $3000, 2048);
+    card_xfer(0, 1, fs_bank, $0800, $3800, 256);
+    return 1;
+}
+
+// the boot page, each time it mounts a profile: the Files box made in the banks after the other boxes when the card
+// has none, grown into new banks when the card grew (OQ85.exe makes its cards bigger), and checked (fs_check).
+// Returns what fs_check put right.
+fn fs_prepare() -> u8 {
+    if ctx.ok == 0 || os.card != C_PROFILE {
+        return 0;
+    }
+    let had: u8 = fs_mount();
     card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
     let free_e: u8 = 255;
     let prof_e: u8 = 255;
@@ -63,14 +95,9 @@ fn fs_mount() -> u8 {
             prof_e = b;
         }
     }
-    if fe != 255 {
-        fs_bank = buf2[fe];
-        fs_set_blocks(buf2[fe + 2]);
-        card_xfer(0, 1, fs_bank, 0, $3000, 2048);
-        card_xfer(0, 1, fs_bank, $0800, $3800, 256);
+    if had != 0 {
         let end: u8 = fs_bank + buf2[fe + 2];
         if end >= used_end && end < os.banks {
-            // the card grew (OQ85.exe makes its cards 128 KB now): the new banks join the Files box
             let k: u8 = fs_blocks;
             buf2[fe + 2] = os.banks - fs_bank;
             fs_set_blocks(buf2[fe + 2]);
@@ -81,7 +108,7 @@ fn fs_mount() -> u8 {
             fs_flush();
             card_xfer(1, 1, 0, $40, &buf2[0] as u16, 128);
         }
-        return 1;
+        return fs_check();
     }
     if free_e == 255 {
         return 0;
@@ -92,11 +119,10 @@ fn fs_mount() -> u8 {
         buf2[prof_e + 2] = 1;
         used_end = buf2[prof_e] + 1;
     }
-    if used_end >= os.banks {
-        return 0;
+    if used_end < os.banks {
+        fs_make(free_e, used_end, os.banks - used_end);
     }
-    fs_make(free_e, used_end, os.banks - used_end);
-    return 1;
+    return 0;
 }
 
 fn fs_set_blocks(banks: u8) {
@@ -224,7 +250,7 @@ fn fs_write(i: u8, name: *u8, ty: u8, key: u16, ram: u16, len: u16) -> u8 {
             }
         }
         if e == 255 {
-            return 255;
+            return FS_FULL;
         }
     }
     let need: u16 = (len + 511) >> 9;
@@ -256,7 +282,7 @@ fn fs_write(i: u8, name: *u8, ty: u8, key: u16, ram: u16, len: u16) -> u8 {
         if first != 0 {
             fs_free_chain(first);
         }
-        return 255;
+        return FS_FULL;
     }
     let b: u8 = first;
     let at: u16 = ram;
@@ -273,9 +299,7 @@ fn fs_write(i: u8, name: *u8, ty: u8, key: u16, ram: u16, len: u16) -> u8 {
         left -= n;
         b = fs_fat[b];
     }
-    if old != 0 {
-        fs_free_chain(old);
-    }
+    fs_flush_fat();                  // the new blocks are taken; the old file is still whole
     let d: *FileEnt = &fs_dir[e];
     for q in 0..16 {
         d.name[q] = ' ';
@@ -294,17 +318,126 @@ fn fs_write(i: u8, name: *u8, ty: u8, key: u16, ram: u16, len: u16) -> u8 {
     d.hour = rtc(4);
     d.min = rtc(2);
     d.key = key;
-    fs_flush();
+    mem_fill(&d.gkey[0] as u16, 5, 0);
+    card_xfer(1, 1, fs_bank, (e as u16) << 5, d as u16, 32);
+    if old != 0 {
+        fs_free_chain(old);
+        fs_flush_fat();
+    }
+    return fs_still(e);
+}
+
+// after a write: e when the card still holds entry e as it is in RAM, else FS_GONE (the card was taken out)
+fn fs_still(e: u8) -> u8 {
+    card_xfer(0, 1, fs_bank, (e as u16) << 5, &buf2[0] as u16, 32);
+    let d: *u8 = &fs_dir[e].name[0];
+    for q in 0..32 {
+        if buf2[q] != d[q] {
+            return FS_GONE;
+        }
+    }
     return e;
+}
+
+fn fs_flush_fat() {
+    card_xfer(1, 1, fs_bank, $0800, $3800, 256);
+}
+
+// a new name for file i (16 bytes, space padded)
+fn fs_rename(i: u8, name: *u8) -> u8 {
+    for q in 0..16 {
+        fs_dir[i].name[q] = name[q];
+    }
+    card_xfer(1, 1, fs_bank, (i as u16) << 5, &fs_dir[i] as u16, 32);
+    return fs_still(i);
+}
+
+// a copy of file i under a new entry (through RAM at ram, which must hold the whole file); the new entry, or FS_FULL,
+// FS_GONE
+fn fs_copy(i: u8, ram: u16, max: u16) -> u8 {
+    if fs_dir[i].size > max {
+        return FS_FULL;
+    }
+    let n: u16 = fs_read(i, ram, max);
+    for q in 0..16 {
+        buf[$300 + q] = fs_dir[i].name[q];
+    }
+    let w: u8 = 16;
+    while w > 0 && buf[$300 + w - 1] == ' ' {
+        w -= 1;
+    }
+    if w > 13 {
+        w = 13;
+    }
+    buf[$300 + w] = ' ';
+    buf[$300 + w + 1] = '2';
+    buf[$300 + w + 2] = 0;
+    return fs_write(255, &buf[$300], fs_dir[i].ty, fs_dir[i].key, ram, n);
+}
+
+// OWL's look at the Files box (the boot page, each time it mounts a card, and Drives' Check the card): every file's chain of blocks is followed; a block two files claim, a
+// link off the end of the box or a size longer than the chain is cut back, and blocks no file holds are given back
+// (what a power cut or a pulled card in the middle of a write leaves).  The number of things put right.
+fn fs_check() -> u8 {
+    let seen: *u8 = &buf[0];
+    let fixes: u8 = 0;
+    mem_fill(seen as u16, 256, 0);
+    for i in 0..FS_ENTRIES {
+        if fs_used(i) != 0 {
+            fixes += fs_check_one(i, seen);
+        }
+    }
+    for k in FS_FIRST..fs_blocks {
+        if fs_fat[k] != B_FREE && seen[k] == 0 {
+            fs_fat[k] = B_FREE;
+            fixes += 1;
+        }
+    }
+    if fixes != 0 {
+        fs_flush();
+    }
+    return fixes;
+}
+
+fn fs_check_one(i: u8, seen: *u8) -> u8 {
+    let d: *FileEnt = &fs_dir[i];
+    let k: u8 = d.first;
+    if k < FS_FIRST || k >= fs_blocks || seen[k] != 0 {
+        mem_fill(d as u16, 32, 0);   // nothing of it is left
+        return 1;
+    }
+    let n: u16 = 0;
+    let fix: u8 = 0;
+    loop {
+        seen[k] = 1;
+        n += 512;
+        let nx: u8 = fs_fat[k];
+        if nx == B_END {
+            break;
+        }
+        if nx < FS_FIRST || nx >= fs_blocks || seen[nx] != 0 {
+            fs_fat[k] = B_END;
+            fix = 1;
+            break;
+        }
+        k = nx;
+    }
+    if d.size > n {
+        d.size = n;
+        fix = 1;
+    }
+    return fix;
 }
 
 fn fs_delete(i: u8) {
     if fs_used(i) == 0 {
         return;
     }
-    fs_free_chain(fs_dir[i].first);
+    let k: u8 = fs_dir[i].first;
     mem_fill(&fs_dir[i].name[0] as u16, 32, 0);
-    fs_flush();
+    card_xfer(1, 1, fs_bank, (i as u16) << 5, &fs_dir[i] as u16, 32);
+    fs_free_chain(k);
+    fs_flush_fat();
 }
 
 // the file's name at col, row (trailing spaces left out); returns the column after it
@@ -326,4 +459,16 @@ fn fs_type_name(ty: u8) -> *u8 {
         return ftype_t[0];
     }
     return ftype_t[ty];
+}
+
+// what went wrong with a write, said plainly; 1 when it went well
+fn fs_ok(e: u8) -> u8 {
+    if e == FS_FULL {
+        say("The card is full.", "Delete something in Drives and try again.");
+    } else if e == FS_GONE {
+        say("The memory card was taken out.", "Put it back in and try again.");
+    } else {
+        return 1;
+    }
+    return 0;
 }

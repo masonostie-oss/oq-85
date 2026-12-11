@@ -17,6 +17,7 @@ let text: u8[8192] @ $1000;
 let tlen: u16;
 let cur: u16;
 let top: u16;                    // the first row shown
+let failed: u8;                  // a keep that the card refused: B leaves without it
 let rows: u8;                    // rows of text shown (fewer while the keyboard is open)
 let fe: u8;                      // the note's directory entry (255: new)
 let changed: u8;
@@ -28,6 +29,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     os.screen = S_NOTEBOOK;
     has_fs = fs_mount();
     fe = os.ov_cmd;
+    failed = 0;
     tlen = 0;
     if fe != 255 && has_fs != 0 && fs_used(fe) != 0 {
         tlen = fs_read(fe, $1000, MAXLEN);
@@ -199,9 +201,10 @@ fn words() -> u16 {
 }
 
 // keeps the note on the card when it changed: its name is the start of its first line
-fn keep() {
-    if changed == 0 || has_fs == 0 || tlen == 0 {
-        return;
+// 1 when it is kept (or there is nothing to keep), 0 when the card could not take it (said on screen)
+fn keep() -> u8 {
+    if changed == 0 || has_fs == 0 || tlen == 0 || failed != 0 {
+        return 1;
     }
     mem_fill(&buf[0] as u16, 17, 0);
     let j: u8 = 0;
@@ -216,11 +219,14 @@ fn keep() {
         }
     }
     let e: u8 = fs_write(fe, &buf[0], F_NOTE, KEY_NOTEBOOK, $1000, tlen);
-    if e != 255 {
-        fe = e;
-        log(V_MADE, I_NOTEBOOK, e as u16);
+    if fs_ok(e) == 0 {
+        failed = 1;                  // the note stays on the screen; B again leaves without it
+        return 0;
     }
+    fe = e;
+    log(V_MADE, I_NOTEBOOK, e as u16);
     changed = 0;
+    return 1;
 }
 
 // the editor; 254 if the OWL button sent it home
@@ -262,13 +268,16 @@ fn edit() -> u8 {
         wait_vblank();
         let k: u8 = pressed();
         let k2: u8 = pressed2();
-        if (k2 & P2_OWL) != 0 {
-            keep();
-            return 254;
-        }
-        if (k & P_B) != 0 {
-            keep();
-            return 0;
+        if (k2 & P2_OWL) != 0 || (k & P_B) != 0 {
+            if keep() != 0 {
+                if (k & P_B) != 0 {
+                    return 0;
+                }
+                return 254;
+            }
+            ed_frame();
+            settle_pad();
+            continue;
         }
         if (k & P_LEFT) != 0 && cur > 0 {
             cur -= 1;
@@ -296,7 +305,7 @@ fn edit() -> u8 {
             settle_pad();
         }
         if (k & P_START) != 0 && has_fs != 0 {
-            let m: u8 = menu("Word count|Delete this note");
+            let m: u8 = menu("Word count|Delete this note|Undo my changes");
             if m == 0 {
                 fill_row(23, 0);
                 let wc: u8 = print(1, 23, "Words: ");
@@ -307,8 +316,15 @@ fn edit() -> u8 {
                     fs_delete(fe);
                 }
                 return 0;
-            } else if m == 254 {
-                keep();
+            } else if m == 2 && changed != 0 {
+                tlen = 0;                // back to the note as it is on the card
+                if fe != 255 {
+                    tlen = fs_read(fe, $1000, MAXLEN);
+                }
+                cur = tlen;
+                top = 0;
+                changed = 0;
+            } else if m == 254 && keep() != 0 {
                 return 254;
             }
             ed_frame();
