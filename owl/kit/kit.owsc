@@ -635,7 +635,7 @@ fn menu(items: *u8) -> u8 {
 // the one dialog: a question with No (the cursor starts there; B also means no) and the yes answer.  1 for yes.
 // The caller draws its screen again afterwards.
 fn confirm(q: *u8, yes: *u8) -> u8 {
-    box(8, 9, 34, 7);
+    box(8, 9, 38, 7);           // cols 8-45: a 32-character question at col 11 keeps three blank columns each side
     print(11, 10, q);
     print(13, 12, "No");
     print(13, 13, yes);
