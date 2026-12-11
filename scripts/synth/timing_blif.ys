@@ -1,0 +1,13 @@
+# Flattened generic netlist with every flop cut open, for the timing estimate in timing.py:
+# a flop's output becomes an input and its D becomes an output, so ABC sees each register-to-register,
+# input-to-register and register-to-pin path as one block of logic.
+script scripts/synth/read_rtl.ys
+synth -top oq_top -flatten
+tee -o build/synth/flat_generic_stat.txt stat
+dffunmap
+expose -evert-dff
+expose -evert-dff
+tribuf -logic
+techmap
+opt_clean
+write_blif build/synth/timing_raw.blif
