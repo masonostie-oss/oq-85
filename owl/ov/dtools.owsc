@@ -1,4 +1,4 @@
-// OWL page 18: Drives' tools (decision 58), opened from Drives' Start menu; Drives opens again after.  The two that
+// OWL page 18: Drives' tools (decision 63), opened from Drives' Start menu; Drives opens again after.  The two that
 // type a name (rename the file, rename the card) are page 19 (owl/ov/dname.owsc).
 //   command: (tool << 6) | the file's entry for tools 0-2 (file info, rename, copy); 192 + tool for 3-6 (check the
 //   card, erase all its files, rename the card, the card's info).

@@ -268,7 +268,7 @@ fn step(title: *u8) {
     os.notice = 0;
 }
 
-// a notice in a box over the page: two lines and A to go on (decision 58: plain words that say what to do)
+// a notice in a box over the page: two lines and A to go on (decision 63: plain words that say what to do)
 fn say(a: *u8, b: *u8) {
     box(4, 9, 42, 6);
     print(6, 10, a);

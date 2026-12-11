@@ -132,12 +132,12 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |
 | 12 | `owl/ov/notebook.owsc` | Notebook: the list of notes (new, open, delete) |
-| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the kit's frame wait rings it over any app, decision 58) |
+| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the kit's frame wait rings it over any app, decision 63) |
 | 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
 | 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
 | 16 | `owl/ov/listen.owsc` | Listen: the three built-in songs (a ROM page of their own, from `owl/songs/*.txt` by `tools/owa.py`) and the card's songs; they play on behind OWL's other apps |
 | 17 | `owl/ov/arcade.owsc` | Arcade: the cart in the slot and the games installed on the card; best scores, the game's saves; install and remove |
-| 18 | `owl/ov/dtools.owsc` | Drives' tools (decision 58): file info, copy, check the card, erase all files, card info |
+| 18 | `owl/ov/dtools.owsc` | Drives' tools (decision 63): file info, copy, check the card, erase all files, card info |
 | 19 | `owl/ov/dname.owsc` | Drives' naming tools: rename a file, rename the card (the keyboard) |
 | 20 | `owl/ov/howto.owsc` | How do I...? (from Ask): ten short answers |
 

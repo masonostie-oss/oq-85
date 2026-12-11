@@ -1,7 +1,7 @@
 // OWL page 7: Drives, what is on your cards (the Master Bible's OWL '85 Work app; OWL 85 design "Drives").
 //   command 1  two tabs, L and R switch: Card (the memory card in the side slot: its name, size, free space and the
 //              files in its Files box) and Cart (the game cart in the top slot).
-// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (decision 58): the
+// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (decision 63): the
 // file's info, rename it, copy it; check the card (fs_check), erase all its files, rename the card, the card's info.
 // Cart: A plays it.  Its place (the tab) is kept.
 

@@ -119,7 +119,7 @@ const L_SAVED = 7;               // settings saved
 const L_TRAY_FULL = 8;
 const L_SAFE = 9;                // safe start: the card is left alone
 const L_NO_CART = 10;            // Cart with no game cart in
-const L_FIXED = 11;              // the Files box was put right at mount (decision 58)
+const L_FIXED = 11;              // the Files box was put right at mount (decision 63)
 const L_CARD_OUT = 12;           // the memory card was taken out
 const L_CARD_BACK = 13;          // the same card is back
 
@@ -146,7 +146,7 @@ const PG_UTIL = 14;              // 1 Utilities
 const PG_NOTE_ED = 15;           // Notebook's editor: command = the note's file entry (255 new)
 const PG_LISTEN = 16;            // 1 Listen
 const PG_ARCADE = 17;            // 1 Arcade
-const PG_DTOOLS = 18;            // Drives' tools (decision 58): (tool << 6) | file, or 192 + tool
+const PG_DTOOLS = 18;            // Drives' tools (decision 63): (tool << 6) | file, or 192 + tool
 const PG_HOWTO = 20;             // 1 How do I...? (from Ask)
 const PG_DNAME = 19;             // Drives' naming tools: (1 << 6) | file (rename it), 197 (rename the card)
 

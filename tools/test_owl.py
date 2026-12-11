@@ -62,7 +62,7 @@ PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tr
           time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
-IDLE = 0x03E5                      # the kit's frame jobs (decision 58): frames, ring, rang, navy, tick, chg
+IDLE = 0x03E5                      # the kit's frame jobs (decision 63): frames, ring, rang, navy, tick, chg
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
@@ -749,7 +749,7 @@ def test_apps():
     check("Drives after a power-off: the card's size and free space, the note in the file list",
           b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
           and b2.has("HI"))
-    # Drives' tools (decision 58): Start, then the menu
+    # Drives' tools (decision 63): Start, then the menu
     b2.keys("ST A")
     check("Start, File info: the note's kind and size",
           b2.until(lambda b: b.has("FILE INFO"), 60) and b2.has("NOTE") and b2.has("2 BYTES"))
@@ -918,7 +918,7 @@ def test_apps():
     b.until(lambda b: b.in_launcher(4), 100)
     check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 400))
 
-    # decision 58: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
+    # decision 63: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
     spec = board(side=profile_card())
     r = bytearray(spec.rtc)
     r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1        # this minute: the kit looks every 256 frames, Time is open by then
