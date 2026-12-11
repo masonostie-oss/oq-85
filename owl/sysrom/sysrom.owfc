@@ -1,4 +1,4 @@
-; OWOS 85 system ROM, version 0.5: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; OWOS 85 system ROM, version 0.7: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
@@ -14,7 +14,7 @@
 .include "../../asm/oq85_mmio.inc"
 .include "sysram.inc"
 .equ ROM_MAJOR 0
-.equ ROM_MINOR 5
+.equ ROM_MINOR 7
 
 .org $C000
 reset:
@@ -660,11 +660,21 @@ sl_ok:
     st r6, [p1 + 6]
     ldz r6, Z_BPG
     st r6, [p1 + 5]
+    cli                             ; a program starts with interrupts off and no hook (v0.7)
+    ldi r0, #(BI_IRQ >> 8)
+    ldi r1, #(BI_IRQ & $FF)
+    ldi r6, #0
+    st r6, [p0 + 1]
     ldz r5, Z_ENTL
     ldz r4, Z_ENTH
     ldi r7, #$FF
     call p2
 sl_back:
+    cli                             ; the program's interrupts off and its hook gone: OWL runs without them
+    ldi r0, #(BI_IRQ >> 8)
+    ldi r1, #(BI_IRQ & $FF)
+    ldi r6, #0
+    st r6, [p0 + 1]
     ldi r0, #(BI_FLAGS >> 8)        ; the program returned (or called sys_exit)
     ldi r1, #(BI_FLAGS & $FF)
     ld r6, [p0 + 0]
@@ -1218,23 +1228,53 @@ bar_step:
     stz r6, Z_BAR
     ret
 
-; the interrupt vector's target: nothing is enabled during boot; acknowledge every cause and return
+; the interrupt vector's target.  No hook (BI_IRQ high byte 0, always so during boot and in OWL): acknowledge every
+; cause and return.  A hook set by the running program (irq_set, v0.7): every register saved, the handler called with
+; r4 = SYS_IRQ_CAUSE as read, then exactly those cause bits cleared.  The handler clears its own block's flags (STAT,
+; the timer, DMA, link); the stub clears only the cause latch.
 irq_stub:
     push r0
     push r1
     push r6
+    ldi r0, #(BI_IRQ >> 8)
+    ldi r1, #(BI_IRQ & $FF)
+    ld r6, [p0 + 1]
+    cmpi r6, #0
+    bne irq_hook
     ldi r0, #$80
     ldi r1, #$86
     ldi r6, #$FF
     st r6, [p0 + 0]                 ; SYS_IRQ_CAUSE, write 1 to clear
+irq_out:
     pop r6
     pop r1
     pop r0
     reti
+irq_hook:
+    push r2
+    push r3
+    push r4
+    push r5
+    mov r2, r6
+    ld r3, [p0 + 0]                 ; p1 = the handler
+    ldi r0, #$80
+    ldi r1, #$86
+    ld r4, [p0 + 0]                 ; SYS_IRQ_CAUSE for the handler
+    push r4
+    call p1
+    pop r4
+    ldi r0, #$80
+    ldi r1, #$86
+    st r4, [p0 + 0]                 ; the causes it was given, cleared
+    pop r5
+    pop r4
+    pop r3
+    pop r2
+    bra irq_out
 
 ; ==== text ==========================================================================================================
 s_oqsys:    .asciz "OQ SYSTEM"
-s_foot:     .asciz "OQ SYSTEM ROM V0.5"
+s_foot:     .asciz "OQ SYSTEM ROM V0.7"
 s_e1a:      .asciz "RAM TEST FAILED"
 s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
 s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"
