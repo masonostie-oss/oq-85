@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run from the repo root (the OQ-85 folder):  bash scripts/run_tests.sh
 set -e
+# A failing check stops the run: each test exits non-zero on a failure, and pipefail keeps that through the grep that trims its output.
+set -o pipefail
 RTL="rtl/oq85_pkg.sv rtl/oq_core8.sv rtl/oq_ppu.sv rtl/oq_psg.sv rtl/oq_dma.sv rtl/oq_io_link.sv rtl/oq_sys.sv rtl/oq_timer.sv rtl/oq_mul.sv rtl/oq_top.sv"
 # Testbench-only relaxed warnings. The RTL itself is linted strictly below (-Wall, no -Wno-WIDTH).
 TBW="--binary --timing -Wno-fatal -Wno-WIDTH -Wno-CASEINCOMPLETE -Wno-UNUSED -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-BLKSEQ -Wno-INITIALDLY -Wno-PINMISSING -Wno-LATCH -Irtl -Isim"
@@ -24,6 +26,11 @@ echo "--- DMA / PSG / LINK+PAD / SYS / TIMER / MUL";        run per1  tb_periph 
 echo "--- DMA / PSG / LINK+PAD / SYS / TIMER / MUL, ce every 4th clock"; run per4 tb_periph "-GCE_DIV=4" rtl/oq85_pkg.sv rtl/oq_dma.sv rtl/oq_psg.sv rtl/oq_io_link.sv rtl/oq_sys.sv rtl/oq_timer.sv rtl/oq_mul.sv sim/tb_periph.sv
 echo "--- FULL CHIP (400x200 golden frame)"; run top tb_top "" $RTL sim/tb_top.sv
 echo "--- PPU pixel dump (standalone)"; run ppu tb_ppu_dump "" rtl/oq85_pkg.sv rtl/oq_ppu.sv sim/tb_ppu_dump.sv
+
+echo "--- fast core (OQ85.exe's C core) built and run against the reference emulator on every ROM the repo makes: every parity ROM, the system ROM and OWL on both boards, the Ten 85 cart, Ten 85 and the demo on the bare chip; traces identical"
+python3 tools/build_fast.py; python3 tools/test_fast.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- OQ85.exe's app layer: its shipped ROMs built, the same frames as the emulator, cards and saves written back, the self-test hashes"
+python3 app/build_roms.py >/dev/null; python3 app/test_app.py | grep -E "FAIL|ALL PASS"
 
 echo "--- toolchain unit tests (assembler rules, emulator cycle table, owsc)"
 python3 tools/test_toolchain.py | grep -E "FAIL|PASSED|FAILED"
@@ -50,7 +57,7 @@ echo "--- Board (Platform Contract): formats, the emulator's mapper vs a referen
 python3 tools/test_board.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Link with two chips: slave mode on RTL and emulator, the contract's link protocol (Station host, Pocket controller)"
 python3 tools/test_link.py | grep -E "FAIL|ALL PASS|FAILED|info:"
-echo "--- OWOS 85 system ROM 0.5: every boot path and every error (E1-E4, E9) on the emulator; the good boot, E2, E3 and E4 on the RTL"
+echo "--- OWOS 85 system ROM: every boot path and every error (E1-E4, E9) on the emulator; the good boot, E2, E3 and E4 on the RTL"
 python3 tools/test_boot.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- OWL 85 v1: the system ROM card routines, first-run setup, every boot decision, the launcher and every page, places across a power-off; RTL = emulator"
 python3 tools/test_owl.py | grep -E "FAIL|ALL PASS|FAILED"
@@ -58,3 +65,4 @@ echo "--- OWSC 1.0 language (every operator at every width vs Python, pointers, 
 python3 tools/test_owsc.py | grep -E "FAIL|ALL PASS|failure"
 echo "--- OWSC 1.0 language again, every program through the peephole pass (owsc --opt)"
 python3 tools/test_owsc.py --opt | grep -E "FAIL|ALL PASS|failure"
+echo "=== ALL SUITES PASSED"

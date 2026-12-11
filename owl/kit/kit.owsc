@@ -193,6 +193,107 @@ fn key_is(q: *u8) -> u8 {
     return 1;
 }
 
+// ==== bank calls and game saves (the gaps OWL 85 1.0 left) ============================================================
+// call_bank: slot A on the running program's page `page` (counted from its base, as PAGE_A is), a call to `target`
+// ($8100-$9FFF in that page), then slot A back on the page it was.  It runs here in system ROM, so the caller may sit
+// in slot A itself.  The routine called takes nothing in registers (pass things in RAM) and may call the kit.
+fn call_bank(page: u8, target: u16) {
+    asm {
+        push r6
+        ldi r0, #$FF
+        ldi r1, #$E2            ; p0 = PAGE_A
+        ld r4, [p0 + 0]
+        push r4                 ; the page it was, kept on the stack (the routine called may use the kit)
+        ldz r4, @page
+        st r4, [p0 + 0]         ; the next instruction fetched from slot A comes from the new page
+        ldz r2, @target+1
+        ldz r3, @target
+        call p1
+        pop r4
+        ldi r0, #$FF
+        ldi r1, #$E2
+        st r4, [p0 + 0]         ; slot A back
+        pop r6
+    };
+}
+
+// irq_set: the running program's interrupt handler (v0.7); 0 removes it.  The system ROM's interrupt vector calls
+// `handler` with every register saved and r4 = SYS_IRQ_CAUSE as read, then clears those cause bits.  The handler
+// clears its own block's flags, returns with ret, lives where it can be reached whatever slot B shows (slot A or
+// RAM), and touches neither the kit nor zero page that the interrupted code uses.  Turn interrupts on yourself (sei)
+// after setting it; a program starts with them off and no handler, and both are gone again when it leaves.
+fn irq_set(handler: u16) {
+    poke($020F, 0);                 // the stub tests the high byte: off first, so it never sees half an address
+    poke($020E, handler as u8);
+    poke($020F, (handler >> 8) as u8);
+}
+
+// game_save: len bytes (at most 512) from RAM at `ram` into save `slot` (0-254) of the running program.  A cart with
+// its own save memory (kind 3, save banks in its header) keeps save n at n x 512 in that memory, in whichever slot it
+// runs from; any other program saves in the owner's profile box on the memory card.  1 saved; 0 no profile mounted;
+// 2 no room (a cart: past its save memory; the card: 16 saves, none of them this one); 3 too long.
+// On the card the data goes first and the directory record last, so a power cut leaves the old save or the new one.
+fn game_save(slot: u8, ram: u16, len: u16) -> u8 {
+    return save_io(1, slot, ram, len);
+}
+
+// game_load: save `slot` of the running program into RAM at `ram` (len bytes, at most 512: a game reads back what it
+// wrote).  1 found (a cart's own save memory always reads back: the game checks what it gets); 0 none (or no profile
+// mounted), RAM untouched; 2 past a cart's save memory; 3 too long.
+fn game_load(slot: u8, ram: u16, len: u16) -> u8 {
+    return save_io(0, slot, ram, len);
+}
+
+// both: the directory (16 records of key, slot + 1, 3 spare; slot byte 0 = free) read into buf2, the record of this
+// program's save `slot`, else for a save the first free one
+fn save_io(op: u8, slot: u8, ram: u16, len: u16) -> u8 {
+    if len > SAVE_MAX {
+        return 3;
+    }
+    // the running program's card (slot A's source since sys_launch): its header's kind, size and save banks
+    let src: u8 = peek($FFE0);
+    card_xfer(0, src, 0, 5, &buf2[0] as u16, 6);
+    if buf2[0] == 3 && buf2[5] != 0 {
+        if (slot as u16) >= ((buf2[5] as u16) << 5) {
+            return 2;
+        }
+        card_xfer(op, src, buf2[3] + (slot >> 5), ((slot & 31) as u16) << 9, ram, len);
+        return 1;
+    }
+    if ctx.ok == 0 {
+        return 0;
+    }
+    prof_read(PF_SAVES, &buf2[0] as u16, SAVE_RECS << 3);
+    let q: *u8 = &buf2[0];
+    let use: u8 = 255;
+    let i: u8 = 0;
+    slot += 1;
+    while i < SAVE_RECS {
+        if q[4] == slot && key_is(q) != 0 {
+            break;
+        }
+        if q[4] == 0 && use == 255 && op != 0 {
+            use = i;
+        }
+        q += 8;
+        i += 1;
+    }
+    if i == SAVE_RECS {
+        if use == 255 {
+            return op << 1;                  // load: 0 none; save: 2 no room
+        }
+        i = use;
+        q = &buf2[i << 3];
+    }
+    prof_rw(op, ((i as u16) << 9) + PF_SAVE_DATA, ram, len);
+    if op != 0 {
+        dma(&ctx.key[0] as u16, q as u16, 4);
+        q[4] = slot;
+        prof_rw(1, PF_SAVES + ((i << 3) as u16), q as u16, 8);
+    }
+    return 1;
+}
+
 // the score into the record's best six; its place (1-6) or 0
 fn score_put(at: u16, score: u16) -> u8 {
     let w: *u16 = &buf2[at + 4] as *u16;
@@ -635,7 +736,7 @@ fn menu(items: *u8) -> u8 {
 // the one dialog: a question with No (the cursor starts there; B also means no) and the yes answer.  1 for yes.
 // The caller draws its screen again afterwards.
 fn confirm(q: *u8, yes: *u8) -> u8 {
-    box(8, 9, 34, 7);
+    box(8, 9, 38, 7);           // cols 8-45: a 32-character question at col 11 keeps three blank columns each side
     print(11, 10, q);
     print(13, 12, "No");
     print(13, 13, yes);
