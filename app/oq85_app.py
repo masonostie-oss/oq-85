@@ -595,12 +595,12 @@ class App:
     def start_game(self, m: Machine, title: str) -> None:
         if self.game is not None:
             self.game.stop()
-        self.root.withdraw()
+        # The launcher stays open beside the game window (Mason 2026-12-11):
+        # its buttons and card tools work while the machine runs.
         self.game = Game(self, m, title, self.scale.get())
 
     def game_closed(self, note: str) -> None:
         self.game = None
-        self.root.deiconify()
         self.msg.configure(text=note, foreground="#060")
 
     def run(self) -> None:
