@@ -228,7 +228,8 @@ Each needs code first; this page follows the code.
 1. **Game saves in OWL** (system ROM 0.6 has the calls, section 7): Arcade does not show a game's saves yet, and
    removing a game leaves them. Files type 3 (save) stays reserved.
 2. **Songs dropped onto OQ85.exe** land on the card so Listen plays them.
-3. **Quick actions** on the launcher's icons.
+3. **Quick actions** on the launcher's icons: built after 1.0 (Start opens the icon's menu, decision 65); OWL only,
+   nothing for programs.
 4. **Text input** (`TEXT_INPUT_85`), **link play** between two machines and the **input model for link devices**
    (keyboard, mouse) beyond a controller: the v0 draft listed them; nothing is built.
 5. **The clipboard** (v0 draft): not built; the Tray is the nearest thing.

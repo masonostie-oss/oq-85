@@ -26,6 +26,12 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if load_place(&place[0] as u16) != 0 {
         tab = place[0] & 1;
     }
+    if os.ov_cmd == 2 {                  // card info alone (the launcher's quick action, decision 65)
+        page_frame("Drives");
+        card_info();
+        mmio_write(PPU_CTRL, 0);
+        return ACT_LAUNCHER;
+    }
     let a: u8 = run();
     set_key(KEY_DRIVES);
     mem_fill(&place[0] as u16, 32, 0);
