@@ -1,4 +1,4 @@
-// OWL page 19: Drives' naming tools (decision 63): a new name for a file or for the card, typed on the keyboard.
+// OWL page 19: Drives' naming tools (decision 66): a new name for a file or for the card, typed on the keyboard.
 //   command: (1 << 6) | the file's entry (rename it), or 197 (rename the card).  Drives opens again after.
 
 include "../abi/owl.owsc";

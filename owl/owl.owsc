@@ -192,7 +192,7 @@ fn draw_clock() {
     }
 }
 
-// a card taken out or put in while the launcher is up (the kit notices it: idle.chg, decision 63).  The same card back:
+// a card taken out or put in while the launcher is up (the kit notices it: idle.chg, decision 66).  The same card back:
 // carry on.  Another card, or a card where there was none: the boot page mounts it as at power-on (setup, card
 // dialogs), without counting a boot.
 fn card_swap() {
@@ -247,7 +247,8 @@ fn status_bar() {
 
 data msg_t: *u8 = ["", "", "That program cannot start.", "Added to the Tray. Hold OWL to see it.", "",
                    "", "No card: nothing will be kept.", "Settings saved.", "The Tray is full: the oldest made room.",
-                   "Safe start: your card is left alone.", "Put in a game cart to play.",
+                   "Safe start: your card is left alone.", "Put in a game cart to play.", "",
+                   "The alarm is off.", "The music is off.",
                    "Your files were checked and put right.", "The memory card was taken out.",
                    "Your card is back. Carry on."];
 
@@ -260,6 +261,8 @@ fn message(id: u8) {
         print(c + 1, 19, "comes in a later stage.");
     } else if id == L_ALARM {
         print_time(print(17, 19, "Alarm! It is "), 19, rtc(4), rtc(2));
+    } else if id == L_ALARM_ON {
+        print_time(print(13, 19, "The alarm is on for "), 19, rtc(R_AL_H) % 24, rtc(R_AL_M) % 60);
     } else if id <= L_CARD_BACK {
         print_mid(19, msg_t[id]);
     }
@@ -277,11 +280,7 @@ fn draw_launcher() {
         draw_icon(dc, dr, i);
         print(dc + 2 - (text_len(s) >> 1), dr + 5, s);
     }
-    if os.cart_src != 0 {
-        hint_bar("{A} Open  {Y} Tray  {Select} Ask  {Start} Cart");
-    } else {
-        hint_bar("{A} Open  {Y} Tray  {Select} Ask  hold {OWL} Tray");
-    }
+    hint_bar("{A} Open  {Y} Tray  {Select} Ask  {Start} Menu");
     place_cursor(os.cursor);
     poppol(0);
 }
@@ -367,6 +366,7 @@ fn launcher() {
     let lm: u8 = 0;
     let pg: u8 = 0;
     let slide: u8 = 255;
+    let redo: u8 = 0;
     loop {
         os.screen = S_LAUNCHER;
         draw_launcher();
@@ -375,6 +375,9 @@ fn launcher() {
             set_pal(0, 1);
             mmio_write(PPU_CTRL, SHOW_ALL);
             fade_in(1);
+        } else if slide == 0 {
+            set_pal(3, 1);               // back from the quick actions' menu: no slide
+            mmio_write(PPU_CTRL, SHOW_ALL);
         } else {
             set_pal(3, 1);
             mmio_write(PPU_CTRL, SHOW_ALL);
@@ -383,7 +386,8 @@ fn launcher() {
         settle_pad();
         os.hold = 0;
         pg = 0;
-        while pg == 0 {
+        redo = 0;
+        while pg == 0 && redo == 0 {
             wait_vblank();
             os.frames += 1;
             poppol(os.frames);
@@ -446,11 +450,22 @@ fn launcher() {
                     message(os.msg);
                 }
             }
-            if (lp & P_START) != 0 && os.cart_src != 0 {
-                keep_place(0, 0);
-                launch(os.cart_src, 0);
-                message(os.msg);
+            if (lp & P_START) != 0 {
+                // the quick actions of the icon under the cursor (decision 65): a menu, Play the cart first
+                os.ov_arg = os.cursor;
+                let qa: u8 = run_page(PG_TRAY, 4);
+                if qa == ACT_LAUNCH {
+                    keep_place(0, 0);
+                    launch(os.req_src, os.req_base);
+                } else if qa == ACT_PAGE {
+                    pg = os.ov_arg;
+                }
+                redo = 1;
             }
+        }
+        if pg == 0 {
+            slide = 0;
+            continue;
         }
         mmio_write(PPU_CTRL, 0);
         pages(pg, os.ov_cmd);

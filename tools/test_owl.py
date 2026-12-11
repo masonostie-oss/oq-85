@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-for _p in ("tools", "emu", "asm"):
+for _p in ("tools", "emu", "asm", "app"):
     sys.path.insert(0, str(ROOT / _p))
 import build_owl      # noqa: E402
 import build_sysrom   # noqa: E402
@@ -62,7 +62,7 @@ PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tr
           time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
-IDLE = 0x03E5                      # the kit's frame jobs (decision 63): frames, ring, rang, navy, tick, chg
+IDLE = 0x03E5                      # the kit's frame jobs (decision 66): frames, ring, rang, navy, tick, chg
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
@@ -99,6 +99,22 @@ def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearra
     card[b + 0x100:b + 0x100 + len(tray)] = tray
     for i, ev in enumerate(diary):
         card[b + 0x800 + 8 * i:b + 0x808 + 8 * i] = bytes(ev)
+    return card
+
+
+def top_drive() -> bytearray:
+    """A 64 KB memory card for the top slot used as a drive (decision 64): a Files box over banks 1-3 with one note,
+    SHOPPING (10 bytes in block 5)."""
+    card = owp.memory_card(4, "TOP DRIVE", 0x0BADCAFE, boxes=[(1, 3, "FILES", 1, 0x02, 3)])
+    d = owp.BANK
+    card[d:d + 16] = b"SHOPPING".ljust(16, b" ")
+    card[d + 16] = 1                                  # a note
+    struct.pack_into("<H", card, d + 18, 10)
+    card[d + 20] = 5                                  # its first block
+    card[d + 21:d + 25] = bytes([12, 9, 9, 30])
+    fat = bytearray([0xFE] * 5 + [0xFF] + [0] * 90 + [0xFE] * 160)
+    card[d + 0x800:d + 0x900] = fat
+    card[d + 5 * 512:d + 5 * 512 + 10] = b"eggs, milk"
     return card
 
 
@@ -610,9 +626,9 @@ def test_launcher():
           ok and b.text(1, 0, 11) == " OWL  MASON" and b.text(1, 44) == "09:30" and
           b.text(10).split() == LABELS[:4] and b.text(18).split() == LABELS[4:] and b.ow(2) == 6, b.text(18))
     check("PopPol stands in the corner (4 sprites); the hint bar (row 24) draws each button as a key: A opens, Y puts "
-          "in the Tray, Select asks, Start plays the cart",
+          "in the Tray, Select asks, Start opens the icon's menu (decision 65)",
           b.sprite(4)[1] == 376 & 255 and b.sprite(4)[3] & 0x10 and
-          b.text(24) == " [A] OPEN  [Y] TRAY  [SELECT] ASK  [START] CART", b.text(24))
+          b.text(24) == " [A] OPEN  [Y] TRAY  [SELECT] ASK  [START] MENU", b.text(24))
     check("text is in lower case where it is written so (the text tiles from 256, attribute map on)",
           b.m[0x7000 + 18 * 64 + b.text(18).index("ISTEN")] == ord("i") - ord("a") and
           b.m[0x6800 + 18 * 64 + b.text(18).index("ISTEN")] == 8)
@@ -673,7 +689,10 @@ def test_launcher():
     b = Box(board(side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)
     b.keys("ST")
-    check("Start plays the top cart; its program returns, OWL opens the launcher again (no logo), the cursor still on "
+    check("Start on Cart: the quick actions' menu, Play the cart first, then Add to Tray",
+          "PLAY THE CART" in b.text(4) and "ADD TO TRAY" in b.text(5) and b.in_launcher(), b.screen())
+    b.keys("A")
+    check("Play the cart plays the top cart; its program returns, OWL opens the launcher again (no logo), the cursor still on "
           "Cart, and the diary says played then back", b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100)
           and b.ow(2) == 6 and b.ow(1) == 0 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E] and
           [x[0] for x in b.diary()[:2]] == [4, 3])
@@ -718,8 +737,46 @@ def test_launcher():
           b3.in_launcher() and b3.ow(2) == 6 and b3.page() == PG["boot"])
 
     b = Box(board("pocket", side=profile_card()))
-    check("Pocket, memory card, no cart: launcher, cursor on Drives, no Start hint",
-          b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and "START" not in b.text(24))
+    check("Pocket, memory card, no cart: launcher, cursor on Drives, Start is the menu",
+          b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and b.text(24).endswith("[START] MENU"))
+    # the quick actions (decision 65): Start opens a menu for the icon under the cursor
+    b.keys("ST")
+    check("quick actions, no cart: Drives' menu is Card info, then Add to Tray (no Play the cart)",
+          "CARD INFO" in b.text(4) and "ADD TO TRAY" in b.text(5) and not b.has("PLAY THE CART"),
+          b.screen())
+    b.keys("A")
+    check("Card info opens Drives' card info by itself (page 18, Drives' tools)", b.until(lambda b: b.page() == PG["dtools"], 60)
+          and b.has("CARD INFO") and b.has("SERIAL"), b.screen())
+    b.keys("A")
+    check("A closes it: back in the launcher, the cursor still on Drives",
+          b.until(lambda b: b.in_launcher(), 60) and b.ow(2) == 0)
+    b.keys("L ST")
+    check("Time's menu: Alarm on (the alarm is off)", "ALARM ON" in b.text(4), b.screen())
+    b.keys("A")
+    check("Alarm on turns the alarm on in the clock chip, and the launcher says for when",
+          b.until(lambda b: b.in_launcher() and b.has("THE ALARM IS ON FOR"), 60) and b.rtc()[0x30] & 1 == 1)
+    b.keys("ST")
+    check("Time's menu now offers Alarm off", "ALARM OFF" in b.text(4), b.screen())
+    b.keys("A")
+    check("Alarm off turns it off", b.until(lambda b: b.in_launcher() and b.has("THE ALARM IS OFF."), 60)
+          and b.rtc()[0x30] & 1 == 0)
+    b.keys("L L ST")
+    check("Notebook's menu: New note", "NEW NOTE" in b.text(4), b.screen())
+    b.keys("A")
+    check("New note opens the editor on a blank note", b.until(lambda b: b.page() == PG["noteedit"], 60))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher() or b.page() == PG["notebook"], 120)
+    if not b.in_launcher():
+        b.keys("B")
+        b.until(lambda b: b.in_launcher(), 120)
+    b.keys("ST D A")
+    check("the menu's last line, Add to Tray, puts the icon in the Tray",
+          b.until(lambda b: b.in_launcher() and b.has("ADDED TO THE TRAY"), 60), b.screen())
+    b.keys("ST B")
+    check("B closes the menu: the launcher again, nothing done", b.until(lambda b: b.in_launcher(), 60)
+          and not b.has("ADD TO TRAY"))
+    b.keys("R R R")
+    check("back to Drives for the checks that follow", b.ow(2) == 0, b.ow(2))
     b.keys("D R R A")
     check("Cart with no game cart in: OWL says to put one in, and stays", b.has("PUT IN A GAME CART TO PLAY.")
           and b.in_launcher())
@@ -749,7 +806,7 @@ def test_apps():
     check("Drives after a power-off: the card's size and free space, the note in the file list",
           b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
           and b2.has("HI"))
-    # Drives' tools (decision 63): Start, then the menu
+    # Drives' tools (decision 66): Start, then the menu
     b2.keys("ST A")
     check("Start, File info: the note's kind and size",
           b2.until(lambda b: b.has("FILE INFO"), 60) and b2.has("NOTE") and b2.has("2 BYTES"))
@@ -795,7 +852,7 @@ def test_apps():
     b2.keys("D A")
     check("X deletes a file after a yes: the list no longer has it", not b2.has("HI") and b2.page() == PG["drives"])
     b2.keys("RB")
-    check("R switches to the Cart tab: the cart's name", b2.has("TOP TEST CART"))
+    check("R switches to the Top tab: the game in the top slot, its name", b2.has("[TOP]") and b2.has("TOP TEST CART"))
     b2.keys("B")
     b2.until(lambda b: b.in_launcher(), 60)
 
@@ -881,7 +938,7 @@ def test_apps():
     # Arcade: the cart, install it on the card, play the installed copy, remove it
     b.keys("R A")
     check("Arcade: the cart in the slot on the shelf, its maker, no scores yet",
-          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("TOP TEST CART") and b.has("IN THE CART SLOT")
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("TOP TEST CART") and b.has("IN THE TOP SLOT")
           and b.has("BY OSTIE WORKS") and b.has("NO SCORES YET"))
     b.keys("ST A D A")
     b.frames(30)
@@ -909,6 +966,48 @@ def test_apps():
     check("X removes it (after a yes): the banks go back to the Files box",
           box[0x12] == 6 and box[0x20:0x30] == bytes(16) and not b.has("ON YOUR CARD"), box.hex())
 
+    # two slots (decision 64): a drive in the top slot shows in Drives with its files; X deletes there
+    spec = board(side=profile_card())
+    spec.top, spec.top_ram = top_drive(), 0
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("A")
+    check("two slots: Drives opens on the Side tab, your card", b.until(lambda b: b.page() == PG["drives"], 60)
+          and b.has("[SIDE]") and b.has("MASON CARD"))
+    b.keys("RB")
+    check("a drive in the top slot: the Top tab shows its name, size, free space and its files",
+          b.has("[TOP]") and b.has("TOP DRIVE") and b.has("64 KB CARD") and b.has("45 KB FREE") and b.has("SHOPPING"),
+          b.screen())
+    b.keys("X D A")
+    top = bytes(b.bd.top.data)
+    check("X deletes a file on the top drive (after a yes): gone from its directory, its block free again",
+          not b.has("SHOPPING") and top[owp.BANK:owp.BANK + 16] == bytes(16) and top[owp.BANK + 0x805] == 0,
+          top[owp.BANK:owp.BANK + 16].hex())
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("D R A")
+    check("a drive is not a game: Arcade's shelf is empty", b.until(lambda b: b.page() == PG["arcade"], 60)
+          and b.has("PUT IN A GAME CART"))
+
+    # a game in each slot: Arcade shows both and plays either; Drives shows the side slot's game
+    spec = board(side="cart")
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("L A")
+    check("a game in each slot: Arcade's shelf has the top slot's game, then the side slot's",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.text(5).endswith("IN THE TOP SLOT")
+          and b.text(6).endswith("IN THE SIDE SLOT"), b.screen())
+    b.keys("D A")
+    check("A on the side slot's game starts it from the side slot; it returns to OWL",
+          b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 200) and b.ow(4) == 2
+          and bytes(b.m[0x70:0x73]) == bytes([0xC8, 0xE0, 0x5E]))
+    b.keys("U L A")
+    check("Drives: the Side tab shows the game in the side slot", b.until(lambda b: b.page() == PG["drives"], 60)
+          and b.has("[SIDE]") and b.has("A GAME:") and b.has("TOP TEST CART"), b.screen())
+    b.keys("A")
+    check("A on it plays it from the side slot",
+          b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 200) and b.ow(4) == 2)
+
     # the alarm rings on the launcher in its minute
     spec = board(side=profile_card())
     r = bytearray(spec.rtc)
@@ -918,7 +1017,7 @@ def test_apps():
     b.until(lambda b: b.in_launcher(4), 100)
     check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 400))
 
-    # decision 63: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
+    # decision 66: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
     spec = board(side=profile_card())
     r = bytearray(spec.rtc)
     r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1        # this minute: the kit looks every 256 frames, Time is open by then
@@ -1006,6 +1105,64 @@ def test_apps():
           b.until(lambda b: b.has("YOUR FILES WERE CHECKED AND PUT RIGHT"), 200) and b.side()[fb + 0x800 + 9] == 0)
 
 
+def test_song_drop():
+    """OQ85.exe's song drop (app/card_files.py, decision 58): what it writes is what OWL writes, and Listen plays it."""
+    import card_files as CF
+    import owa
+    text = (ROOT / "owl" / "songs" / "night_drive.txt").read_text()
+    song = owa.compile_song("\n".join("name: Dropped Song" if ln.startswith("name:") else ln for ln in text.splitlines()))
+    plain = profile_card(banks=8)                    # a profile, no Files box yet
+    mine = CF.add_song(bytes(plain), song)
+    at = 2 * owp.BANK
+
+    # the Files box the exe makes is the one OWL makes: open Drives on the same card and compare
+    b = Box(board(side=plain))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    b.until(lambda b: b.page() == PG["drives"], 60)
+    c = b.side()
+    empty = bytes(v if v == CF.B_NONE else CF.B_FREE for v in mine[at + 0x800:at + 0x900])
+    check("a song dropped on OQ85.exe: the exe makes the Files box OWL would (box table, block table)",
+          c[0x40:0xC0] == mine[0x40:0xC0] and c[at + 0x800:at + 0x900] == empty and c[0x50:0x53] == bytes([2, 0, 6])
+          and c[0x5F] == 3, c[0x40:0x60].hex())
+    d = mine[at:at + 32]
+    check("the song is file 0 in it: the name from the song, type 2 (song), its size, block 5; the profile untouched",
+          d[0:16] == b"Dropped Song    " and d[16] == CF.F_SONG and struct.unpack_from("<H", d, 18)[0] == len(song)
+          and d[20] == 5 and mine[at + 0xA00:at + 0xA00 + min(len(song), 512)] == song[:512]
+          and mine[:0x40] == bytes(plain[:0x40]) and mine[owp.BANK:2 * owp.BANK] == bytes(plain[owp.BANK:2 * owp.BANK]))
+
+    # Listen lists it after the three built-in songs and plays it
+    b = Box(board(side=mine))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("L L A")
+    ok = b.until(lambda b: b.page() == PG["listen"], 60) and b.has("DROPPED SONG")
+    b.keys("D D D A")
+    b.frames(30)
+    check("Listen lists the dropped song after the built-in ones, and A plays it",
+          ok and b.m[0x3F0] == 1 and b.text(5).startswith("    DROPPED SONG"), b.text(5))
+
+    # into the Files box OWL made: a second drop of the same name replaces the song and frees its old blocks
+    def used(img):
+        return sum(1 for k in range(5, 192) if img[at + 0x800 + k] != CF.B_FREE)
+    two = CF.add_song(c, song)
+    again = CF.add_song(two, song)
+    check("dropped again: one song of that name, its old blocks freed",
+          CF.songs_on(again) == ["Dropped Song"] and used(two) == used(again) == (len(song) + 511) // 512,
+          f"{used(two)} {used(again)}")
+    try:
+        CF.add_song(b"NOT A CARD" * 100, song)
+        not_card = False
+    except CF.CardError as exc:
+        not_card = "not an OQ 85 memory card" in str(exc)
+    try:
+        CF.add_song(owp.memory_card(8, "BLANK", 1, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)]), song)
+        no_profile = False
+    except CF.CardError as exc:
+        no_profile = "no OWL profile" in str(exc)
+    check("refused, with a reason: a card with no OWL profile yet, a file that is not a memory card",
+          no_profile and not_card)
+
+
 # ---------------------------------------------------------------- 7. RTL = emulator
 def test_rtl():
     import parity
@@ -1039,6 +1196,7 @@ def main():
     test_launcher()
     print("--- 6. the apps")
     test_apps()
+    test_song_drop()
     if not QUICK:
         print("--- 7. RTL = emulator")
         test_rtl()

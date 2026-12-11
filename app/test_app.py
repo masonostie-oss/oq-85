@@ -159,6 +159,17 @@ def main():
           len(g) == 8 * owp.BANK and g[8] == 8 and g[0x10:0x3E] == o[0x10:0x3E] and g[0x40:0x10000] == o[0x40:]
           and struct.unpack_from("<H", g, 0x3E)[0] == owp.fletcher16(g, 0, 0x3E) and not any(g[0x10000:]))
 
+    # a song dropped on the exe (decision 58): OWA text or an .owa file, onto the card first-run setup made
+    import card_files as CF
+    st = tmp / "my song.txt"
+    st.write_text((ROOT / "owl" / "songs" / "pocket_waltz.txt").read_text())
+    ow = tmp / "waltz.owa"
+    ow.write_bytes(CF.song_bytes(st))
+    c2 = CF.add_song(c, CF.song_bytes(ow))
+    check("a song for the card: OWA text and .owa are songs, a cart is not; it lands in the card's Files box",
+          CF.is_song_file(st) and CF.is_song_file(ow) and not CF.is_song_file(cart) and A.classify(ow) != "cart"
+          and CF.songs_on(c2) == [CF.song_name(ow.read_bytes())] and c2[:0x40] == c[:0x40], str(CF.songs_on(c2)))
+
     # debug help (F9 and the error screen): names from the shipped map
     from oq85_debug import Where
     mp = A.built_in("owl.map.json")
@@ -175,7 +186,7 @@ def main():
           and w.on_error_screen(w.error_lo) and not w.on_error_screen(m2.emu.pc),
           f"{list(w.recent)[-3:]}")
 
-    # the Card menu (decision 63): the card out and back in while OWL runs, a note from the PC, another card
+    # the Card menu (decision 66): the card out and back in while OWL runs, a note from the PC, another card
     import owcard
     m2.set_card_present(False)
     for _ in range(30):

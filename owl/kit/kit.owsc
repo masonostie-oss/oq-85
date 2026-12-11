@@ -16,7 +16,7 @@ fn wait_vblank() {
     frame_jobs();
 }
 
-// ==== every frame while OWL runs (decision 63) ===========================================================================
+// ==== every frame while OWL runs (decision 66) ===========================================================================
 // The screen dims after 3 minutes with no button down and wakes on the next press; the alarm set in Time rings over
 // any app (a look at the clock every 256 frames, six chirps, os.msg = L_ALARM for the launcher); a card taken out or
 // put in is noticed (idle.chg 1 out, 2 in): the profile stops being written at once; the launcher carries on if the
