@@ -73,7 +73,10 @@ offers Repair, Format or Start without card.
 | 10 | card_io (v0.3) | p0 a CardReq (op, source, bank, offset, RAM address, length) | r4 0; slot B and the write enable put back |
 | 11 | sys_exit (v0.4) | none | never returns: sound off, then back to OWL as if the program had returned. Every program leaves when the OWL button is held 20 frames (decision 49) |
 | 12-76 | the OWL kit (v0.5; 67-71 the conventions, decision 52; 72-73 put_ext, put_char, decision 53; 74-76 music_play, music_stop, score_submit, decision 54) | arguments in `$F0-$FF` | `owl/sysrom/kit_abi.txt` lists each one and how it is called; `owl/gen/kit.owsc` declares them (decision 50) |
-| 77-127 | not in this ROM yet | | E9 |
+| 77 | call_bank (v0.6) | `$F0` page, `$F1-$F2` address | slot A on that page of the running program (counted from its base), a call to the address, slot A back; the routine called takes nothing in registers |
+| 78 | game_save (v0.6) | `$F0` slot, `$F1-$F2` RAM address, `$F3-$F4` length (at most 512) | r4 1 saved, 0 no profile mounted, 2 no room, 3 too long; a kind 3 cart with save memory: save n at n x 512 there; any other program: the profile box (`$1400` on), under its key |
+| 79 | game_load (v0.6) | the same | r4 1 found (a cart's save memory always), 0 none (RAM untouched), 2 past a cart's save memory, 3 too long |
+| 80-127 | not in this ROM yet | | E9 |
 
 Retired by decision 55 (the ROM plan): 24 entries of the kit moved into OWL (`owl/lib/local.owsc`, in the core and in
 each page that uses them). Their numbers stay reserved and go to E9: see the `retired` lines in
@@ -89,7 +92,7 @@ These are a start; the Platform Contract's list (bank interface, card driver, in
 rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
 
 ## Space
-The system ROM (v0.5, OWL 85 1.0) has about 4.4 KB free (`python3 tools/build_sysrom.py` prints the budget). The kit
+The system ROM (v0.6: OWL 85 1.0 plus game saves, decision 57) has about 3.5 KB free (`python3 tools/build_sysrom.py` prints the budget). The kit
 is entered through glue that copies the `$F0` block into each function's own parameters (decision 55). v0.4 had
 10,282 free before the kit; v0.2 used 3,672, stage 1 (v0.1) 3,604.
 

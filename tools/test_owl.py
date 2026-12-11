@@ -85,7 +85,7 @@ def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearra
     else:
         card = owp.memory_card(banks, "MASON CARD", 0x12345678, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)])
     b = PROFILE_BANK * owp.BANK
-    card[b:b + 0x1400] = bytes(0x1400)
+    card[b:b + 0x1480] = bytes(0x1480)           # what setup clears: header to the scores, and the save directory
     h = bytearray(32)
     h[0:4] = b"OWLP"
     h[5], h[6], h[7] = flags, 2, 1
@@ -362,6 +362,92 @@ def test_card_routines():
     ctx(ok=0)
     check("no profile mounted: 0", kit(76, struct.pack("<H", 9)) == 0)
 
+    # game saves (kit entries 78 game_save, 79 game_load): 16 saves of up to 512 bytes in the profile box, $1400 on
+    D, S = B + 0x1400, B + 0x1600
+    img[D:D + 128] = bytes(128)              # a profile made by OWL's setup starts with an empty save directory
+    def save(slot, ram, n):
+        return kit(78, struct.pack("<BHH", slot, ram, n))
+
+    def load(slot, ram, n):
+        return kit(79, struct.pack("<BHH", slot, ram, n))
+    ctx(ok=0)
+    check("game_save with no profile mounted: 0, nothing written", save(0, 0x1000, 16) == 0 and not any(img[D:D + 128]))
+    ctx(key=(1, 0, 0x90, 0))
+    e.mem[0x1000:0x1200] = bytes((i * 7) & 255 for i in range(512))
+    r1 = save(0, 0x1000, 512)
+    e.mem[0x2000:0x2200] = bytes(512)
+    r2 = load(0, 0x2000, 512)
+    check("game_save then game_load, 512 bytes: 1 and 1, the bytes come back; the record holds the key and slot + 1, "
+          "the data is at $1600", r1 == 1 and r2 == 1 and e.mem[0x2000:0x2200] == e.mem[0x1000:0x1200] and
+          bytes(img[D:D + 5]) == bytes([1, 0, 0x90, 0, 1]) and bytes(img[S:S + 512]) == bytes(e.mem[0x1000:0x1200]))
+    e.mem[0x2000:0x2010] = bytes([9] * 16)
+    check("game_load of a slot never saved: 0, RAM untouched", load(1, 0x2000, 16) == 0 and
+          bytes(e.mem[0x2000:0x2010]) == bytes([9] * 16))
+    check("a save longer than 512 bytes: 3, nothing written", save(1, 0x1000, 513) == 3 and img[D + 12] == 0)
+    e.mem[0x1000:0x1004] = b"NEW!"
+    r = save(0, 0x1000, 4)
+    check("saving slot 0 again takes the same record (no second one)", r == 1 and bytes(img[S:S + 4]) == b"NEW!" and
+          img[D + 8 + 4] == 0)
+    ctx(key=(1, 0, 0x91, 0))
+    e.mem[0x1000:0x1004] = b"GAM2"
+    r1 = save(0, 0x1000, 4)
+    e.mem[0x2000:0x2004] = bytes(4)
+    r2 = load(0, 0x2000, 4)
+    check("another game's slot 0 is its own: the next record, and each game reads back its own",
+          r1 == 1 and r2 == 1 and bytes(e.mem[0x2000:0x2004]) == b"GAM2" and
+          bytes(img[D + 8:D + 13]) == bytes([1, 0, 0x91, 0, 1]) and bytes(img[S + 512:S + 516]) == b"GAM2")
+    ctx(key=(1, 0, 0x90, 0))
+    e.mem[0x2000:0x2004] = bytes(4)
+    load(0, 0x2000, 4)
+    first = bytes(e.mem[0x2000:0x2004])
+    for k in range(2, 16):
+        save(k, 0x1000, 4)
+    full = save(16, 0x1000, 4)
+    again = save(0, 0x1000, 4)
+    check("16 saves fill the card's records: the 17th gets 2 (no room) and takes nothing from another game; "
+          "a save that has a record still works", first == b"NEW!" and full == 2 and again == 1 and
+          bytes(img[D + 8:D + 12]) == bytes([1, 0, 0x91, 0]))
+    check("the mapper is as it was after the saves (slots on board ROM, page 0 and 1, writes off)",
+          [bd.reg_read(0xFFE0 + i) for i in range(7)] == [0, 0, 0, 0, 0, 1, 0])
+
+    # a cart with its own save memory (kind 3; the top test cart has 3 ROM banks and 1 of save RAM): save n at n x 512
+    # there, whichever slot it runs from, profile or not; the card's save directory untouched
+    top = bd.top.data
+    R = 3 * owp.BANK
+    dir_before = bytes(img[D:D + 128])
+    bd.bus_write(0xFFE0, 2)                  # slot A on the top cart, base 0: "the running program"
+    bd.bus_write(0xFFE1, 0)
+    ctx(ok=0)
+    e.mem[0x1000:0x1100] = bytes((i * 3 + 1) & 255 for i in range(256))
+    r1 = save(5, 0x1000, 256)
+    e.mem[0x2000:0x2100] = bytes(256)
+    r2 = load(5, 0x2000, 256)
+    check("a cart with save memory: game_save and game_load use it (save 5 at 5 x 512 after the ROM banks), with no "
+          "profile mounted; the card's save directory untouched", r1 == 1 and r2 == 1
+          and bytes(top[R + 5 * 512:R + 5 * 512 + 256]) == bytes(e.mem[0x1000:0x1100])
+          and e.mem[0x2000:0x2100] == e.mem[0x1000:0x1100] and bytes(img[D:D + 128]) == dir_before, f"{r1} {r2}")
+    check("past the end of the cart's save memory (32 saves in one bank): 2, nothing written",
+          save(32, 0x1000, 16) == 2 and save(31, 0x1000, 513) == 3)
+    check("the mapper is as it was (slot A still on the cart, slot B on board ROM page 1, writes off)",
+          [bd.reg_read(0xFFE0 + i) for i in range(7)] == [2, 0, 0, 0, 0, 1, 0])
+    bd.bus_write(0xFFE0, 0)
+
+    # call_bank (kit entry 77): slot A on another page of the running program, a call, slot A back
+    bd.bus_write(0xFFE0, 1)                  # slot A on the side card, base bank 3, page 0: "the running program"
+    bd.bus_write(0xFFE1, 3)
+    bd.bus_write(0xFFE2, 0)
+    rt = owfc.assemble(".org $8100\nldi r0, #$0E\nldi r1, #$00\nldi r4, #$AB\nst r4, [p0 + 0]\nldi r0, #$FF\n"
+                       "ldi r1, #$E2\nld r4, [p0 + 0]\nldi r0, #$0E\nldi r1, #$01\nst r4, [p0 + 0]\nret\n", base_addr=0x8100)
+    img[3 * owp.BANK + 0x2100:3 * owp.BANK + 0x2100 + len(rt)] = rt
+    bd.refresh()
+    e.mem[0x0E00:0x0E02] = bytes(2)
+    kit(77, struct.pack("<BH", 1, 0x8100))
+    check("call_bank: the routine on page 1 ran (it saw PAGE_A = 1), and slot A is back on page 0",
+          bytes(e.mem[0x0E00:0x0E02]) == bytes([0xAB, 1]) and bd.reg_read(0xFFE2) == 0,
+          f"{bytes(e.mem[0x0E00:0x0E02]).hex()} page {bd.reg_read(0xFFE2)}")
+    bd.bus_write(0xFFE0, 0)
+    bd.bus_write(0xFFE1, 0)
+
 
 # ---------------------------------------------------------------- 3. first-run setup
 def test_setup():
@@ -410,6 +496,7 @@ def test_setup():
     check("the profile on the card: OWLP, colour 2, chattiness 1, PopPol on, the name, the card's serial as owner",
           p[0:4] == b"OWLP" and p[6] == 2 and p[7] == 1 and p[5] == 0 and p[8:24] == b"OW".ljust(16) and
           p[0x18:0x1A] == b.side()[0x0C:0x0E], p.hex())
+    check("and an empty save directory (the card held other bytes there before)", not any(b.prof(0x1400, 128)))
     b.keys("A")
     check("then the launcher: the name in the status bar, the clock in 12-hour style",
           b.until(lambda b: b.in_launcher(), 120) and b.text(1, 0, 10) == " OWL  OW" and b.text(1, 44) == "08:30",
