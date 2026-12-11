@@ -1,0 +1,55 @@
+name: Windows app
+
+# Builds the OQ 85 desktop app (app/) into OQ85.exe on Windows, checks it, and uploads OQ85-windows.zip.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["app/**", "emu/**", "tools/**", "owl/**", "asm/**", "lang/**", "games/**", "demos/**", "spec/**",
+            ".github/workflows/windows-app.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller
+      - name: Build the ROMs it ships with
+        run: python app/build_roms.py
+      - name: Build the fast core (C) and check it against the reference emulator, cycle for cycle
+        run: |
+          gcc --version
+          python tools/build_fast.py
+          python tools/test_fast.py --quick
+      - name: Check the app against the emulator (same frames, boot reaches OQ System)
+        run: python app/test_app.py
+      - name: Build OQ85.exe
+        run: python app/build_windows.py
+      - name: Check the .exe starts and runs the chip
+        run: |
+          Start-Process -Wait -FilePath build\dist\OQ85.exe -ArgumentList '--self-test', "$PWD\build\dist\selftest.txt"
+          if (!(Test-Path build\dist\selftest.txt)) { throw "self-test wrote nothing" }
+          Get-Content build\dist\selftest.txt
+          if (!(Select-String -Path build\dist\selftest.txt -Pattern "^PASS" -Quiet)) { throw "self-test failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OQ85-windows
+          path: build/dist/OQ85-windows.zip
+      # A copy on the windows-app-build branch (one commit, replaced each time) so the zip can be fetched with git
+      - name: Put the zip on the windows-app-build branch
+        if: github.ref == 'refs/heads/windows-app' || github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir out && cp build/dist/OQ85-windows.zip build/dist/selftest.txt out/
+          cd out
+          git init -q -b windows-app-build
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -q -m "OQ85-windows.zip from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" windows-app-build
