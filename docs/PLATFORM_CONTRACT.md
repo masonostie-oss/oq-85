@@ -43,7 +43,7 @@ keeps `$3A00-$3FFF` free for the song that plays behind it (decision 54).
 ## 3. System ROM and board ROM: the split
 - **System ROM** (`owl/sysrom/`, 16 KB at `$C000`): the part that must work when everything else is broken. Reset,
   RAM test, self-test, the error screens (E1-E4, E9), the card and program checks, `sys_launch`, `sys_exit`, the card
-  routines (place, diary, card I/O), and the OWL kit that OWL and programs share (entries 12-79). It knows nothing
+  routines (place, diary, card I/O), and the OWL kit that OWL and programs share (entries 12-80). It knows nothing
   about OWL's apps. About **4.4 KB is free** at 1.0 (`python3 tools/build_sysrom.py` prints the budget and stops the
   build if a part outgrows its room). Version 0.5.
 - **Board ROM** (`build/owl/board_rom.bin`, 256 KB, 16 banks): OWL 85 itself, an `.owp` of type 2. Banks 0-12 are OWL
@@ -80,16 +80,17 @@ register. **A shipped entry never moves, goes or changes**: `owl/sysrom/kit_abi.
 - **0-11, hand-written** (registers in, registers out; table in `owl/BOOT.md`): 0 sys_info, 1 fletcher16, 2 puts,
   3 font_load, 4 sys_error, 5 card_check, 6 sys_launch, 7 save_place, 8 load_place, 9 diary_log, 10 card_io,
   11 sys_exit.
-- **12-79, the OWL kit** (OWSC in the system ROM, `owl/kit/kit.owsc`): arguments go in the **block at `$F0-$FF`**,
+- **12-80, the OWL kit** (OWSC in the system ROM, `owl/kit/kit.owsc`): arguments go in the **block at `$F0-$FF`**,
   written by the caller in the order `kit_abi.txt` gives; a result comes back in r4 (r4:r5 for a u16), as for any OWSC function. OWSC programs declare them
   as `extern fn name(a: u8 at $F0, ...)`; `owl/gen/kit.owsc` (made by the build) declares them all. A kit call uses
   `$0C-$2F` and `$C0-$EF` as its own working space (section 2).
 - **24 entries are retired** (decision 55): 27-29, 31, 33, 40-42, 44, 45, 50, 52, 53, 56-66 moved into OWL
-  (`owl/lib/local.owsc`). Their numbers stay reserved and **go to error E9** ("missing system routine"), as do 80-127
+  (`owl/lib/local.owsc`). Their numbers stay reserved and **go to error E9** ("missing system routine"), as do 81-127
   until something is added there.
 - **What a program may call:** **11 `sys_exit`**, **37 `card_xfer`** (to copy from its own banks: source `SRC_A`,
   bank `BASE_A` + page / 2), **76 `score_submit`** (score in `$F0-$F1`), **77 `call_bank`**, **78 `game_save`** and
-  **79 `game_load`** (system ROM 0.6 on, decision 57; check the version at `$C006` first). The rest of the kit is
+  **79 `game_load`** (system ROM 0.6 on, decision 57), **80 `irq_set`** (0.7 on, decision 62); check the version at
+  `$C006` first. The rest of the kit is
   OWL's and may change shape inside OWL; a program that uses more is on its own.
 
 ## 6. Cards and program files
@@ -134,8 +135,17 @@ music off; program RAM (`$0030-$00EF`, `$0E00-$7FFF`) cleared; both slots on the
 slot B the header's page; a fresh stack; a call to the entry address. Refused, it returns the check's result bits.
 
 **A program starts with:** its own image in both slots, cleared RAM, the chip's plain screen (no attribute map) with the display off, and no
-music. Everything else (interrupts, tiles, palettes, the screen) is the program's to set; it should not assume
+music. Interrupts are off (system ROM 0.7 on) and no handler is set. Everything else (enabling interrupts, tiles, palettes,
+the screen) is the program's to set; it should not assume
 anything else OWL left behind.
+
+**Interrupts (system ROM 0.7 on, decision 62):** the interrupt vector at `$FFFE` is in the system ROM, so a program
+sets its handler with **kit entry 80 `irq_set(address)`** and turns interrupts on itself (`sei`, and the block's own
+enable bit, for example `PPU_CTRL` bit 6 for VBlank). The ROM's stub saves every register, calls the handler with
+r4 = `SYS_IRQ_CAUSE` as read, clears exactly those cause bits and returns with `reti`. The handler ends with `ret`,
+clears its own block's flags (`PPU_STAT` and the like; the stub clears only the cause latch), sits where it can be reached whatever slot B shows (slot A or RAM), and uses neither the kit nor zero
+page or OWSC functions the interrupted code uses. The stub adds about 115 cycles to the chip's 6 for the entry.
+`irq_set(0)` removes it; `sys_launch`, `sys_exit` and a program's return remove it and turn interrupts off.
 
 **Leaving:**
 - **The OWL button rule (decision 49):** every program watches the OWL button (PAD_STATE2 bit 0) and calls

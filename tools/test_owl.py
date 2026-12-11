@@ -448,6 +448,38 @@ def test_card_routines():
     bd.bus_write(0xFFE0, 0)
     bd.bus_write(0xFFE1, 0)
 
+    # irq_set (kit entry 80, v0.7): the running program's own interrupt handler, called by the system ROM's vector
+    def run_at(prog, cycles):
+        code = owfc.assemble(".org $0400\n" + prog, base_addr=0x400)
+        e.mem[0x400:0x400 + len(code)] = code
+        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        e.run(max_cycles=cycles, max_instr=None)
+    handler = owfc.assemble(".org $0500\nldi r0, #$0E\nldi r1, #$10\nst r4, [p0 + 0]\nld r5, [p0 + 1]\naddi r5, #1\n"
+                            "st r5, [p0 + 1]\nldi r0, #$80\nldi r1, #$00\nldi r6, #2\nst r6, [p0 + 1]\nldi r2, #0\n"
+                            "ldi r3, #0\nret\n", base_addr=0x500)
+    e.mem[0x500:0x500 + len(handler)] = handler
+    e.mem[0x0E10:0x0E12] = bytes(2)
+    kit(80, struct.pack("<H", 0x0500))
+    check("irq_set: the handler's address lands in the boot info block ($020E low, $020F high)",
+          bytes(e.mem[0x020E:0x0210]) == bytes([0x00, 0x05]))
+    run_at("ldi r0, #$80\nldi r1, #$00\nldi r4, #$C0\nst r4, [p0 + 0]\nldi r2, #$12\nldi r3, #$34\nldi r5, #$56\n"
+           "ldi r6, #$78\nsei\nwt:\nwai\nldi r0, #$0E\nldi r1, #$11\nld r4, [p0 + 0]\ncmpi r4, #3\n"
+           "bne wt\ncli\nldi r0, #$80\nldi r1, #$00\nldi r4, #0\nst r4, [p0 + 0]\nhlt\n", 2_000_000)
+    check("with VBlank interrupts on, the handler runs once a frame with r4 = the cause (bit 0 VBlank); three frames, "
+          "then the program goes on", e.halted and e.mem[0x0E11] == 3 and e.mem[0x0E10] & 1 == 1,
+          f"halted {e.halted} count {e.mem[0x0E11]} cause {e.mem[0x0E10]:02X}")
+    check("the handler's registers are put back: r2, r3, r5 and r6 as the program left them",
+          [e.r[2], e.r[3], e.r[5], e.r[6]] == [0x12, 0x34, 0x56, 0x78], str([hex(x) for x in e.r[:8]]))
+    kit(80, struct.pack("<H", 0))
+    run_at("ldi r0, #$80\nldi r1, #$00\nldi r4, #$C0\nst r4, [p0 + 0]\nsei\nwai\nwai\ncli\nldi r4, #0\n"
+           "st r4, [p0 + 0]\nhlt\n", 1_000_000)
+    check("irq_set(0) removes it: two more interrupts take the plain stub, the handler is not called",
+          e.halted and e.mem[0x020F] == 0 and e.mem[0x0E11] == 3)
+    e.mem[0x020E:0x0210] = bytes([0x00, 0x05])
+    e.pc, e.r[7], e.halted = 0xC008 + 8 * 11, 0xF0, False        # sys_exit: the program leaves
+    e.run(max_cycles=400, max_instr=None)
+    check("a program that leaves (sys_exit) loses its handler before OWL starts", e.mem[0x020F] == 0)
+
 
 # ---------------------------------------------------------------- 3. first-run setup
 def test_setup():
