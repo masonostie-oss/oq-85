@@ -37,6 +37,7 @@ if not FROZEN:
 import oq85_emu as E      # noqa: E402
 import oq85_board as B    # noqa: E402
 import owp                # noqa: E402
+import owcard             # noqa: E402
 from oq85_debug import Where  # noqa: E402
 try:
     import oq85_fast as F  # noqa: E402  (the C core; emu/oq85_emu.py stays the reference and the fallback)
@@ -47,11 +48,12 @@ except Exception:          # pragma: no cover
 def fast_available() -> bool:
     return F is not None and F.available()
 
-APP_VERSION = "1.0"
+APP_VERSION = "1.1"
 BANK = 0x4000
 PAGE = 0x2000
 FRAMES_PER_SECOND = 60          # the clock chip ticks once per 60 emulated frames (one emulated second)
 CHIP_FPS = 8_000_000 / 133_200  # the chip's real frame rate (60.06)
+MAX_CARD = 16 * 0x4000          # the biggest memory card (256 KB): the card slot's buffer, so any card can go in
 CARD_BANKS = 8                  # a 128 KB memory card (the OWL 85 plan's standard); older 64 KB cards grow to it
 DRAM_SIZE = 0x8000
 
@@ -157,6 +159,8 @@ def classify(path: Path) -> str:
         return "cart"
     if len(data) >= 0x40 and data[0:4] == b"OWCD" and data[5] == 2:
         return "card"
+    if path.suffix.lower() in (".txt", ".owa"):
+        return "onto_card"                 # a note or a song for the memory card's Files box (decision 56)
     if is_system_rom(data):
         return "sysrom"
     if 0 < len(data) <= 0x8000:
@@ -238,6 +242,8 @@ class Machine:
         self.program = program
         self.board = None
         self.cart_ram = (0, 0)
+        self.card_len = 0                   # the memory card's own size (the slot's buffer is MAX_CARD)
+        self.card_present = True
         if program is not None:                # a flat image straight into the chip: the old test board
             self.rom = program
             self.base = program_base(program) if base is None else base
@@ -272,7 +278,10 @@ class Machine:
             img = grow_card(self.card_path.read_bytes())
             if img is not None:
                 self.card_path.write_bytes(img)
-            card = B.Card(self.card_path.read_bytes(), ram_from=0)       # a memory card is battery RAM throughout
+            data = self.card_path.read_bytes()[:MAX_CARD]
+            self.card_len = len(data)
+            # a memory card is battery RAM throughout; past its end it reads $FF, like a smaller card
+            card = B.Card(data + b"\xFF" * (MAX_CARD - len(data)), ram_from=0)
         cart = None
         if self.cart_path:
             sf = self._save_file()
@@ -339,6 +348,32 @@ class Machine:
                 self.frames_left_in_second = FRAMES_PER_SECOND
                 self.board.rtc_tick()
 
+    # ---- the memory card while the machine runs (the window's Card menu, decision 56)
+    def has_card(self) -> bool:
+        """True when the memory card is in the side slot (Pocket 85 with a cart: the cart is there)."""
+        return bool(self.card_path) and self.board is not None and (self.device == "station" or not self.cart_path)
+
+    def card_image(self) -> bytearray:
+        return bytearray(self.board.side.data[:self.card_len])
+
+    def set_card_image(self, img: bytes) -> None:
+        img = bytes(img)[:MAX_CARD]
+        d = self.board.side.data
+        d[:len(img)] = img
+        d[len(img):MAX_CARD] = b"\xFF" * (MAX_CARD - len(img))
+        self.card_len = len(img)
+
+    def save_card(self) -> None:
+        if self.has_card():
+            self.card_path.write_bytes(bytes(self.card_image()))
+
+    def set_card_present(self, present: bool) -> None:
+        """The card in or out of the side slot: the slot's present line, as the chip sees it (STATUS, changed bit)."""
+        b = self.board
+        top = 4 if self.device == "station" and b.top is not None and b.top.present else 0
+        self.card_present = present
+        b.set_pins((1 if present else 0) | top)
+
     def save_batteries(self) -> list[str]:
         """Write the memory card, cart save RAM, device RAM and clock chip back to disk.  Returns what was saved."""
         done = []
@@ -350,7 +385,7 @@ class Machine:
         done.append("clock settings and device RAM")
         card_slot = b.side if (self.device == "station" or not self.cart_path) else None
         if self.card_path and card_slot is not None:
-            self.card_path.write_bytes(bytes(card_slot.data))
+            self.card_path.write_bytes(bytes(card_slot.data[:self.card_len or len(card_slot.data)]))
             done.append(f"memory card ({self.card_path.name})")
         rom_len, ram_len = self.cart_ram
         cart = b.top if self.device == "station" else b.side
@@ -444,6 +479,8 @@ class App:
             ttk.Button(on, text="Choose...", command=lambda k=key: self.choose(k)).grid(row=r, column=2, padx=2)
             ttk.Button(on, text="Clear" if key in ("cart", "card") else "Built-in",
                        command=lambda k=key: self.clear(k)).grid(row=r, column=3, padx=2)
+            if key == "card":
+                ttk.Button(on, text="New...", command=self.new_card).grid(row=r, column=4, padx=2)
         ttk.Button(on, text="Power on", command=self.power_on).grid(row=len(rows), column=0, columnspan=4, pady=(8, 0), sticky="ew")
 
         prog = ttk.LabelFrame(f, text="Run a program straight on the chip (no OS, the old test board)", padding=8)
@@ -538,13 +575,76 @@ class App:
                 self.run_program(path)
             return
         if kind == "unknown":
-            self.msg.configure(text=f"{path.name}: not an OQ 85 file I know (.owp, .img, .bin).")
+            self.msg.configure(text=f"{path.name}: not an OQ 85 file I know (.owp, .owc, .img, .bin, .txt, .owa).")
+            return
+        if kind == "onto_card":
+            self.put_on_card([path])
             return
         {"sysrom": self.sysrom, "owl": self.owl, "cart": self.cart, "card": self.card}[kind].set(str(path))
         self._refresh()
         self.save_settings()
         if start and kind in ("cart", "owl", "sysrom"):
             self.power_on()
+
+    # ---- memory cards (decision 56): new blank cards, files from the PC onto the card, notes back out
+    def ask_card_size(self, parent) -> int | None:
+        """A small window: 64, 128 or 256 KB.  The size picked, or None."""
+        tk, ttk = self.tk, self.ttk
+        d = tk.Toplevel(parent)
+        d.title("New memory card")
+        d.resizable(False, False)
+        d.transient(parent)
+        got = {"kb": None}
+        ttk.Label(d, text="How big should the new memory card be?", padding=10).grid(row=0, column=0, columnspan=3)
+        for i, (kb, note) in enumerate(((64, "small"), (128, "standard"), (256, "big"))):
+            ttk.Button(d, text=f"{kb} KB ({note})", command=lambda k=kb: (got.update(kb=k), d.destroy())).grid(
+                row=1, column=i, padx=6, pady=(0, 10))
+        d.grab_set()
+        d.wait_window()
+        return got["kb"]
+
+    def new_card_file(self, parent) -> Path | None:
+        from tkinter import filedialog
+        kb = self.ask_card_size(parent)
+        if kb is None:
+            return None
+        p = filedialog.asksaveasfilename(parent=parent, title="Save the new memory card as", defaultextension=".owc",
+                                         filetypes=[("Memory card", "*.owc")], initialdir=str(user_dir()),
+                                         initialfile=f"memory_card_{kb}kb.owc")
+        if not p:
+            return None
+        Path(p).write_bytes(owcard.new_card(kb))
+        return Path(p)
+
+    def new_card(self) -> None:
+        p = self.new_card_file(self.root)
+        if p:
+            self.card.set(str(p))
+            self._refresh()
+            self.save_settings()
+            self.msg.configure(text=f"Made a blank memory card: {p.name}. OWL sets it up the first time it goes in.",
+                               foreground="#060")
+
+    def put_on_card(self, paths: list[Path]) -> None:
+        """Notes (.txt) and songs (.owa) into the memory card's Files box: the running machine's card (taken out,
+        written, put back), else the card file."""
+        if self.game is not None and self.game.m.has_card():
+            self.game.put_files(paths)
+            return
+        v = self.card.get()
+        if not v or not Path(v).exists():
+            self.msg.configure(text="Choose a memory card first.", foreground="#a00")
+            return
+        img = bytearray(Path(v).read_bytes())
+        done = []
+        try:
+            for p in paths:
+                done.append(f"{p.name} as a {owcard.put_path(img, p)[1]}")
+        except owcard.CardError as exc:
+            self.msg.configure(text=f"{exc}", foreground="#a00")
+            return
+        Path(v).write_bytes(img)
+        self.msg.configure(text="Put on the card: " + ", ".join(done) + ".", foreground="#060")
 
     # ---- starting
     def _read(self, key: str) -> bytes | None:
@@ -621,6 +721,9 @@ class Game:
         self.canvas.pack()
         self.status = tk.StringVar(value="starting...")
         tk.Label(self.win, textvariable=self.status, anchor="w", padx=6, font=("Consolas", 9)).pack(fill="x")
+        self.note = tk.StringVar(value="")
+        tk.Label(self.win, textvariable=self.note, anchor="w", padx=6, fg="#060").pack(fill="x")
+        self._card_menu(tk)
         tk.Label(self.win, anchor="w", padx=6, fg="#555",
                  text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E or L/R=L/R  C/V=X/Y  O=OWL  Tab=fast forward  M=mute  F5=reset  F9=where  F12=picture  Esc=stop"
                  ).pack(fill="x")
@@ -641,6 +744,113 @@ class Game:
         self.win.protocol("WM_DELETE_WINDOW", self.stop)
         self.win.focus_force()
         self.win.after(1, self.tick)
+
+    # ---- the Card menu (decision 56)
+    def _card_menu(self, tk) -> None:
+        bar = tk.Menu(self.win)
+        self.cmenu = tk.Menu(bar, tearoff=0)
+        bar.add_cascade(label="Card", menu=self.cmenu)
+        self.win.configure(menu=bar)
+        if not self.m.has_card():
+            self.cmenu.add_command(label="No memory card in this machine", state="disabled")
+            return
+        self.cmenu.add_command(label="Take the card out", command=self.toggle_card)
+        self.cmenu.add_separator()
+        self.cmenu.add_command(label="Put a note or song on the card (.txt, .owa)...", command=self.pick_files)
+        self.cmenu.add_command(label="Save my notes as .txt files", command=self.export_notes)
+        self.cmenu.add_separator()
+        self.cmenu.add_command(label="Use another card file...", command=self.other_card)
+        self.cmenu.add_command(label="New blank card...", command=self.new_card)
+
+    def _say(self, text: str) -> None:
+        self.note.set(text)
+
+    def toggle_card(self) -> None:
+        m = self.m
+        if m.card_present:
+            m.save_card()
+            m.set_card_present(False)
+            self.cmenu.entryconfigure(0, label="Put the card in")
+            self._say("The memory card is out (saved to its file). Card > Put the card in when you're ready.")
+        else:
+            m.set_card_present(True)
+            self.cmenu.entryconfigure(0, label="Take the card out")
+            self._say("The memory card is in.")
+
+    def _out_then_in(self, change) -> None:
+        """Takes the card out, lets OWL see it go (a third of a second), changes it, puts it back in."""
+        m = self.m
+        was_in = m.card_present
+        if was_in:
+            m.set_card_present(False)
+        try:
+            msg = change()
+        except owcard.CardError as exc:
+            msg = f"Nothing changed: {exc}"
+        m.save_card()
+        self._say(msg)
+        if was_in:
+            self.win.after(350, lambda: (m.set_card_present(True), self.cmenu.entryconfigure(0, label="Take the card out")))
+
+    def put_files(self, paths: list[Path]) -> None:
+        def change():
+            img = self.m.card_image()
+            done = [f"{p.name} as a {owcard.put_path(img, p)[1]}" for p in paths]
+            self.m.set_card_image(img)
+            return "Put on the card: " + ", ".join(done) + "."
+        self._out_then_in(change)
+
+    def pick_files(self) -> None:
+        from tkinter import filedialog
+        ps = filedialog.askopenfilenames(parent=self.win, title="Notes (.txt) and songs (.owa) for the memory card",
+                                         filetypes=[("Notes and songs", "*.txt *.owa"), ("All files", "*.*")])
+        if ps:
+            self.put_files([Path(p) for p in ps])
+
+    def export_notes(self) -> None:
+        try:
+            out = owcard.export_notes(self.m.card_image(), user_dir() / "notes")
+        except owcard.CardError as exc:
+            self._say(str(exc))
+            return
+        self._say(f"Saved {len(out)} note{'s' if len(out) != 1 else ''} in {user_dir() / 'notes'}." if out
+                  else "There are no notes on the card yet.")
+        if out:
+            try:
+                import os
+                os.startfile(str(user_dir() / "notes"))      # Windows: show the folder
+            except Exception:
+                pass
+
+    def _use_card(self, path: Path) -> None:
+        def change():
+            data = path.read_bytes()
+            grown = grow_card(data)
+            if grown is not None:
+                data = bytes(grown)
+                path.write_bytes(data)
+            if data[:4] != b"OWCD":
+                raise owcard.CardError(f"{path.name} is not a memory card")
+            self.m.save_card()                       # the old card back to its own file first
+            self.m.card_path = path
+            self.m.set_card_image(data)
+            self.app.card.set(str(path))
+            self.app._refresh()
+            self.app.save_settings()
+            return f"Now using {path.name}."
+        self._out_then_in(change)
+
+    def other_card(self) -> None:
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(parent=self.win, title="Another memory card", initialdir=str(user_dir()),
+                                       filetypes=[("Memory card", "*.owc"), ("All files", "*.*")])
+        if p and Path(p) != self.m.card_path:
+            self._use_card(Path(p))
+
+    def new_card(self) -> None:
+        p = self.app.new_card_file(self.win)
+        if p:
+            self._use_card(p)
 
     def on_press(self, ev) -> None:
         k = getattr(ev, "keysym", "")

@@ -175,6 +175,49 @@ def main():
           and w.on_error_screen(w.error_lo) and not w.on_error_screen(m2.emu.pc),
           f"{list(w.recent)[-3:]}")
 
+    # the Card menu (decision 56): the card out and back in while OWL runs, a note from the PC, another card
+    import owcard
+    m2.set_card_present(False)
+    for _ in range(30):
+        m2.frame(0)
+    out_ok = m2.emu.mem[0x260] == 0
+    m2.set_card_present(True)
+    for _ in range(30):
+        m2.frame(0)
+    check("Card menu: taking the card out stops OWL writing to it; putting it back carries on",
+          out_ok and m2.emu.mem[0x260] == 1, f"ctx.ok {m2.emu.mem[0x260]}")
+    note = tmp / "shopping list.txt"
+    note.write_text("eggs\nmilk\n")
+    m2.set_card_present(False)
+    for _ in range(20):
+        m2.frame(0)
+    img = m2.card_image()
+    i, what = owcard.put_path(img, note)
+    m2.set_card_image(img)
+    m2.set_card_present(True)
+    for _ in range(30):
+        m2.frame(0)
+    m2.save_card()
+    names = [e["name"] for e in owcard.entries(bytearray(card.read_bytes()))]
+    check("Card menu: a .txt put on the running machine's card is a note in its Files box, saved to the card file",
+          what == "note" and "shopping list" in names and m2.emu.mem[0x260] == 1, str(names))
+    blank = tmp / "blank64.owc"
+    blank.write_bytes(owcard.new_card(64))
+    m2.set_card_present(False)
+    for _ in range(20):
+        m2.frame(0)
+    m2.card_path = blank
+    m2.set_card_image(blank.read_bytes())
+    m2.set_card_present(True)
+    pages = set()
+    for _ in range(120):
+        m2.frame(0)
+        pages.add(m2.emu.mem[0x0300 + 27])
+    check("Card menu: another card (a new blank 64 KB one) goes in: OWL mounts it and starts its profile setup",
+          4 in pages and m2.card_len == 4 * owp.BANK, f"pages {sorted(pages)}")
+    check("new blank cards: 64, 128 and 256 KB, each with one PROFILE box",
+          all(len(owcard.new_card(kb)) == kb * 1024 and owcard.new_card(kb)[8] == kb // 16 for kb in (64, 128, 256)))
+
     # 4. hashes for the packaged program's self-test
     hashes = A.selftest_hashes(tmp / "selftest")
     (ROOT / "app" / "roms" / "selftest.json").write_text(json.dumps(hashes, indent=1))
