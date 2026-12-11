@@ -175,7 +175,7 @@ fn tray_answer() {
 }
 
 fn tip() {
-    let t: u8 = os.frames & 3;
+    let t: u8 = os.frames % 6;
     os.frames += 1;
     if t == 0 {
         say_at(0, "Hold the OWL button to see your Tray.");
@@ -186,8 +186,14 @@ fn tip() {
     } else if t == 2 {
         say_at(0, "In any app, Select shows what the");
         say_at(1, "buttons do. Select again asks me.");
-    } else {
+    } else if t == 3 {
         say_at(0, "Hold Start and Select while turning on");
         say_at(1, "for the System screen and its tests.");
+    } else if t == 4 {
+        say_at(0, "A song from Listen keeps playing while");
+        say_at(1, "you write in Notebook.");
+    } else {
+        say_at(0, "Arcade can put a cart's game on your");
+        say_at(1, "card, so it plays without the cart.");
     }
 }

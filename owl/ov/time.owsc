@@ -120,7 +120,15 @@ fn show() {
             return;
         }
         last_s = s;
-        big_pair(rtc(4), rtc(2));
+        let h: u8 = rtc(4);
+        let h12: u8 = (os.set[ST_FLAGS] & 8) != 0;
+        if h12 != 0 {
+            h = h % 12;
+            if h == 0 {
+                h = 12;
+            }
+        }
+        big_pair(h, rtc(2));
         fill_row(18, 0);
         let c: u8 = print(10, 18, day_t[(rtc(6) + 6) % 7]);
         c = print(c + 2, 18, "20");
@@ -130,7 +138,14 @@ fn show() {
         put_char(c, 18, '-');
         c = print_num(c + 1, 18, rtc(7), 2);
         c = print(c + 3, 18, ":");
-        print_num(c, 18, s, 2);
+        c = print_num(c, 18, s, 2);
+        if h12 != 0 {
+            if rtc(4) >= 12 {
+                print(c + 1, 18, "pm");
+            } else {
+                print(c + 1, 18, "am");
+            }
+        }
     } else if tab == 1 {
         let m: u8 = t_min;
         let sx: u8 = 0;

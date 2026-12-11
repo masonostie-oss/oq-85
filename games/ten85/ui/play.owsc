@@ -38,6 +38,7 @@ data lv_thr = [102, 38, 0];       // the engine's error chance out of 256 for ea
 
 // ---- input ------------------------------------------------------------------------------------
 extern fn sys_exit() @ $C060;    // system ROM 0.4, jump table 11: back to OWL (only in the build OWL starts)
+extern fn score_submit() @ $C268;    // system ROM 0.5 kit entry 76: a score for Arcade (decision 54); the score at $F0-$F1
 let owl_hold: u8 = 0;             // frames the OWL button has been held
 
 fn wait_frame() {
@@ -597,6 +598,15 @@ fn run_match() {
                 if ntop == 1 {
                     if leader == 0 {
                         say(S_WIN, L_WIN);
+                        if OWL_EXIT != 0 {   // your score in OWL's Arcade: 21 for a win in the fewest rounds (3), one less a round
+                            let sc: u8 = 1;
+                            if rounds_done < 24 {
+                                sc = 24 - rounds_done;
+                            }
+                            mem_write($F0, sc);
+                            mem_write($F1, 0);
+                            score_submit();
+                        }
                         jingle_win();
                     } else {
                         jingle_lose();

@@ -15,46 +15,46 @@
  24 print_mid(row: u8 at $F0, s: *u8 at $F1)
  25 print_num(col: u8 at $F0, row: u8 at $F1, v: u16 at $F2, width: u8 at $F4) -> u8
  26 rule(row: u8 at $F0)
- 27 draw_block(col: u8 at $F0, row: u8 at $F1, w: u8 at $F2, h: u8 at $F3, t: *u8 at $F4)
- 28 draw_mark(col: u8 at $F0, row: u8 at $F1)
- 29 draw_icon(col: u8 at $F0, row: u8 at $F1, i: u8 at $F2)
+ 27 retired (was draw_block; decision 55: error E9)
+ 28 retired (was draw_mark; decision 55: error E9)
+ 29 retired (was draw_icon; decision 55: error E9)
  30 set_pal(k: u8 at $F0, navy: u8 at $F1)
- 31 fade_in(navy: u8 at $F0)
+ 31 retired (was fade_in; decision 55: error E9)
  32 screen_setup()
- 33 slide_in(dir: u8 at $F0)
+ 33 retired (was slide_in; decision 55: error E9)
  34 rtc(reg: u8 at $F0) -> u8
  35 rtc_set(reg: u8 at $F0, v: u8 at $F1)
  36 print_time(col: u8 at $F0, row: u8 at $F1, h: u8 at $F2, m: u8 at $F3) -> u8
  37 card_xfer(op: u8 at $F0, src: u8 at $F1, bank: u8 at $F2, off: u16 at $F3, ram: u16 at $F5, len: u16 at $F7)
  38 prof_read(off: u16 at $F0, ram: u16 at $F2, len: u16 at $F4)
  39 prof_write(off: u16 at $F0, ram: u16 at $F2, len: u16 at $F4)
- 40 prof_save()
- 41 tray_save()
- 42 ctx_flags()
+ 40 retired (was prof_save; decision 55: error E9)
+ 41 retired (was tray_save; decision 55: error E9)
+ 42 retired (was ctx_flags; decision 55: error E9)
  43 log(verb: u8 at $F0, app: u8 at $F1, item: u16 at $F2)
- 44 fl16(p: *u8 at $F0, n: u8 at $F2) -> u16
- 45 settings_save()
+ 44 retired (was fl16; decision 55: error E9)
+ 45 retired (was settings_save; decision 55: error E9)
  46 set_key(n: u16 at $F0)
  47 page_frame(title: *u8 at $F0)
  48 choose(col: u8 at $F0, row: u8 at $F1, n: u8 at $F2, sel: u8 at $F3) -> u8
  49 poppol_at(x: u16 at $F0, y: u8 at $F2, blink: u8 at $F3)
- 50 guide(a: *u8 at $F0, b: *u8 at $F2)
+ 50 retired (was guide; decision 55: error E9)
  51 chirp()
- 52 go_on(row: u8 at $F0)
- 53 done_words()
+ 52 retired (was go_on; decision 55: error E9)
+ 53 retired (was done_words; decision 55: error E9)
  54 mem_fill(to: u16 at $F0, n: u16 at $F2, v: u8 at $F4)
  55 print_hex(col: u8 at $F0, row: u8 at $F1, v: u8 at $F2) -> u8
- 56 icon_name(i: u8 at $F0) -> *u8
- 57 prog_name(src: u8 at $F0) -> *u8
- 58 entry_name(col: u8 at $F0, row: u8 at $F1, kind: u8 at $F2, app: u8 at $F3) -> u8
- 59 tray_count() -> u8
- 60 tray_add(kind: u8 at $F0, app: u8 at $F1, item: u16 at $F2)
- 61 tray_remove(n: u8 at $F0)
- 62 open_entry(kind: u8 at $F0, app: u8 at $F1) -> u8
- 63 diary_count() -> u16
- 64 diary_event(n: u8 at $F0)
- 65 print_when(col: u8 at $F0, row: u8 at $F1) -> u8
- 66 step(title: *u8 at $F0)
+ 56 retired (was icon_name; decision 55: error E9)
+ 57 retired (was prog_name; decision 55: error E9)
+ 58 retired (was entry_name; decision 55: error E9)
+ 59 retired (was tray_count; decision 55: error E9)
+ 60 retired (was tray_add; decision 55: error E9)
+ 61 retired (was tray_remove; decision 55: error E9)
+ 62 retired (was open_entry; decision 55: error E9)
+ 63 retired (was diary_count; decision 55: error E9)
+ 64 retired (was diary_event; decision 55: error E9)
+ 65 retired (was print_when; decision 55: error E9)
+ 66 retired (was step; decision 55: error E9)
  67 hint_bar(s: *u8 at $F0)
  68 box(c: u8 at $F0, r: u8 at $F1, w: u8 at $F2, h: u8 at $F3)
  69 menu(items: *u8 at $F0) -> u8
@@ -62,3 +62,6 @@
  71 help(line: *u8 at $F0) -> u8
  72 put_ext(col: u8 at $F0, row: u8 at $F1, t: u8 at $F2)
  73 put_char(col: u8 at $F0, row: u8 at $F1, ch: u8 at $F2)
+ 74 music_play()
+ 75 music_stop()
+ 76 score_submit(score: u16 at $F0) -> u8

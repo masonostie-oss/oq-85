@@ -58,7 +58,7 @@ OW = 0x300
 D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
 S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_DRIVES, S_SETTINGS, S_TRAY = range(1, 10)
 PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tray=9, tests=10, ask=11, notebook=12,
-          time=13, util=14, noteedit=15)
+          time=13, util=14, noteedit=15, listen=16, arcade=17)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
@@ -76,13 +76,16 @@ def check(name, ok, detail=""):
 # ---------------------------------------------------------------- boards and cards
 def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearray:
     """The test board's memory card (4 banks, PROFILE box at bank 1) with an OWL profile already made.  banks=8: a
-    128 KB card with only the profile box (one bank), so OWL makes a Files box in banks 2-7."""
+    128 KB card with only the profile box (one bank), so OWL makes a Files box in banks 2-7.  banks=0: the card
+    OQ85.exe made at first (64 KB, the profile box over all three banks)."""
     if banks == 4:
         card = bytearray(OB.build("station", b"", 0xC000).side)
+    elif banks == 0:                                 # OQ85.exe's first cards: 64 KB, one profile box over banks 1-3
+        card = owp.memory_card(4, "MEMORY CARD", 0x12345678)
     else:
         card = owp.memory_card(banks, "MASON CARD", 0x12345678, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)])
     b = PROFILE_BANK * owp.BANK
-    card[b:b + 0x1000] = bytes(0x1000)
+    card[b:b + 0x1400] = bytes(0x1400)
     h = bytearray(32)
     h[0:4] = b"OWLP"
     h[5], h[6], h[7] = flags, 2, 1
@@ -247,8 +250,8 @@ def test_images():
           ", ".join(f"{n} {s[n]:,} B" for n in build_owl.PAGES.values()),
           not bad and all(g <= 0x2000 for g in grp), str(bad))
     check(f"6 or more OWL ROM pages are free (decision 50): {INFO['free_pages']}", INFO["free_pages"] >= 6)
-    free = BROM[(build_owl.FIRST_PAGE + len(build_owl.GROUPS)) * 0x2000:OWLB * owp.BANK - 2 * OWLB]
-    check("the free OWL ROM pages are erased ($FF)", all(b == 0xFF for b in free))
+    free = BROM[(build_owl.FIRST_PAGE + len(build_owl.GROUPS) + 1) * 0x2000:OWLB * owp.BANK - 2 * OWLB]
+    check("the free OWL ROM pages (after Listen's songs page) are erased ($FF)", all(b == 0xFF for b in free))
     check("page 1 holds the art tiles the core copies at start", BROM[0x2000:0x2000 + 32 * INFO["art_tiles"]] ==
           (ROOT / "owl" / "gen" / "owl_tiles.bin").read_bytes())
     arr = INFO["arrays"]
@@ -267,7 +270,7 @@ def test_card_routines():
     bd.attach(e)
     img = bd.side.data
     B = PROFILE_BANK * owp.BANK
-    img[B + 0x100:B + 0x1000] = bytes(0xF00)
+    img[B + 0x100:B + 0x1400] = bytes(0x1300)
     img[B + 0x1C:B + 0x20] = bytes(4)
 
     def call(n, **regs):
@@ -331,6 +334,28 @@ def test_card_routines():
           all(SYSROM[8 + 8 * n:8 + 8 * n + 8] == bytes(owfc.assemble(
               f".org $C000\nldi r2, #{lab[f] >> 8}\nldi r3, #{lab[f] & 255}\njmp p1\nnop"))
               for n, f in ((7, "x_save_place"), (8, "x_load_place"), (9, "x_diary_log"), (10, "x_card_io"))))
+
+    # score_submit (kit entry 76, decision 54): the best six per game, highest first, in the profile box at $1200
+    def kit(n, args=b""):
+        a = 0xC008 + 8 * n
+        e.mem[0xF0:0xF0 + len(args)] = args
+        code = owfc.assemble(f".org $0400\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x400)
+        e.mem[0x400:0x400 + len(code)] = code
+        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        e.run(max_cycles=3_000_000, max_instr=None)
+        return e.r[4]
+
+    ctx(key=(1, 0, 0x77, 0))
+    ranks = [kit(76, struct.pack("<H", v)) for v in (300, 500, 100, 500, 50, 50, 50)]
+    rec = bytes(img[B + 0x1200:B + 0x1210])
+    check("score_submit: places 1, 1, 3, 2, 5, 6, then 0 (not among the best six); the record holds the key and "
+          "500 500 300 100 50 50", ranks == [1, 1, 3, 2, 5, 6, 0] and
+          rec == bytes([1, 0, 0x77, 0]) + struct.pack("<6H", 500, 500, 300, 100, 50, 50), f"{ranks} {rec.hex()}")
+    ctx(key=(1, 0, 0x78, 0))
+    r = kit(76, struct.pack("<H", 7))
+    check("another game gets the next record", r == 1 and bytes(img[B + 0x1210:B + 0x1216]) == bytes([1, 0, 0x78, 0, 7, 0]))
+    ctx(ok=0)
+    check("no profile mounted: 0", kit(76, struct.pack("<H", 9)) == 0)
 
 
 # ---------------------------------------------------------------- 3. first-run setup
@@ -441,7 +466,7 @@ def test_decisions():
           b.prof(0x1A)[0] == 0 and b.prof(0x1C)[0] == 0)
 
     b = Box(board(side=profile_card()), pad=0x10)
-    b.until(lambda b: b.ow(1) == 0xA5 or b.in_launcher(), 100)
+    b.until(lambda b: b.m[0x72] == 0x5E or b.in_launcher(), 100)
     check("A held with a cart: it starts at once, no logo (the top cart's marks)", b.ow(0) in (D_CART_NOW, D_BACK) and
           b.ow(5) == 0 and b.ow(4) == 3 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
 
@@ -630,6 +655,85 @@ def test_apps():
     check("Monitor: addresses and bytes, looking only", b2.has("[MONITOR]") and b2.text(6).startswith("   0000"))
     b2.keys("RB A")
     check("System: A opens the System screen", b2.until(lambda b: b.page() == PG["system"], 60))
+
+    # the exe's first 64 KB cards: the profile box's spare banks become the Files box
+    b = Box(board(side=profile_card(banks=0)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    c = b.side()
+    check("a full 64 KB card whose profile box has 3 banks: Drives gives the 2 spare banks to a Files box",
+          b.until(lambda b: b.page() == PG["drives"], 60) and b.has("64 KB CARD") and b.has("NO FILES YET")
+          and c[0x42] == 1 and c[0x50:0x53] == bytes([2, 0, 2]) and c[0x5F] == 3, c[0x40:0x60].hex())
+
+    # the same card grown to 128 KB (OQ85.exe now grows its old 64 KB cards): the new banks join the Files box
+    c = bytearray(c) + bytes(4 * owp.BANK)
+    c[8:10] = struct.pack("<H", 8)
+    c[0x3E:0x40] = struct.pack("<H", owp.fletcher16(c, 0, 0x3E))
+    b = Box(board(side=c))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    c2 = b.side()
+    check("the card grown to 128 KB: Drives gives banks 4-7 to the Files box too (now 6 banks)",
+          b.until(lambda b: b.page() == PG["drives"], 60) and b.has("128 KB CARD") and c2[0x52] == 6
+          and c2[0x42] == 1, c2[0x40:0x60].hex())
+
+    # Time follows the 12-hour clock setting
+    b = Box(board(setup=0x0F, side=profile_card()))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U R A")
+    check("Time in 12-hour style: am or pm after the date", b.until(lambda b: b.page() == PG["time"], 60)
+          and b.until(lambda b: b.text(18).endswith(" AM") or b.text(18).endswith(" PM"), 120), b.text(18))
+
+    # Listen: a built-in song plays, and goes on playing in the launcher; X stops it
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("L L A")
+    check("Listen opens with the three built-in songs", b.until(lambda b: b.page() == PG["listen"], 60)
+          and b.has("MORNING OWL") and b.has("NIGHT DRIVE") and b.has("POCKET WALTZ"))
+    b.keys("A")
+    b.frames(90)
+    check("A plays the song: the player is on, its name and time in the panel, the PSG on",
+          b.m[0x3F0] == 1 and b.text(5).startswith("    MORNING OWL") and "0:01" in b.text(5)
+          and b.e.psg_ctrl[15] & 0x80 if not FAST else b.m[0x3F0] == 1 and b.text(5).startswith("    MORNING OWL"),
+          b.text(5))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    f0 = b.m[0x3FC] | b.m[0x3FD] << 8
+    b.frames(60)
+    f1 = b.m[0x3FC] | b.m[0x3FD] << 8
+    check("back in the launcher the song plays on (the system ROM's frame wait plays it)",
+          b.m[0x3F0] == 1 and f1 > f0 + 40, f"{f0} {f1}")
+    b.keys("A")                                      # the cursor stays on Listen
+    b.until(lambda b: b.page() == PG["listen"], 60)
+    b.keys("X")
+    check("X in Listen stops it", b.m[0x3F0] == 0 and b.has("NOTHING"))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+
+    # Arcade: the cart, install it on the card, play the installed copy, remove it
+    b.keys("R A")
+    check("Arcade: the cart in the slot on the shelf, its maker, no scores yet",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("TOP TEST CART") and b.has("IN THE CART SLOT")
+          and b.has("BY OSTIE WORKS") and b.has("NO SCORES YET"))
+    b.keys("ST A D A")
+    b.frames(30)
+    box = b.side()[0x40:0x80]
+    check("Start, Install: the Files box gives its last 3 banks to a program box with the cart's game",
+          b.has("INSTALLED") and box[0x12] == 3 and box[0x20:0x23] == bytes([5, 0, 3]) and box[0x2F] == 2
+          and b.side()[5 * owp.BANK:8 * owp.BANK] == bytes(b.bd.top.data[0:3 * owp.BANK]) if not FAST else
+          b.has("INSTALLED") and box[0x12] == 3 and box[0x20:0x23] == bytes([5, 0, 3]), box.hex())
+    b.keys("A")
+    check("the shelf: the cart, then the copy on your card", b.has("ON YOUR CARD"))
+    b.keys("D A")
+    check("A on the installed copy starts it from the memory card (side slot, bank 5); it returns to OWL",
+          b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 200) and b.ow(4) == 2
+          and bytes(b.m[0x70:0x73]) == bytes([0xC8, 0xE0, 0x5E]))
+    b.keys("A")
+    b.until(lambda b: b.page() == PG["arcade"], 60)
+    b.keys("D X D A")
+    box = b.side()[0x40:0x80]
+    check("X removes it (after a yes): the banks go back to the Files box",
+          box[0x12] == 6 and box[0x20:0x30] == bytes(16) and not b.has("ON YOUR CARD"), box.hex())
 
     # the alarm rings on the launcher in its minute
     spec = board(side=profile_card())
