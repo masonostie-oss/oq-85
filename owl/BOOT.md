@@ -52,7 +52,7 @@ offers Repair, Format or Start without card.
 | `$0204` | boot option (0 none, 1 System screen, 2 skip resume, 3 start the cart, 4 safe start) |
 | `$0205-$0208` | SYS_ID, SYS_REV, SYS_CAPS, SYS_CAPS2 |
 | `$0209-$020A` | MAP_ID, mapper STATUS |
-| `$020B-$020C` | system ROM version (0.3) |
+| `$020B-$020C` | system ROM version (major, minor; 0.5 at OWL 85 1.0, also at `$C006`) |
 | `$0210-$022F` | the clock chip's settings |
 | `$0230-$0233` | warm signature |
 | `$0240-$025F` | one 8-byte record each for board ROM, the side card, the top card and (v0.2) the program `sys_launch` checked last: result bits ([0] present [1] card header [2] program header [3] bank 0), kind, entry (2), slot B page, program type, size in banks (2) |
@@ -85,8 +85,8 @@ Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom
 zero page `$0C-$2F` and parameters `$C0-$EF`; the kit's arguments are at `$F0-$FF`); their card layout is `owl/abi/card.owsc` (decision 45). They work on
 the profile box OWL mounted: the card context at `$0260` (ok, source, bank, flags, the running app's key).
 
-These are a start; the Platform Contract's list (bank interface, card driver, input, sound, text input...) fills the
-rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
+What a program may call, and the rest of the rules a program lives by, are in `docs/PLATFORM_CONTRACT.md` (v1). Its
+list of what is still missing (bank calls and game saves, text input, link play) fills the rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
 
 ## Space
 The system ROM (v0.5, OWL 85 1.0) has about 4.4 KB free (`python3 tools/build_sysrom.py` prints the budget). The kit
@@ -114,7 +114,7 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 
 | Page | File | What |
 |---|---|---|
-| 0 | `owl/owl.owsc` | the core: start, the launcher (status bar, icons, cursor, PopPol, R to the Tray, OWL held, Select), starting programs, the page runner, the launcher's resume record |
+| 0 | `owl/owl.owsc` | the core: start, the launcher (status bar, icons, cursor, PopPol, Y puts an icon in the Tray, OWL held opens the Tray, Select asks PopPol, Cart plays the top cart), starting programs, the page runner, the launcher's resume record |
 | 1 | `owl/gen/owl_tiles.bin` | the art tiles, copied to tile RAM at start |
 | 2 | `owl/ov/boot.owsc` | logo and chime, mounting the card, the boot decision, the boot count and diary, reopening the place |
 | 3 | `owl/ov/setup.owsc` | first-run setup, device part: PopPol's hello, the buttons, the date and time, the clock style |
