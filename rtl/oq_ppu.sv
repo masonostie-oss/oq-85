@@ -7,6 +7,11 @@
 `timescale 1ns/1ps
 `default_nettype none
 
+// File scope, not inside the module, so Yosys can read the RTL as it is (Yosys rejects an import inside a module).
+/* verilator lint_off IMPORTSTAR */
+import oq85_pkg::*;
+/* verilator lint_on IMPORTSTAR */
+
 module oq_ppu (
     input  logic        clk,
     input  logic        ce,            // 1 dot advance pulse per system cycle
@@ -26,7 +31,6 @@ module oq_ppu (
     output logic        irq_vblank,
     output logic        irq_lyc
 );
-    import oq85_pkg::*;
 
     // ------------------------------------------------------------------------
     // MMIO Registers ($8000-$801F)
@@ -216,6 +220,8 @@ module oq_ppu (
     logic [1:0] sp_bank;
     logic [3:0] final_idx;
     logic [1:0] final_bank;
+    logic       hsync_c, vsync_c, blank_n_c;   // video outputs before the pin flops
+    logic [5:0] pix_c;
     logic [8:0] spr_dx;
     logic [3:0] spr_cand;
 
@@ -255,10 +261,28 @@ module oq_ppu (
             final_bank = bg_bank;     // index 0 shows colour 0 of the tile's own bank (no global backdrop)
         end
 
-        hsync   = (h_cnt >= (active_w + 10'd16)) && (h_cnt < (active_w + 10'd48));
-        vsync   = (ly    >= (active_h + 8'd8))   && (ly    < (active_h + 8'd12));
-        blank_n = visible;
-        pix_out = visible ? pal[final_bank][final_idx] : 6'd0;
+        hsync_c   = (h_cnt >= (active_w + 10'd16)) && (h_cnt < (active_w + 10'd48));
+        vsync_c   = (ly    >= (active_h + 8'd8))   && (ly    < (active_h + 8'd12));
+        blank_n_c = visible;
+        pix_c     = visible ? pal[final_bank][final_idx] : 6'd0;
+    end
+
+    // Video pins are registered (Phase 5, synthesis finding): the colour comes out of 8 sprite comparators and the
+    // palette mux, so driven straight to the pins it glitched between pixels. One flop per pin, clocked every
+    // sub-tick: the pins change one sub-tick (31.25 ns) after the dot, all together, and hold the dot's value
+    // through sub-tick 3 where a sampler (and every testbench) reads it.
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n) begin
+            hsync   <= 1'b0;
+            vsync   <= 1'b0;
+            blank_n <= 1'b0;
+            pix_out <= 6'd0;
+        end else begin
+            hsync   <= hsync_c;
+            vsync   <= vsync_c;
+            blank_n <= blank_n_c;
+            pix_out <= pix_c;
+        end
     end
 
     // ------------------------------------------------------------------------
