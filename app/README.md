@@ -23,6 +23,16 @@ against the chip design, so what you see is what the real chip would do.
 
 Games are not built into OWL: the first time, the app puts **Ten 85** in the cart slot (`Documents\OQ 85\carts\Ten 85.owp`). In OWL, **Arcade** (or Start) plays the cart that is in; **Clear** takes it out.
 
+## Memory cards (the Card menu)
+The game window has a **Card** menu, and the start window stays open beside it:
+- **Take the card out / Put the card in**: like pulling the card out of the slot. OWL says so; the same card back carries on.
+- **Put a note or song on the card**: a `.txt` file becomes a note in Notebook, a `.owa` file a song in Listen. You can
+  also drop a `.txt` or `.owa` file onto OQ85.exe: it goes on your memory card.
+- **Save my notes as .txt files**: every note on the card goes to `Documents\OQ 85\notes\`.
+- **Use another card file...** and **New blank card...** (64, 128 or 256 KB): swap cards while the machine runs.
+  A new card asks for your name and colour the first time, like a new card in a real OQ 85.
+The start window's **New...** button (beside Memory card) makes a blank card too.
+
 The app remembers what you picked last time. **Station 85** has two slots (memory card on the side, cart on top).
 **Pocket 85** has one: if you choose a cart, it goes in that slot and the memory card stays out.
 
