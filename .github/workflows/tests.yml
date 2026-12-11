@@ -1,0 +1,35 @@
+name: Tests
+
+# The whole suite (scripts/run_tests.sh) on every push and pull request: the chip on Verilator,
+# the fast C core against the reference emulator on every ROM the repo makes, the app layer,
+# Ten 85, the board, boot, OWL and the OWSC language. A failing check fails the run.
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Verilator
+        run: sudo apt-get update && sudo apt-get install -y verilator && verilator --version
+      - name: Run the full suite
+        run: |
+          set -o pipefail
+          bash scripts/run_tests.sh 2>&1 | tee suite.log
+      - name: No FAIL line anywhere in the log
+        run: "! grep -nE 'FAIL' suite.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: suite-log
+          path: suite.log

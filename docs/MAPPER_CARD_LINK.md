@@ -1,5 +1,8 @@
 # Mapper, cards and the link port (W6, roadmap A6 and A7, 2026-12-06)
 
+> The contract itself is now `docs/PLATFORM_CONTRACT.md` (v1, written from the code at OWL 85 1.0). This page is the
+> record of how the board models were built and measured.
+
 The Platform Contract v0 (the "OQ 85 Platform Contract v0" doc in the Claude project, decisions D1-D3) as models
 that run: the board mapper, the side and top cards, device RAM and the clock chip on the emulator and as RTL beside
 the chip, the card and `.owp` formats as a tool, and the link port with two chips, slave mode included. Nothing here
