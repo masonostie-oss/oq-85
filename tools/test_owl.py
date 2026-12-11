@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-for _p in ("tools", "emu", "asm"):
+for _p in ("tools", "emu", "asm", "app"):
     sys.path.insert(0, str(ROOT / _p))
 import build_owl      # noqa: E402
 import build_sysrom   # noqa: E402
@@ -875,6 +875,64 @@ def test_apps():
     check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 200))
 
 
+def test_song_drop():
+    """OQ85.exe's song drop (app/card_files.py, decision 58): what it writes is what OWL writes, and Listen plays it."""
+    import card_files as CF
+    import owa
+    text = (ROOT / "owl" / "songs" / "night_drive.txt").read_text()
+    song = owa.compile_song("\n".join("name: Dropped Song" if ln.startswith("name:") else ln for ln in text.splitlines()))
+    plain = profile_card(banks=8)                    # a profile, no Files box yet
+    mine = CF.add_song(bytes(plain), song)
+    at = 2 * owp.BANK
+
+    # the Files box the exe makes is the one OWL makes: open Drives on the same card and compare
+    b = Box(board(side=plain))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L L A")
+    b.until(lambda b: b.page() == PG["drives"], 60)
+    c = b.side()
+    empty = bytes(v if v == CF.B_NONE else CF.B_FREE for v in mine[at + 0x800:at + 0x900])
+    check("a song dropped on OQ85.exe: the exe makes the Files box OWL would (box table, block table)",
+          c[0x40:0xC0] == mine[0x40:0xC0] and c[at + 0x800:at + 0x900] == empty and c[0x50:0x53] == bytes([2, 0, 6])
+          and c[0x5F] == 3, c[0x40:0x60].hex())
+    d = mine[at:at + 32]
+    check("the song is file 0 in it: the name from the song, type 2 (song), its size, block 5; the profile untouched",
+          d[0:16] == b"Dropped Song    " and d[16] == CF.F_SONG and struct.unpack_from("<H", d, 18)[0] == len(song)
+          and d[20] == 5 and mine[at + 0xA00:at + 0xA00 + min(len(song), 512)] == song[:512]
+          and mine[:0x40] == bytes(plain[:0x40]) and mine[owp.BANK:2 * owp.BANK] == bytes(plain[owp.BANK:2 * owp.BANK]))
+
+    # Listen lists it after the three built-in songs and plays it
+    b = Box(board(side=mine))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("L L A")
+    ok = b.until(lambda b: b.page() == PG["listen"], 60) and b.has("DROPPED SONG")
+    b.keys("D D D A")
+    b.frames(30)
+    check("Listen lists the dropped song after the built-in ones, and A plays it",
+          ok and b.m[0x3F0] == 1 and b.text(5).startswith("    DROPPED SONG"), b.text(5))
+
+    # into the Files box OWL made: a second drop of the same name replaces the song and frees its old blocks
+    def used(img):
+        return sum(1 for k in range(5, 192) if img[at + 0x800 + k] != CF.B_FREE)
+    two = CF.add_song(c, song)
+    again = CF.add_song(two, song)
+    check("dropped again: one song of that name, its old blocks freed",
+          CF.songs_on(again) == ["Dropped Song"] and used(two) == used(again) == (len(song) + 511) // 512,
+          f"{used(two)} {used(again)}")
+    try:
+        CF.add_song(b"NOT A CARD" * 100, song)
+        not_card = False
+    except CF.CardError as exc:
+        not_card = "not an OQ 85 memory card" in str(exc)
+    try:
+        CF.add_song(owp.memory_card(8, "BLANK", 1, boxes=[(1, 1, "PROFILE", 1, 0x02, 1)]), song)
+        no_profile = False
+    except CF.CardError as exc:
+        no_profile = "no OWL profile" in str(exc)
+    check("refused, with a reason: a card with no OWL profile yet, a file that is not a memory card",
+          no_profile and not_card)
+
+
 # ---------------------------------------------------------------- 7. RTL = emulator
 def test_rtl():
     import parity
@@ -908,6 +966,7 @@ def main():
     test_launcher()
     print("--- 6. the apps")
     test_apps()
+    test_song_drop()
     if not QUICK:
         print("--- 7. RTL = emulator")
         test_rtl()
