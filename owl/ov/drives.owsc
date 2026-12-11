@@ -1,7 +1,8 @@
 // OWL page 7: Drives, what is on your cards (the Master Bible's OWL '85 Work app; OWL 85 design "Drives").
 //   command 1  two tabs, L and R switch: Card (the memory card in the side slot: its name, size, free space and the
 //              files in its Files box) and Cart (the game cart in the top slot).
-// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (card info).
+// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (decision 56): the
+// file's info, rename it, copy it; check the card (fs_check), erase all its files, rename the card, the card's info.
 // Cart: A plays it.  Its place (the tab) is kept.
 
 include "../abi/owl.owsc";
@@ -23,12 +24,14 @@ fn ov_main() -> u8 in $A000..$BFFF {
     set_key(KEY_DRIVES);
     if load_place(&place[0] as u16) != 0 {
         tab = place[0] & 1;
+        sel = place[1];
     }
     has_fs = fs_mount();
     let a: u8 = run();
     set_key(KEY_DRIVES);
     mem_fill(&place[0] as u16, 32, 0);
     place[0] = tab;
+    place[1] = sel;
     save_place(&place[0] as u16);
     mmio_write(PPU_CTRL, 0);
     return a;
@@ -90,7 +93,10 @@ fn draw_card() {
     for k in 0..nfiles {
         if k < ROWS {
             let f: u8 = fs_nth(0, k);
-            fs_name(4, 8 + k, f);
+            let nc: u8 = fs_name(4, 8 + k, f);
+            if fs_dir[f].ty == F_SAVE && nc < 20 {
+                put_char(nc + 1, 8 + k, '1' + fs_dir[f].slot);
+            }
             print(21, 8 + k, fs_type_name(fs_dir[f].ty));
             print(print_num(30, 8 + k, fs_dir[f].size, 1), 8 + k, " B");
             print_num(39, 8 + k, fs_dir[f].mon, 2);
@@ -122,33 +128,6 @@ fn draw_cart() {
     c = kb(6, 11, (buf[8] as u16) << 5);
     print(c, 11, " cart");
     hint_bar("{A} Play  {L}{R} Tabs  {B} Back");
-}
-
-fn card_info() {
-    clear_rows(3, 24);
-    print(4, 6, "Card info");
-    let c: u8 = print(4, 8, "Serial  ");
-    for j in 0..4 {
-        c = print_hex(c, 8, os.hdr[$0F - j]);
-    }
-    card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
-    print(4, 10, "Boxes:");
-    let r: u8 = 11;
-    for e in 0..8 {
-        let b: u8 = e << 4;
-        if buf2[b + 2] != 0 {
-            for q in 0..8 {
-                put_char(6 + q, r, buf2[b + 4 + q]);
-            }
-            c = print(16, r, "banks ");
-            c = print_num(c, r, buf2[b], 1);
-            put_char(c, r, '+');
-            print_num(c + 1, r, buf2[b + 2], 1);
-            r += 1;
-        }
-    }
-    hint_bar("{A} OK");
-    wait_press(P_A | P_B);
 }
 
 fn run() -> u8 {
@@ -217,13 +196,22 @@ fn run() -> u8 {
             draw();
             settle_pad();
         }
-        if (k & P_START) != 0 && os.card == C_PROFILE {
-            let m: u8 = menu("Card info");
-            if m == 0 {
-                card_info();
-            }
+        if (k & P_START) != 0 && os.card == C_PROFILE && has_fs != 0 && tab == 0 {
+            let m: u8 = menu("File info|Rename file|Copy file|Check the card|Erase all files|Rename the card|Card info");
             if m == 254 {
                 return ACT_LAUNCHER;
+            }
+            if m < 7 && (m >= 3 || nfiles != 0) {
+                // the tools are page 18 (Drives' tools); it comes back here
+                os.ov_arg = PG_DTOOLS;
+                if m == 1 || m == 5 {
+                    os.ov_arg = PG_DNAME;
+                }
+                os.ov_cmd = 192 + m;
+                if m < 3 && nfiles != 0 {
+                    os.ov_cmd = (m << 6) | fs_nth(0, sel);
+                }
+                return ACT_PAGE;
             }
             draw();
             settle_pad();

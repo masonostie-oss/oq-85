@@ -16,7 +16,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     } else if t == 3 {
         sound_test();
     } else {
-        card_check();
+        card_test();
     }
     mmio_write(PPU_CTRL, 0);
     os.ov_arg = PG_SYSTEM;
@@ -144,7 +144,7 @@ fn sound_test() {
 }
 
 // the side card's header and boxes, read now
-fn card_check() {
+fn card_test() {
     page_frame("System: memory card");
     if (bi.side.result & 1) == 0 {
         print(4, 5, "No card in the side slot.");

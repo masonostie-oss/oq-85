@@ -9,6 +9,7 @@
 include "../abi/owl.owsc";
 include "../gen/owl_art.owsc";
 include "../lib/ui.owsc";
+include "../lib/files.owsc";
 
 fn ov_main() -> u8 in $A000..$BFFF {
     if os.ov_cmd == 1 {
@@ -121,6 +122,9 @@ fn mount() {
         ctx_flags();
         os.pp_on = (os.prof[PF_FLAGS] & 2) == 0;
         prof_read(PF_TRAY, &os.tray[0] as u16, 64);
+        if fs_prepare() != 0 {
+            os.msg = L_FIXED;            // the Files box was put right after a cut-off write
+        }
     }
 }
 

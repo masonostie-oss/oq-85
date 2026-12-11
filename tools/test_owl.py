@@ -39,6 +39,7 @@ import oq85_boards as OB  # noqa: E402
 import oq85_emu       # noqa: E402
 import owfc           # noqa: E402
 import owp            # noqa: E402
+import owcard         # noqa: E402
 
 QUICK = "--quick" in sys.argv
 OUT = ROOT / "build" / "owl_test"
@@ -58,9 +59,10 @@ OW = 0x300
 D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
 S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_DRIVES, S_SETTINGS, S_TRAY = range(1, 10)
 PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tray=9, tests=10, ask=11, notebook=12,
-          time=13, util=14, noteedit=15, listen=16, arcade=17)
+          time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
+IDLE = 0x03E5                      # the kit's frame jobs (decision 56): frames, ring, rang, navy, tick, chg
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
@@ -339,9 +341,9 @@ def test_card_routines():
     def kit(n, args=b""):
         a = 0xC008 + 8 * n
         e.mem[0xF0:0xF0 + len(args)] = args
-        code = owfc.assemble(f".org $0400\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x400)
-        e.mem[0x400:0x400 + len(code)] = code
-        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        code = owfc.assemble(f".org $7F00\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x7F00)
+        e.mem[0x7F00:0x7F00 + len(code)] = code     # a game's own RAM (the kit's saves use OWL's scratch)
+        e.pc, e.r[7], e.halted = 0x7F00, 0xFF, False
         e.run(max_cycles=3_000_000, max_instr=None)
         return e.r[4]
 
@@ -356,6 +358,50 @@ def test_card_routines():
     check("another game gets the next record", r == 1 and bytes(img[B + 0x1210:B + 0x1216]) == bytes([1, 0, 0x78, 0, 7, 0]))
     ctx(ok=0)
     check("no profile mounted: 0", kit(76, struct.pack("<H", 9)) == 0)
+
+    # game_save / game_load (kit entries 77, 78, decision 56): a game's saves are files in the Files box
+    img[0x42] = 1                                     # the profile box keeps one bank; bank 2 becomes the Files box
+    img[0x60:0x70] = bytes([2, 0, 1, 0]) + b"FILES   " + bytes([0x78, 0x56, 2, 3])
+    F = 2 * owp.BANK
+    img[F:F + 0x0900] = bytes(0x0900)
+    img[F + 0x0800:F + 0x0805] = bytes([0xFE] * 5)
+
+    def kit16(n, args):
+        kit(n, args)
+        return e.r[4] | e.r[5] << 8
+
+    e.mem[0x300 + 16] = 1                             # the running program: on the side card from bank 3
+    e.mem[0x300 + 17] = 3
+    img[3 * owp.BANK + 0x98:3 * owp.BANK + 0xA8] = b"TEST GAME       "
+    ctx(key=(1, 0, 0x77, 0))
+    data = bytes((i * 7) & 255 for i in range(1300))
+    e.mem[0x2000:0x2000 + len(data)] = data
+    r = kit(77, struct.pack("<BHH", 2, 0x2000, len(data)))
+    ent = bytes(img[F:F + 32])
+    fat = bytes(img[F + 0x800:F + 0x820])
+    check("game_save: 0; one directory entry (type 3, 1,300 bytes, the game's key and slot 2), three blocks chained",
+          r == 0 and ent[16] == 3 and ent[18:20] == struct.pack("<H", 1300) and ent[27:32] == bytes([1, 0, 0x77, 0, 2])
+          and fat[5:8] == bytes([6, 7, 0xFF]) and bytes(img[F + 5 * 512:F + 5 * 512 + 1300]) == data,
+          f"{r} {ent.hex()} {fat.hex()}")
+    e.mem[0x3000:0x3600] = bytes(0x600)
+    n = kit16(78, struct.pack("<BHH", 2, 0x3000, 0x600))
+    check("game_load: the 1,300 bytes come back", n == 1300 and bytes(e.mem[0x3000:0x3000 + 1300]) == data, str(n))
+    data2 = bytes(range(200))
+    e.mem[0x2000:0x2000 + 200] = data2
+    r = kit(77, struct.pack("<BHH", 2, 0x2000, 200))
+    fat = bytes(img[F + 0x800:F + 0x820])
+    check("saving the slot again: the same entry, one new block, the old three given back",
+          r == 0 and img[F + 32] == 0 and img[F + 20] == 8 and fat[5:9] == bytes([0, 0, 0, 0xFF]), fat.hex())
+    check("another slot is empty: game_load gives 0", kit16(78, struct.pack("<BHH", 1, 0x3000, 0x600)) == 0)
+    ctx(key=(1, 0, 0x78, 0))
+    check("another game does not see it", kit16(78, struct.pack("<BHH", 2, 0x3000, 0x600)) == 0)
+    r = kit(77, struct.pack("<BHH", 0, 0x2000, 30 * 512))
+    check("a save bigger than the free blocks: 2 (card full), nothing changed",
+          r == 2 and img[F + 32] == 0 and bytes(img[F + 0x800:F + 0x820]) == fat)
+    bd.set_pins(0)
+    ctx(key=(1, 0, 0x77, 0))
+    check("the card taken out: 1", kit(77, struct.pack("<BHH", 2, 0x2000, 200)) == 1)
+    bd.set_pins(1)
 
 
 # ---------------------------------------------------------------- 3. first-run setup
@@ -623,6 +669,48 @@ def test_apps():
     check("Drives after a power-off: the card's size and free space, the note in the file list",
           b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
           and b2.has("HI"))
+    # Drives' tools (decision 56): Start, then the menu
+    b2.keys("ST A")
+    check("Start, File info: the note's kind and size",
+          b2.until(lambda b: b.has("FILE INFO"), 60) and b2.has("NOTE") and b2.has("2 BYTES"))
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["drives"] and b.has("KB FREE"), 60)
+    b2.keys("ST D D A")
+    check("Copy file: a copy whose name ends in 2", b2.until(lambda b: b.has("COPIED"), 60))
+    b2.keys("A")
+    check("both are in the list", b2.until(lambda b: b.page() == PG["drives"] and b.has("HI 2"), 60))
+    b2.keys("ST D A")
+    b2.until(lambda b: b.page() == PG["dname"], 60)
+    b2.keys("X X R A ST")
+    check("Rename file: the keyboard, the old name rubbed out, a new one typed, Start keeps it",
+          b2.until(lambda b: b.page() == PG["drives"], 60) and b"w               \x01" in b2.side())
+    b2.keys("ST D D D A")
+    check("Check the card: all is well", b2.until(lambda b: b.has("ALL IS WELL"), 60))
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["drives"], 60)
+    b2.keys("ST D D D D D A")
+    b2.until(lambda b: b.page() == PG["dname"], 60)
+    b2.keys("D A ST")
+    hdr = b2.side()[:64]
+    check("Rename the card: the header's name and its checksum written",
+          b2.until(lambda b: b.page() == PG["drives"], 60) and hdr[0x10:0x1B] == b"MASON CARDa" and
+          struct.unpack("<H", hdr[0x3E:0x40])[0] == owp.fletcher16(hdr, 0, 0x3E), hdr[0x10:0x20])
+    b2.keys("ST D D D D A D A")
+    check("Erase all files (after a yes): the list is empty",
+          b2.until(lambda b: b.page() == PG["drives"] and b.has("NO FILES YET"), 60))
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+    b2.keys("L A")
+    b2.until(lambda b: b.page() == PG["notebook"], 60)
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["noteedit"], 60)
+    b2.keys("A")
+    b2.keys("D R R R R R A U R R A ST B")
+    b2.until(lambda b: b.page() == PG["notebook"], 60)
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+    b2.keys("R A")
+    b2.until(lambda b: b.page() == PG["drives"] and b.has("HI"), 60)
     b2.keys("X")
     b2.keys("D A")
     check("X deletes a file after a yes: the list no longer has it", not b2.has("HI") and b2.page() == PG["drives"])
@@ -742,7 +830,97 @@ def test_apps():
     spec.rtc = bytes(r)
     b = Box(spec)
     b.until(lambda b: b.in_launcher(4), 100)
-    check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 200))
+    check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 400))
+
+    # decision 56: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
+    spec = board(side=profile_card())
+    r = bytearray(spec.rtc)
+    r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1        # this minute: the kit looks every 256 frames, Time is open by then
+    spec.rtc = bytes(r)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("R A")                                    # the cursor is on Cart: R, Settings
+    b.until(lambda b: b.page() == PG["settings"], 60)
+    check("the alarm rings while an app is open (Settings; not only on the launcher)",
+          b.until(lambda b: b.m[IDLE + 2] != 0, 400) and b.page() == PG["settings"] and b.ow(3) != S_LAUNCHER)
+    b.m[IDLE] = (10790 & 255)
+    b.m[IDLE + 1] = 10790 >> 8
+    b.frames(20)
+    dim = b.m[IDLE] | b.m[IDLE + 1] << 8
+    b.keys("U")
+    check("no button for 3 minutes: the screen dims; a press brings it back",
+          dim == 10800 and b.m[IDLE] | b.m[IDLE + 1] << 8 < 100, str(dim))
+
+    # How do I...? (Ask, then its sixth line) and a game's saves in Arcade
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    c = bytearray(b.side())
+    fb = next(c[0x40 + 16 * i] * owp.BANK for i in range(8) if c[0x40 + 16 * i + 15] == 3)
+    key = bytes(b.bd.top.data[0x90:0x94]) if hasattr(b.bd, "top") and b.bd.top else bytes(4)
+    ent = b"TOP TEST CART   " + bytes([3, 0]) + struct.pack("<H", 10) + bytes([5, 12, 9, 9, 30]) + bytes(2) + key + \
+        bytes([1])
+    c[fb:fb + 32] = ent
+    c[fb + 0x800 + 5] = 0xFF
+    spec = board(side=c)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("SEL")
+    b.until(lambda b: b.page() == PG["ask"], 60)
+    b.keys("D D D D D A")
+    b.until(lambda b: b.page() == PG["howto"], 60)
+    b.keys("A")
+    check("Ask, How do I...?: ten questions; A on the first answers how saves work",
+          b.has("HOW DO I USE THE TRAY?") and b.has("GAMES KEEP THEIR SAVES"))
+    b.keys("B")
+    check("B goes back to Ask", b.until(lambda b: b.page() == PG["ask"], 60))
+    b.hold_owl(5)
+    b.press(KEYS["B"])
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("L A")                                    # the cursor is on Cart: L, Arcade
+    check("Arcade lists the cart's saves on your card: slot 2, the day it was made",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("SAVES       2 (12-09)"), b.screen())
+    b.keys("ST D A D A")
+    check("Start, Delete its saves (after a yes): gone from the card",
+          b.until(lambda b: b.has("NONE YET"), 60) and b.side()[fb] == 0)
+
+    # tools/owcard.py (OQ85.exe's Card menu): a .txt put on the card from the PC is a note in Notebook; notes come back
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    c = bytearray(b.side())
+    tmp = OUT / "from pc.txt"
+    tmp.write_bytes(b"hello\r\nworld")
+    i, what = owcard.put_path(c, tmp)
+    b = Box(board(side=c))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L A")                                  # from Cart: up to Utilities, left to Notebook
+    ok = b.until(lambda b: b.page() == PG["notebook"] and b.has("FROM PC"), 60)
+    b.keys("D A")
+    check("a .txt put on the card by owcard: a note in Notebook, its two lines in the editor",
+          ok and what == "note" and b.until(lambda b: b.page() == PG["noteedit"] and b.has("WORLD"), 60), b.screen())
+    outs = owcard.export_notes(bytearray(b.side()), OUT / "notes")
+    check("owcard exports the notes as .txt files (PC line ends)",
+          len(outs) == 1 and outs[0].read_bytes() == b"hello\r\nworld", str(outs))
+
+    # a card taken out and put back while the launcher is up
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.bd.set_pins(0)
+    check("the card taken out: the launcher says so and nothing is written to it",
+          b.until(lambda b: b.has("THE MEMORY CARD WAS TAKEN OUT"), 30) and b.m[0x260] == 0)
+    b.bd.set_pins(1)
+    check("the same card back: carry on", b.until(lambda b: b.has("YOUR CARD IS BACK"), 30) and b.m[0x260] == 1)
+
+    # the Files box is checked at every mount: blocks no file holds (a write cut off) are given back
+    c = bytearray(b.side())
+    fb = None
+    for e_ in range(8):
+        if c[0x40 + 16 * e_ + 15] == 3:
+            fb = c[0x40 + 16 * e_] * owp.BANK
+    c[fb + 0x800 + 9] = 0xFF                      # block 9 taken, but no file holds it
+    spec = board(side=c)
+    b = Box(spec)
+    check("power-on with a lost block in the Files box: put right, and the launcher says so",
+          b.until(lambda b: b.has("YOUR FILES WERE CHECKED AND PUT RIGHT"), 200) and b.side()[fb + 0x800 + 9] == 0)
 
 
 # ---------------------------------------------------------------- 7. RTL = emulator

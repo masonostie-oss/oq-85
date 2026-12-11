@@ -53,17 +53,17 @@ PAGE_RAM = (0x0A00, 0x0BF0)  # a page's own arrays
 APP_RAM = (0x1000, 0x4000)   # an app page's big arrays, at fixed addresses (text, the Files box's directory and blocks)
 OS_RAM = (0x0200, 0x0E00)
 PAGES = {2: "boot", 3: "setup", 4: "profile", 5: "card", 6: "system", 7: "drives", 8: "settings", 9: "tray", 10: "tests",
-         11: "ask", 12: "notebook", 13: "time", 14: "util", 15: "noteedit", 16: "listen", 17: "arcade"}
+         11: "ask", 12: "notebook", 13: "time", 14: "util", 15: "noteedit", 16: "listen", 17: "arcade", 18: "dtools", 19: "dname", 20: "howto"}
 # the logical pages above share 8 KB board ROM pages (decision 50): each group fills one ROM page from 2 on, one after
 # the other from $A000.  The core finds a logical page through pg_phys / pg_entry (owl/gen/owl_pages.owsc).
-GROUPS = [["boot", "settings"], ["setup"], ["profile"], ["card", "ask"], ["system", "tests"], ["tray"], ["drives"],
-          ["notebook"], ["noteedit"], ["time"], ["util"], ["listen"], ["arcade"]]
+GROUPS = [["boot"], ["setup"], ["profile"], ["card", "ask"], ["system", "tests"], ["tray"], ["drives"], ["dtools", "howto"], ["dname"],
+          ["notebook"], ["noteedit"], ["time", "settings"], ["util"], ["listen"], ["arcade"]]
 FIRST_PAGE = 2
 OWL_BANKS = 13                  # decision 51: OWL and its apps; banks 13-15 are PopPol's Quick brain
 OPT = True                      # the peephole pass (lang/owsc_opt.py): same behaviour, smaller pages
 BANKS = 16
 VERSION = (1, 0, 0)
-FIXED = ("bi", "os", "ctx", "rq", "buf", "buf2", "place", "ov_ret", "zsave", "oam", "numbuf", "ck", "dhead", "ev", "mu")
+FIXED = ("bi", "os", "ctx", "rq", "buf", "buf2", "place", "ov_ret", "zsave", "oam", "numbuf", "ck", "dhead", "ev", "mu", "idle", "gs", "gs_box", "gs_new", "gs_back")
 
 
 def _arrays(comp) -> dict:

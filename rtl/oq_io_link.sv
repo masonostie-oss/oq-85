@@ -12,6 +12,7 @@
 module oq_io_link (
     input  logic        clk,
     input  logic        ce,            // 1 system-cycle advance pulse
+    input  logic        ce_pre,        // high the sub-tick before ce (sub 2); times the registered pad clock
     input  logic        reset_n,
     input  logic        mmio_sel,
     input  logic [5:0]  mmio_addr,     // Offset from $8040 ($00-$2F)
@@ -52,7 +53,17 @@ module oq_io_link (
     wire [15:0] pad_next_word  = {pad_shift_hi, pad_data};
     wire [15:0] pad2_next_word = {pad2_shift_hi, pad_data2};
 
-    assign pad_clk  = (pad_bit_cnt != 5'd0) ? (ce && clk) : 1'b0;
+    // Pad clock (Phase 5, synthesis finding): this used to be ce && clk, a gated clock on a pin. It is now a flop
+    // that is high for the sub-tick that ends in the shift edge (sub 3), so the pad sees the same rising edge as
+    // before, one pulse per shifted bit, with no glitch. pad_cnt_after is the bit count the scan will hold during
+    // that sub-tick, so the pulse stops exactly when the scan does.
+    wire [4:0] pad_cnt_after = !ce                     ? pad_bit_cnt :
+                               (pad_bit_cnt != 5'd0)   ? pad_bit_cnt - 5'd1 :
+                               (pad_poll_div == 8'hFF) ? 5'd16 : 5'd0;
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n) pad_clk <= 1'b0;
+        else          pad_clk <= ce_pre && (pad_cnt_after != 5'd0);
+    end
     assign link_clk = (link_busy && link_cfg[6]) ? link_clk_int : 1'bZ;
     assign link_tx  = link_busy ? link_tx_reg[7] : 1'b1;
 

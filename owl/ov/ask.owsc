@@ -25,12 +25,22 @@ fn ov_main() -> u8 in $A000..$BFFF {
     print(8, 11, "What's in my Tray?");
     print(8, 12, "How much have I used it?");
     print(8, 13, "Give me a tip.");
+    print(8, 14, "How do I...?");
     hint_bar("{A} Ask  {B} Back");
     loop {
         guide("What would you like to know?", "");
-        k = choose(6, 9, 5, k);
+        k = choose(6, 9, 6, k);
         if k >= 254 {
             break;
+        }
+        if k == 5 {
+            for n in 4..8 {
+                sprite(n, 0, 240, 0, 0);
+            }
+            mmio_write(PPU_CTRL, 0);
+            os.ov_arg = PG_HOWTO;
+            os.ov_cmd = 1;
+            return ACT_PAGE;         // the guide (page 20) comes back here
         }
         answer(k);
     }
