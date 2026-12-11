@@ -65,3 +65,6 @@
  74 music_play()
  75 music_stop()
  76 score_submit(score: u16 at $F0) -> u8
+ 77 call_bank(page: u8 at $F0, target: u16 at $F1)
+ 78 game_save(slot: u8 at $F0, ram: u16 at $F1, len: u16 at $F3) -> u8
+ 79 game_load(slot: u8 at $F0, ram: u16 at $F1, len: u16 at $F3) -> u8

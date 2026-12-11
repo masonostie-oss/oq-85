@@ -152,9 +152,9 @@ def test_image():
     check("font.inc is what tools/gen_sysfont.py writes", r.returncode == 0, r.stdout.strip())
     check("the image is 16 KB and $FFF0 holds the Fletcher-16 of $C000-$FFDF",
           len(ROM) == 0x4000 and struct.unpack_from("<H", ROM, 0x3FF0)[0] == owp.fletcher16(ROM, 0, 0x3FE0))
-    check("$C000 is a long jump to boot, $C006 the version 0.5",
+    check("$C000 is a long jump to boot, $C006 the version 0.6",
           ROM[0:6] == bytes(owfc.assemble(f".org $C000\nldi r2, #{LABELS['boot'] >> 8}\nldi r3, #{LABELS['boot'] & 255}\njmp p1"))
-          and ROM[6:8] == b"\x00\x05")
+          and ROM[6:8] == b"\x00\x06")
     want = {0: None, 1: "fletch", 2: "puts", 3: "font_load", 4: "sys_error", 5: "card_check", 6: "sys_launch",
             7: "x_save_place", 8: "x_load_place", 9: "x_diary_log", 10: "x_card_io", 11: "sys_exit",
             **{n: build_sysrom.kit_target(name) for n, name in build_sysrom.KIT.items()}}
@@ -198,8 +198,8 @@ def test_good_boot():
     check("station: flags = cold boot, board ROM good, side and top present; settings invalid (the test clock's RAM "
           "is a pattern), no option, OWL sees the same flags",
           r.bi(1) == 0x1D and r.bi(4) == 0 and r.m[0x33] == 0x1D, f"{r.bi(1):02X}")
-    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.5",
-          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x05")
+    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.6",
+          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x06")
     check("station: board ROM record: present, both headers, bank 0 checksum; kind 1, entry $8100, slot B page 1, "
           "type 2, 8 banks", card(r, 0) == [0x0F, 1, 0x00, 0x81, 1, 2, 8, 0], str(card(r, 0)))
     check("station: side card record: a memory card (kind 2, 4 banks), no program",
@@ -295,7 +295,7 @@ def beeps_match(got: list[int], want: list[int]) -> bool:
 def err_checks(r: Run, code: int, line1: str, beeps: list[int], label: str, stops: bool = True):
     check(f"{label}: error screen 'OQ SYSTEM', 'ERROR E{code}', '{line1}', the footer; dark red background",
           r.text(2, 2, 9) == "OQ SYSTEM" and r.text(5, 2) == f"ERROR E{code}" and r.text(7, 2) == line1 and
-          r.text(23, 2) == "OQ SYSTEM ROM V0.5" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
+          r.text(23, 2) == "OQ SYSTEM ROM V0.6" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
           f"{r.text(5, 2)!r} {r.text(7, 2)!r}")
     check(f"{label}: beep code {beeps} (frames), then the ROM " + ("stops" if stops else "waits"),
           beeps_match(r.beeps(), beeps) and r.e.halted == stops, str(r.beeps()))

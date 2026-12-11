@@ -50,7 +50,7 @@ echo "--- Board (Platform Contract): formats, the emulator's mapper vs a referen
 python3 tools/test_board.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Link with two chips: slave mode on RTL and emulator, the contract's link protocol (Station host, Pocket controller)"
 python3 tools/test_link.py | grep -E "FAIL|ALL PASS|FAILED|info:"
-echo "--- OWOS 85 system ROM 0.5: every boot path and every error (E1-E4, E9) on the emulator; the good boot, E2, E3 and E4 on the RTL"
+echo "--- OWOS 85 system ROM: every boot path and every error (E1-E4, E9) on the emulator; the good boot, E2, E3 and E4 on the RTL"
 python3 tools/test_boot.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- OWL 85 v1: the system ROM card routines, first-run setup, every boot decision, the launcher and every page, places across a power-off; RTL = emulator"
 python3 tools/test_owl.py | grep -E "FAIL|ALL PASS|FAILED"
