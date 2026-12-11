@@ -62,7 +62,7 @@ PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tr
           time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
-IDLE = 0x03E5                      # the kit's frame jobs (decision 58): frames, ring, rang, navy, tick, chg
+IDLE = 0x03E5                      # the kit's frame jobs (decision 63): frames, ring, rang, navy, tick, chg
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
@@ -450,6 +450,38 @@ def test_card_routines():
     bd.bus_write(0xFFE0, 0)
     bd.bus_write(0xFFE1, 0)
 
+    # irq_set (kit entry 80, v0.7): the running program's own interrupt handler, called by the system ROM's vector
+    def run_at(prog, cycles):
+        code = owfc.assemble(".org $0400\n" + prog, base_addr=0x400)
+        e.mem[0x400:0x400 + len(code)] = code
+        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        e.run(max_cycles=cycles, max_instr=None)
+    handler = owfc.assemble(".org $0500\nldi r0, #$0E\nldi r1, #$10\nst r4, [p0 + 0]\nld r5, [p0 + 1]\naddi r5, #1\n"
+                            "st r5, [p0 + 1]\nldi r0, #$80\nldi r1, #$00\nldi r6, #2\nst r6, [p0 + 1]\nldi r2, #0\n"
+                            "ldi r3, #0\nret\n", base_addr=0x500)
+    e.mem[0x500:0x500 + len(handler)] = handler
+    e.mem[0x0E10:0x0E12] = bytes(2)
+    kit(80, struct.pack("<H", 0x0500))
+    check("irq_set: the handler's address lands in the boot info block ($020E low, $020F high)",
+          bytes(e.mem[0x020E:0x0210]) == bytes([0x00, 0x05]))
+    run_at("ldi r0, #$80\nldi r1, #$00\nldi r4, #$C0\nst r4, [p0 + 0]\nldi r2, #$12\nldi r3, #$34\nldi r5, #$56\n"
+           "ldi r6, #$78\nsei\nwt:\nwai\nldi r0, #$0E\nldi r1, #$11\nld r4, [p0 + 0]\ncmpi r4, #3\n"
+           "bne wt\ncli\nldi r0, #$80\nldi r1, #$00\nldi r4, #0\nst r4, [p0 + 0]\nhlt\n", 2_000_000)
+    check("with VBlank interrupts on, the handler runs once a frame with r4 = the cause (bit 0 VBlank); three frames, "
+          "then the program goes on", e.halted and e.mem[0x0E11] == 3 and e.mem[0x0E10] & 1 == 1,
+          f"halted {e.halted} count {e.mem[0x0E11]} cause {e.mem[0x0E10]:02X}")
+    check("the handler's registers are put back: r2, r3, r5 and r6 as the program left them",
+          [e.r[2], e.r[3], e.r[5], e.r[6]] == [0x12, 0x34, 0x56, 0x78], str([hex(x) for x in e.r[:8]]))
+    kit(80, struct.pack("<H", 0))
+    run_at("ldi r0, #$80\nldi r1, #$00\nldi r4, #$C0\nst r4, [p0 + 0]\nsei\nwai\nwai\ncli\nldi r4, #0\n"
+           "st r4, [p0 + 0]\nhlt\n", 1_000_000)
+    check("irq_set(0) removes it: two more interrupts take the plain stub, the handler is not called",
+          e.halted and e.mem[0x020F] == 0 and e.mem[0x0E11] == 3)
+    e.mem[0x020E:0x0210] = bytes([0x00, 0x05])
+    e.pc, e.r[7], e.halted = 0xC008 + 8 * 11, 0xF0, False        # sys_exit: the program leaves
+    e.run(max_cycles=400, max_instr=None)
+    check("a program that leaves (sys_exit) loses its handler before OWL starts", e.mem[0x020F] == 0)
+
 
 # ---------------------------------------------------------------- 3. first-run setup
 def test_setup():
@@ -717,7 +749,7 @@ def test_apps():
     check("Drives after a power-off: the card's size and free space, the note in the file list",
           b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
           and b2.has("HI"))
-    # Drives' tools (decision 58): Start, then the menu
+    # Drives' tools (decision 63): Start, then the menu
     b2.keys("ST A")
     check("Start, File info: the note's kind and size",
           b2.until(lambda b: b.has("FILE INFO"), 60) and b2.has("NOTE") and b2.has("2 BYTES"))
@@ -886,7 +918,7 @@ def test_apps():
     b.until(lambda b: b.in_launcher(4), 100)
     check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 400))
 
-    # decision 58: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
+    # decision 63: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
     spec = board(side=profile_card())
     r = bytearray(spec.rtc)
     r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1        # this minute: the kit looks every 256 frames, Time is open by then

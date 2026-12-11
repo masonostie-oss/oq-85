@@ -6,7 +6,7 @@
 //   $0800 the block table: one byte per 512-byte block: 0 free, $FF the last block of a file, $FE not usable,
 //         else the next block of the file
 //   blocks 5 and up hold the files ($0A00 on); a box of n banks has n x 32 blocks (at most 255)
-// A write (decision 58) puts the data blocks first, then the block table with the new blocks taken, then the one
+// A write (decision 63) puts the data blocks first, then the block table with the new blocks taken, then the one
 // directory entry, then the block table with the old blocks freed: a power cut or a pulled card leaves the old file or
 // the new one, never half of one, and at worst some blocks taken for nothing, which fs_check gives back at the next
 // mount.  The directory and block table are kept in app RAM while a page runs.

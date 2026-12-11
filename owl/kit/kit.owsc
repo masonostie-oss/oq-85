@@ -16,7 +16,7 @@ fn wait_vblank() {
     frame_jobs();
 }
 
-// ==== every frame while OWL runs (decision 58) ===========================================================================
+// ==== every frame while OWL runs (decision 63) ===========================================================================
 // The screen dims after 3 minutes with no button down and wakes on the next press; the alarm set in Time rings over
 // any app (a look at the clock every 256 frames, six chirps, os.msg = L_ALARM for the launcher); a card taken out or
 // put in is noticed (idle.chg 1 out, 2 in): the profile stops being written at once; the launcher carries on if the
@@ -276,6 +276,17 @@ fn call_bank(page: u8, target: u16) {
         st r4, [p0 + 0]         ; slot A back
         pop r6
     };
+}
+
+// irq_set: the running program's interrupt handler (v0.7); 0 removes it.  The system ROM's interrupt vector calls
+// `handler` with every register saved and r4 = SYS_IRQ_CAUSE as read, then clears those cause bits.  The handler
+// clears its own block's flags, returns with ret, lives where it can be reached whatever slot B shows (slot A or
+// RAM), and touches neither the kit nor zero page that the interrupted code uses.  Turn interrupts on yourself (sei)
+// after setting it; a program starts with them off and no handler, and both are gone again when it leaves.
+fn irq_set(handler: u16) {
+    poke($020F, 0);                 // the stub tests the high byte: off first, so it never sees half an address
+    poke($020E, handler as u8);
+    poke($020F, (handler >> 8) as u8);
 }
 
 // game_save: len bytes (at most 512) from RAM at `ram` into save `slot` (0-254) of the running program.  A cart with
