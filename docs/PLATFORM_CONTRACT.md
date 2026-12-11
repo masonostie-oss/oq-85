@@ -1,0 +1,238 @@
+# OQ 85 Platform Contract v1 (OWL 85 1.0, 2026-12-11)
+
+What a program for the OQ 85 can count on, and what it must do in return. This replaces the "OQ 85 Platform
+Contract v0" draft of 2026-12-06 (a Claude project doc, decisions D1-D3), which the code has since outgrown. **It is
+written from the code on `main` at OWL 85 1.0.** Where this page and the code differ, the code is right and this
+page is the bug; the files named in each section are where to check. Decision numbers are `docs/DECISIONS.md`.
+
+The chip (REV3) is frozen (decision 39). The board (mapper, cards, clock chip), the system ROM and this contract are
+not: they grow by **adding**, never by moving or changing what has shipped.
+
+## 1. The two machines
+| | Station 85 | Pocket 85 |
+|---|---|---|
+| Side slot | a game or a drive (memory card), at most 512 KB; your profile is on the drive here | one slot: a memory card or a game card |
+| Top slot | a game or a drive, at most 1 MB (decision 64) | none (reads `$FF`, STATUS bit 2 is 0) |
+| Board ROM | 256 KB, OWL 85 | the same |
+| Device RAM | 32 KB, battery backed | the same |
+| Clock chip | MC146818 style, battery RAM holds the device settings | the same |
+| Link port | host (master) | device (slave), e.g. a Pocket used as a controller |
+
+The test boards that every tool uses are `tools/oq85_boards.py` (`station`, `pocket`).
+
+## 2. The CPU's address map
+| Range | What | Who owns it |
+|---|---|---|
+| `$0000-$002F` | page 0, OS part (`$0C-$2F`: the system ROM's OWSC variables during a kit call) | the system ROM |
+| `$0030-$00EF` | page 0, the program's | the program (cleared at launch) |
+| `$00C0-$00EF` | inside the program's part: **the system ROM's parameter slots during a kit call** | a program that calls entries 12 and up keeps nothing here across the call |
+| `$00F0-$00FF` | the kit's argument block (`$F0` convention, section 5) | written by the caller just before a kit call |
+| `$0100-$01FF` | the stack | shared; reset at launch |
+| `$0200-$0DFF` | OS RAM: boot info `$0200-$025F`, card context `$0260`, CardReq `$0270`, OWL's state `$0300`, music state `$03F0`, OWL's saved zero page `$0C80` | the system ROM and OWL |
+| `$0E00-$7FFF` | program RAM | the program (cleared at launch) |
+| `$8000-$80FF` | the chip's registers (`asm/oq85_mmio.inc`, generated from `spec/oq85_spec.json`) | |
+| `$8100-$9FFF` | **slot A**: bytes `$0100-$1FFF` of its 8 KB page (SHADOW shows the page's tag `$0000-$00FF` at `$8100-$81FF`) | the mapper |
+| `$A000-$BFFF` | **slot B**: the whole 8 KB page | the mapper |
+| `$C000-$FFDF` | the system ROM (16 KB less the mapper's registers) | |
+| `$FFE0-$FFEF` | the mapper's registers, in place of the system ROM | the board |
+| `$FFF0-$FFFF` | system ROM: its checksum at `$FFF0`, then the vectors | |
+
+Inside OWL (not a rule for games): the core runs in slot A from board ROM; its pages are mapped into slot B; a page
+keeps `$3A00-$3FFF` free for the song that plays behind it (decision 54).
+
+## 3. System ROM and board ROM: the split
+- **System ROM** (`owl/sysrom/`, 16 KB at `$C000`): the part that must work when everything else is broken. Reset,
+  RAM test, self-test, the error screens (E1-E4, E9), the card and program checks, `sys_launch`, `sys_exit`, the card
+  routines (place, diary, card I/O), and the OWL kit that OWL and programs share (entries 12-80). It knows nothing
+  about OWL's apps. About **4.4 KB is free** at 1.0 (`python3 tools/build_sysrom.py` prints the budget and stops the
+  build if a part outgrows its room). Version 0.5.
+- **Board ROM** (`build/owl/board_rom.bin`, 256 KB, 16 banks): OWL 85 itself, an `.owp` of type 2. Banks 0-12 are OWL
+  and its apps (the core, page 1 its art, and pages 2-17 sharing 8 KB ROM pages two at a time, decision 50); banks
+  13-15 are kept for PopPol's Quick brain and base fact file (decision 51). **No games in board ROM** (decision 48):
+  games are carts or are installed on the memory card.
+- The boot flow, the error codes and their beeps, and the boot info block are in `owl/BOOT.md`.
+
+## 4. The board mapper (`$FFE0-$FFEF`)
+| Reg | Name | What |
+|---|---|---|
+| `$FFE0` | SRC_A | slot A's source: 0 board ROM, 1 side card, 2 top slot, 3 device RAM |
+| `$FFE1` | BASE_A | slot A's base bank (16 KB units) |
+| `$FFE2` | PAGE_A | slot A's page (8 KB units, from the base) |
+| `$FFE3-5` | SRC_B, BASE_B, PAGE_B | the same for slot B. A game may write PAGE_B directly (D3) |
+| `$FFE6` | CTRL | [0] write enable slot A, [1] write enable slot B, [2] SHADOW |
+| `$FFE7` | UNLOCK | write `$5A` just before a CTRL write that sets a write-enable bit; reads `$5A` while armed |
+| `$FFE8` | STATUS | [0] side present [1] side write-protect [2] top present [3] top write-protect [4] side changed [5] top changed (write 1 to clear) [6] device RAM battery low |
+| `$FFE9` | MAP_ID | `$01` |
+| `$FFEC/D` | RTC_ADDR, RTC_DATA | the clock chip (section 9) |
+
+Address on a source = (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, the Pocket's missing top slot
+and any address past a source's end read `$FF` and take no writes. A write reaches a source only with the slot's
+write-enable bit set, a source that is not board ROM, the card present with its write-protect slider off, and a RAM
+byte. Reset: both slots board ROM, base 0, PAGE_A 0, PAGE_B 1, CTRL 0. A PAGE_A write takes effect for the very next
+instruction (the code under you changes). The details picked when the contract was first built are decision 36.
+Files: `emu/oq85_board.py`, `rtl/board/oq_mapper.sv`, `tools/test_board.py`.
+
+## 5. System calls: the jump table
+Entry *n* is at **`$C008 + 8n`**, 128 entries (`$C008-$C407`). Call it with the usual `call` through a pointer
+register. **A shipped entry never moves, goes or changes**: `owl/sysrom/kit_abi.txt` is the list, and
+`tools/build_sysrom.py` stops if one differs; new entries are added at the end with `--abi`.
+
+- **0-11, hand-written** (registers in, registers out; table in `owl/BOOT.md`): 0 sys_info, 1 fletcher16, 2 puts,
+  3 font_load, 4 sys_error, 5 card_check, 6 sys_launch, 7 save_place, 8 load_place, 9 diary_log, 10 card_io,
+  11 sys_exit.
+- **12-80, the OWL kit** (OWSC in the system ROM, `owl/kit/kit.owsc`): arguments go in the **block at `$F0-$FF`**,
+  written by the caller in the order `kit_abi.txt` gives; a result comes back in r4 (r4:r5 for a u16), as for any OWSC function. OWSC programs declare them
+  as `extern fn name(a: u8 at $F0, ...)`; `owl/gen/kit.owsc` (made by the build) declares them all. A kit call uses
+  `$0C-$2F` and `$C0-$EF` as its own working space (section 2).
+- **24 entries are retired** (decision 55): 27-29, 31, 33, 40-42, 44, 45, 50, 52, 53, 56-66 moved into OWL
+  (`owl/lib/local.owsc`). Their numbers stay reserved and **go to error E9** ("missing system routine"), as do 81-127
+  until something is added there.
+- **What a program may call:** **11 `sys_exit`**, **37 `card_xfer`** (to copy from its own banks: source `SRC_A`,
+  bank `BASE_A` + page / 2), **76 `score_submit`** (score in `$F0-$F1`), **77 `call_bank`**, **78 `game_save`** and
+  **79 `game_load`** (system ROM 0.6 on, decision 57), **80 `irq_set`** (0.7 on, decision 62); check the version at
+  `$C006` first. The rest of the kit is
+  OWL's and may change shape inside OWL; a program that uses more is on its own.
+
+## 6. Cards and program files
+All multi-byte fields are little-endian. Checksums are Fletcher-16 = (sum2 << 8) | sum1, both mod 255, from 0.
+Layouts and the tool: `tools/owp.py`.
+
+**Card header** (bytes `$00-$3F`, page 0's tag): `$00` "OWCD", `$04` version 0, `$05` kind (1 ROM program,
+2 battery-RAM memory card, 3 ROM + save RAM), `$06` target chip `$85`, `$07` lowest contract version, `$08` size in
+16 KB banks (2), `$0A` save RAM banks, `$0B` flags ([0] box table [1] formatted by OWL), `$0C` serial (4), `$10` name
+(16), `$3E` checksum over `$00-$3D`. A kind 3 card's save RAM banks follow its ROM banks.
+
+**Box table** (memory cards, `$40-$BF`): 8 entries of 16 bytes: start bank (2), length in banks (2), name (8), owner
+ID (2), flags ([0] write-protect [1] in use), type (1 profile box, 2 program box, 3 Files box).
+
+**Program header** (`$80-$FF` of a game cart or `.owp`): `$80` "OWP" + format 0, `$84` type (1 game, 2 OWL app),
+`$85` chip `$85`, `$86` lowest contract version, `$87` lowest resolution, `$88` size in banks (2), `$8A` save blocks,
+`$8B` flags, `$8C` SYS_CAPS bits it needs (2), `$8E` entry address (2), `$90` author ID (2), `$92` program number
+(2), `$94` version (3), `$97` slot B page at start, `$98` name (16), `$A8` author name (16), `$B8` icon (page,
+offset), `$F8` bank checksum table (page, offset), `$FC` body checksum (from `$0100` to the end), `$FE` header
+checksum over `$80-$FD`. **A program's key** is its author ID and program number (4 bytes); places and scores are
+filed under it.
+
+**The memory card is 128 KB** (8 banks) at 1.0: OQ85.exe makes new cards that size and grows an older 64 KB card to
+128 KB without losing anything on it. OWL formats it with a profile box and a Files box in the free banks; Arcade
+installs a game as a program box whose banks come from the end of the Files box when no file uses them.
+Either slot takes a game or a drive (decision 64): OWL's Drives shows each slot by what is in it (a drive's Files box,
+or a game), Cart and Arcade play a game from either slot (Cart and Start take the top slot's when both hold one), and
+Arcade installs either slot's game on your card. The profile stays on the drive in the side slot; a drive in the top
+slot is files only (OWL makes no box there: a card is set up in the side slot).
+
+**The profile box** (box type 1, first bank; `owl/abi/card.owsc`): `$0000` profile header, `$0100` the Tray
+(16 x 4), `$0140` place keys (16 x 4), `$0180` place ages, `$0200` places (16 x 32), `$0400` saved bundles (8 x 80,
+no longer used by OWL), `$0800` the diary (256 x 8), `$1200` scores (32 records of 16: key, best six u16).
+`$1400` game save directory (16 records of 8: the program's key, the slot + 1, 3 spare; 0 = free) and `$1600-$35FF`
+the saves (16 x 512), system ROM 0.6 on (decision 57). `$3600-$3FFF` is not used.
+
+**The Files box** (box type 3, `owl/lib/files.owsc`): `$0000` directory (64 entries of 32 bytes: name 16, type,
+flags, size, first block, when, owner key), `$0800` block table (one byte per 512-byte block), blocks from `$0A00`.
+File types: 1 note, 2 song (`.owa`), 3 save (reserved, not used at 1.0). A write puts the data first and the
+directory last, so a power cut leaves the old file or the new one.
+
+## 7. Starting and leaving a program (the app lifecycle)
+**Starting** is `sys_launch` (entry 6) with r4 = the source (0 board ROM, 1 side, 2 top, 3 device RAM) and r5 = the
+program's first bank there. It checks the card and program headers, then: the display, the attribute map and the
+music off; program RAM (`$0030-$00EF`, `$0E00-$7FFF`) cleared; both slots on the source at that base, slot A page 0,
+slot B the header's page; a fresh stack; a call to the entry address. Refused, it returns the check's result bits.
+
+**A program starts with:** its own image in both slots, cleared RAM, the chip's plain screen (no attribute map) with the display off, and no
+music. Interrupts are off (system ROM 0.7 on) and no handler is set. Everything else (enabling interrupts, tiles, palettes,
+the screen) is the program's to set; it should not assume
+anything else OWL left behind.
+
+**Interrupts (system ROM 0.7 on, decision 62):** the interrupt vector at `$FFFE` is in the system ROM, so a program
+sets its handler with **kit entry 80 `irq_set(address)`** and turns interrupts on itself (`sei`, and the block's own
+enable bit, for example `PPU_CTRL` bit 6 for VBlank). The ROM's stub saves every register, calls the handler with
+r4 = `SYS_IRQ_CAUSE` as read, clears exactly those cause bits and returns with `reti`. The handler ends with `ret`,
+clears its own block's flags (`PPU_STAT` and the like; the stub clears only the cause latch), sits where it can be reached whatever slot B shows (slot A or RAM), and uses neither the kit nor zero
+page or OWSC functions the interrupted code uses. The stub adds about 115 cycles to the chip's 6 for the entry.
+`irq_set(0)` removes it; `sys_launch`, `sys_exit` and a program's return remove it and turn interrupts off.
+
+**Leaving:**
+- **The OWL button rule (decision 49):** every program watches the OWL button (PAD_STATE2 bit 0) and calls
+  **`sys_exit` (entry 11)** once it has been held **20 frames**. `sys_exit` turns the sound off and goes back to OWL
+  from anywhere, as if the entry had returned; OWL opens the launcher where it was, no logo. The frozen chip cannot
+  stop a program from outside, so this is the program's job; the reset switch is the fallback.
+- Returning from the entry does the same.
+
+**Keeping your place:** `save_place` / `load_place` (entries 7, 8) keep one 32-byte record per program key in the
+owner's profile box (16 records; the oldest is reused). OWL uses them for its own apps; a program started by OWL is
+filed under its key.
+
+**Scores:** `score_submit` (entry 76) keeps the program's best six in the profile box and writes a diary line;
+returns its place (1-6) or 0. Ten 85 reports 21 for a win in three rounds, one less for each round more.
+
+**Saves:** a kind 3 cart keeps its saves in its own save RAM (map it into slot B with the write-enable unlock).
+Any program can save with **`game_save(slot, ram, len)`** and load with **`game_load(slot, ram, len)`** (entries
+78, 79; system ROM 0.6 on), up to 512 bytes a save, from whichever slot it runs (call them from slot A: they move
+slot B and put it back):
+- **A kind 3 cart with save memory:** save *n* is at *n* x 512 in it (the first save bank, then on), so a cart with
+  one bank has saves 0-31. `game_load` always copies it back (a new chip reads as it came), so the game checks its own
+  data. No profile is needed.
+- **Any other program** (a cart without save memory, a game installed on a memory card): the owner's profile box, filed
+  under the program's key and the slot (0-254), so a game never sees another game's saves. 16 saves on the card,
+  shared by every game. The data is written before the directory record, so a power cut leaves the old save or the
+  new one. With no profile mounted (a cart started with A held) both return 0; the game goes on without saving.
+
+`game_save` returns 1 saved, 0 no profile mounted, 2 no room (past the cart's save memory, or the card's 16 records
+taken), 3 longer than 512; `game_load` returns 1, 0 none (RAM untouched), 2 or 3.
+
+**Bank calls:** `call_bank(page, address)` (entry 77) puts slot A on that page of the running program (pages counted
+from its base, 8 KB each), calls the address, and puts slot A back. It runs from the system ROM, so the caller may
+itself sit in slot A. The routine called gets nothing in registers and should keep r6 and r7.
+
+## 8. Controls
+`PAD_STATE` (`$8040`), pad 1: 7 Start, 6 Select, 5 B, 4 A, 3 R(ight), 2 L(eft), 1 D(own), 0 U(p).
+`PAD_STATE2` (`$8041`): 0 **OWL**, 1 L shoulder, 2 R shoulder, 3 X, 4 Y. Pad 2 is `PAD_STATE3`/`PAD_STATE4`, the same
+layout (decision 35). A bit is 1 while held.
+
+**Buttons held at power-on** (boot option, `$0204`): Start + Select the System screen, B skip reopening the last
+place, A start the cart, OWL safe start (the card is left alone).
+
+**One meaning per button in OWL** (decision 52; a good habit for programs, not a rule): A opens or does, B goes back,
+Start the screen's menu, Select the help line (again: ask PopPol), L/R switch tabs, Y puts the thing under the cursor
+in the Tray, X removes (asking first), OWL held opens the Tray (in OWL) or leaves the program (anywhere else).
+
+**OQ85.exe's keys** (`app/README.md`): arrows or WASD, A/B = Z/X (J/K), Start/Select = Enter (Space)/Shift, L/R =
+Q/E (L/R), X/Y = C/V, OWL = O, Tab fast forward, M sound, **F5 the reset switch**, **F9 "where is it?"** (names the
+OWL function the chip is in and writes `debug.txt`), F12 a picture, Esc stop.
+
+## 9. The clock chip
+MC146818 style, behind the mapper (`$FFEC` register select, `$FFED` data): 0 seconds, 2 minutes, 4 hours (24 h,
+binary), 6 day of week (1-7), 7 date, 8 month, 9 year (0-99); the alarm bytes are stored only (no interrupt pin);
+B bit 7 stops it. Battery RAM `$0E-$2D` holds the device settings (layout in `owl/sysrom/sysram.inc`: setup done,
+logo and chime off, 12-hour clock, volume, brightness, accent colour, TV scale, overscan, date format, Fletcher-16).
+`$2E-$30` hold the Time app's alarm. Read and write through kit entries 34 `rtc` and 35 `rtc_set`.
+
+## 10. The link port
+Station is the host (master), devices are slaves; the chip's link block in slave mode, a byte in each interrupt.
+**Frame:** `$A5`, to, from, type, length (0-32), payload, check (8-bit sum of to .. the last payload byte). Filler
+bytes are `$FF`. Address 0 is the host, `$0F` everyone. **Types:** `$00` poll (answered by `$04` report: PAD_STATE,
+PAD_STATE2), `$01` identify (answered by `$02` descriptor, 22 bytes: class, maker, model, protocol version, report
+length, flags, parts, name 12), `$03` assign (payload: the new address; taken by a device without one, answered by
+`$07` ack), `$08` reset (forget the address). Frames to another address are ignored; a bad check byte is ignored.
+Files: `asm/link/l2_proto_*.owfc`, `tools/test_link.py` (a parser written from these rules checks every frame).
+
+## 11. Measured numbers (decision 36)
+- A bank call round trip (save PAGE_A, map, call, restore, return): **47 cycles** (5.9 µs).
+- Link with an interrupt-driven device: a byte every **230 cycles** at best, the host pausing about 72 cycles after a
+  byte and 1,500 after a frame: **about 35 KB/s, 580 bytes a video frame** (not the raw 62.5 KB/s); a 64 KB install
+  about 2.2 s. Polling a controller costs under 2% of the link per frame.
+- Boot to OWL: 201 ms cold, 99 ms warm.
+
+## 12. Not in the contract yet (the gaps at 1.0)
+Each needs code first; this page follows the code.
+1. **Game saves in OWL** (system ROM 0.6 has the calls, section 7): Arcade does not show a game's saves yet, and
+   removing a game leaves them. Files type 3 (save) stays reserved.
+2. **Songs dropped onto OQ85.exe** land on the card so Listen plays them.
+3. **Quick actions** on the launcher's icons: built after 1.0 (Start opens the icon's menu, decision 65); OWL only,
+   nothing for programs.
+4. **Text input** (`TEXT_INPUT_85`), **link play** between two machines and the **input model for link devices**
+   (keyboard, mouse) beyond a controller: the v0 draft listed them; nothing is built.
+5. **The clipboard** (v0 draft): not built; the Tray is the nearest thing.
+6. **Contract version numbers:** headers carry "lowest contract version" (0 everywhere so far). This page is v1, but
+   no field says 1 yet; a program that needs anything above v0 has nothing to check against.
+7. **Resolution and SYS_CAPS checks** at launch: the header fields exist, `sys_launch` does not look at them.

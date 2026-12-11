@@ -1,8 +1,10 @@
-// OWL page 7: Drives, what is on your cards (the Master Bible's OWL '85 Work app; OWL 85 design "Drives").
-//   command 1  two tabs, L and R switch: Card (the memory card in the side slot: its name, size, free space and the
-//              files in its Files box) and Cart (the game cart in the top slot).
-// Card: A opens a file in its app (a note in Notebook), X deletes it (asks first), Start: the menu (card info).
-// Cart: A plays it.  Its place (the tab) is kept.
+// OWL page 7: Drives, what is in your two slots (the Master Bible's OWL '85 Work app; OWL 85 design "Drives";
+// decision 63).
+//   command 1  two tabs, L and R switch: Side (the side slot) and Top (the top slot).  Either slot takes a game or a
+//              drive, and each tab shows what is in it: a drive's name, size, free space and the files in its Files
+//              box, or a game's name, maker and size.  Your profile is on the drive in the side slot.
+// A drive: A opens a file in its app (a note on your card in Notebook), X deletes it (asks first), Start: the menu
+// (card info, side slot).  A game: A plays it.  Its place (the tab) is kept.
 
 include "../abi/owl.owsc";
 include "../gen/owl_art.owsc";
@@ -24,7 +26,12 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if load_place(&place[0] as u16) != 0 {
         tab = place[0] & 1;
     }
-    has_fs = fs_mount();
+    if os.ov_cmd == 2 {                  // card info alone (the launcher's quick action, decision 65)
+        page_frame("Drives");
+        card_info();
+        mmio_write(PPU_CTRL, 0);
+        return ACT_LAUNCHER;
+    }
     let a: u8 = run();
     set_key(KEY_DRIVES);
     mem_fill(&place[0] as u16, 32, 0);
@@ -36,10 +43,32 @@ fn ov_main() -> u8 in $A000..$BFFF {
 
 fn tabs() {
     if tab == 0 {
-        print(2, 4, "[Card]   Cart");
+        print(2, 4, "[Side]   Top");
     } else {
-        print(2, 4, " Card   [Cart]");
+        print(2, 4, " Side   [Top]");
     }
+}
+
+// the slot a tab shows (1 side, 2 top) and what is in it: 0 nothing, 1 a drive, 2 a game, 3 a card not set up
+fn tab_src() -> u8 {
+    return tab + 1;
+}
+
+fn slot_kind(src: u8) -> u8 {
+    let r: u8 = bi.side.result;
+    if src == 2 {
+        r = bi.top.result;
+    }
+    if (r & 1) == 0 {
+        return 0;
+    }
+    if (r & 6) == 6 {
+        return 2;
+    }
+    if (r & 6) == 2 {
+        return 1;
+    }
+    return 3;
 }
 
 fn kb(col: u8, row: u8, blocks: u16) -> u8 {
@@ -51,16 +80,29 @@ fn draw() {
     page_frame("Drives");
     tabs();
     nfiles = 0;
-    if tab == 0 {
-        draw_card();
-    } else {
+    has_fs = 0;
+    let k: u8 = slot_kind(tab_src());
+    if k == 2 {
         draw_cart();
+    } else if tab == 0 {
+        has_fs = fs_mount();
+        draw_card();
+    } else if k == 1 {
+        has_fs = fs_mount_top();
+        draw_top();
+    } else if k == 3 {
+        print(4, 7, "This card is not set up for OWL yet.");
+        print(4, 8, "Put it in the side slot to set it up.");
+        hint_bar("{L}{R} Tabs  {B} Back");
+    } else {
+        print(4, 7, "Nothing in the top slot.");
+        hint_bar("{L}{R} Tabs  {B} Back");
     }
 }
 
 fn draw_card() {
-    if os.card == C_NONE || os.card == C_GAME {
-        print(4, 7, "No memory card in the side slot.");
+    if os.card == C_NONE {
+        print(4, 7, "Nothing in the side slot.");
         hint_bar("{L}{R} Tabs  {B} Back");
         return;
     }
@@ -81,7 +123,33 @@ fn draw_card() {
         return;
     }
     c = print(c, 6, ", ");
-    c = kb(c, 6, fs_free_blocks() as u16);
+    list_files(c);
+}
+
+// the drive in the top slot: its name and size from its card header, then its files
+fn draw_top() {
+    card_xfer(0, 2, 0, 0, &buf[0] as u16, 64);
+    for q in 0..16 {
+        put_char(20 + q, 4, buf[$10 + q]);
+    }
+    let n: u16 = (buf[8] as u16) << 5;
+    if buf[9] != 0 {
+        n = 255 << 5;
+    }
+    let c: u8 = kb(2, 6, n);
+    c = print(c, 6, " card");
+    if has_fs == 0 {
+        print(2, 8, "No files on this card.");
+        hint_bar("{L}{R} Tabs  {B} Back");
+        return;
+    }
+    c = print(c, 6, ", ");
+    list_files(c);
+}
+
+// free space after column c on row 6, then the files (from the Files box fs_mount or fs_mount_top read)
+fn list_files(col: u8) {
+    let c: u8 = kb(col, 6, fs_free_blocks() as u16);
     print(c, 6, " free");
     nfiles = fs_count(0);
     if nfiles == 0 {
@@ -104,14 +172,10 @@ fn draw_card() {
     hint_bar("{A} Open  {X} Delete  {L}{R} Tabs  {B} Back");
 }
 
+// a game in the slot this tab shows
 fn draw_cart() {
-    if os.cart_src != 2 {
-        print(4, 7, "No game cart in the top slot.");
-        hint_bar("{L}{R} Tabs  {B} Back");
-        return;
-    }
-    card_xfer(0, 2, 0, $80, &buf[0] as u16, 128);
-    print(4, 7, "In the top slot:");
+    card_xfer(0, tab_src(), 0, $80, &buf[0] as u16, 128);
+    print(4, 7, "A game:");
     for q in 0..16 {
         put_char(6 + q, 9, buf[$18 + q]);
     }
@@ -187,22 +251,22 @@ fn run() -> u8 {
             sel += 1;
         }
         if (k & P_SELECT) != 0 {
-            if help("L and R switch between the card and the cart.") != 0 {
+            if help("L and R switch between the side and top slots.") != 0 {
                 os.ov_arg = PG_ASK;
                 os.ov_cmd = 1;
                 return ACT_PAGE;
             }
             settle_pad();
         }
-        if tab == 1 {
-            if (k & P_A) != 0 && os.cart_src == 2 {
-                os.req_src = 2;
+        if slot_kind(tab_src()) == 2 {
+            if (k & P_A) != 0 {
+                os.req_src = tab_src();
                 os.req_base = 0;
                 return ACT_LAUNCH;
             }
             continue;
         }
-        if (k & P_A) != 0 && nfiles != 0 {
+        if (k & P_A) != 0 && nfiles != 0 && tab == 0 {
             let i: u8 = fs_nth(0, sel);
             if fs_dir[i].ty == F_NOTE {
                 os.ov_arg = PG_NOTE_ED;
@@ -217,7 +281,7 @@ fn run() -> u8 {
             draw();
             settle_pad();
         }
-        if (k & P_START) != 0 && os.card == C_PROFILE {
+        if (k & P_START) != 0 && os.card == C_PROFILE && tab == 0 {
             let m: u8 = menu("Card info");
             if m == 0 {
                 card_info();

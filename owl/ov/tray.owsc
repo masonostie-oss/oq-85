@@ -3,6 +3,10 @@
 //   command 1  the quick tray: PopPol's line at the top (the Ask strip: what you were doing; Select asks more), the
 //              entries; A opens one, X takes one out, Start: the menu (empty the Tray)
 //   command 3  add launcher icon ov_arg to the Tray, no screen (Y in the launcher)
+//   command 4  the quick actions of launcher icon ov_arg (Start in the launcher, decision 65): a menu over the
+//              launcher.  Play the cart comes first when a game is in; then the icon's own (Drives: card info,
+//              Notebook: a new note, Utilities: the System screen, Time: the alarm on or off, Listen: stop the music
+//              while it plays); Add to Tray last.  Answers what the launcher does next.
 
 include "../abi/owl.owsc";
 include "../gen/owl_art.owsc";
@@ -14,6 +18,9 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if os.ov_cmd == 3 {
         tray_add(T_ICON, os.ov_arg, 0);
         return ACT_LAUNCHER;
+    }
+    if os.ov_cmd == 4 {
+        return quick(os.ov_arg);
     }
     os.screen = S_TRAY;
     let a: u8 = tray();
@@ -115,4 +122,99 @@ fn tray() -> u8 {
         }
     }
     return ACT_LAUNCHER;
+}
+
+// ---- the quick actions (command 4) ---------------------------------------------------------------------------------
+const QA_CART = 1;
+const QA_INFO = 2;
+const QA_NOTE = 3;
+const QA_SYSTEM = 4;
+const QA_ALARM = 5;
+const QA_STOP = 6;
+const QA_TRAY = 7;
+
+let qa_n: u8;
+let qa_len: u8;
+let qa_do: u8[6] @ $3900;           // app RAM below the song ($3A00), as Arcade uses it
+let qa_txt: u8[96] @ $3908;
+
+fn qa_add(act: u8, s: *u8) {
+    if qa_n != 0 {
+        qa_txt[qa_len] = '|';
+        qa_len += 1;
+    }
+    let k: u8 = 0;
+    while s[k] != 0 {
+        qa_txt[qa_len] = s[k];
+        qa_len += 1;
+        k += 1;
+    }
+    qa_txt[qa_len] = 0;
+    qa_do[qa_n] = act;
+    qa_n += 1;
+}
+
+fn quick(icon: u8) -> u8 {
+    qa_n = 0;
+    qa_len = 0;
+    if os.cart_src != 0 {
+        qa_add(QA_CART, "Play the cart");
+    }
+    if icon == I_DRIVES && os.card == C_PROFILE {
+        qa_add(QA_INFO, "Card info");
+    } else if icon == I_NOTEBOOK {
+        qa_add(QA_NOTE, "New note");
+    } else if icon == I_UTILITIES {
+        qa_add(QA_SYSTEM, "System screen");
+    } else if icon == I_TIME {
+        if (rtc(R_AL_ON) & 1) != 0 {
+            qa_add(QA_ALARM, "Alarm off");
+        } else {
+            qa_add(QA_ALARM, "Alarm on");
+        }
+    } else if icon == I_LISTEN && mu.on != 0 {
+        qa_add(QA_STOP, "Stop the music");
+    }
+    qa_add(QA_TRAY, "Add to Tray");
+    let m: u8 = menu(&qa_txt[0]);
+    if m >= qa_n {
+        return ACT_LAUNCHER;
+    }
+    let a: u8 = qa_do[m];
+    if a == QA_CART {
+        os.req_src = os.cart_src;
+        os.req_base = 0;
+        return ACT_LAUNCH;
+    }
+    if a == QA_INFO {
+        return qa_page(PG_DRIVES, 2);
+    }
+    if a == QA_NOTE {
+        return qa_page(PG_NOTE_ED, 255);
+    }
+    if a == QA_SYSTEM {
+        return qa_page(PG_SYSTEM, 2);
+    }
+    if a == QA_ALARM {
+        let on: u8 = (rtc(R_AL_ON) ^ 1) & 1;
+        rtc_set(R_AL_ON, on);
+        os.msg = L_ALARM_OFF;
+        if on != 0 {
+            os.msg = L_ALARM_ON;
+        }
+        return ACT_LAUNCHER;
+    }
+    if a == QA_STOP {
+        music_stop();
+        os.msg = L_MUSIC_OFF;
+        return ACT_LAUNCHER;
+    }
+    tray_add(T_ICON, icon, 0);
+    return ACT_LAUNCHER;
+}
+
+fn qa_page(pg: u8, cmd: u8) -> u8 {
+    os.ov_arg = pg;
+    os.ov_cmd = cmd;
+    return ACT_PAGE;
 }

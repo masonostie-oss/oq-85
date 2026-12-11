@@ -247,6 +247,12 @@ fn message(id: u8) {
         print_time(print(17, 19, "Alarm! It is "), 19, rtc(4), rtc(2));
     } else if id == L_NO_CART {
         print_mid(19, "Put in a game cart to play.");
+    } else if id == L_ALARM_ON {
+        print_time(print(13, 19, "The alarm is on for "), 19, rtc(R_AL_H) % 24, rtc(R_AL_M) % 60);
+    } else if id == L_ALARM_OFF {
+        print_mid(19, "The alarm is off.");
+    } else if id == L_MUSIC_OFF {
+        print_mid(19, "The music is off.");
     }
 }
 
@@ -262,11 +268,7 @@ fn draw_launcher() {
         draw_icon(dc, dr, i);
         print(dc + 2 - (text_len(s) >> 1), dr + 5, s);
     }
-    if os.cart_src != 0 {
-        hint_bar("{A} Open  {Y} Tray  {Select} Ask  {Start} Cart");
-    } else {
-        hint_bar("{A} Open  {Y} Tray  {Select} Ask  hold {OWL} Tray");
-    }
+    hint_bar("{A} Open  {Y} Tray  {Select} Ask  {Start} Menu");
     place_cursor(os.cursor);
     poppol(0);
 }
@@ -352,6 +354,7 @@ fn launcher() {
     let lm: u8 = 0;
     let pg: u8 = 0;
     let slide: u8 = 255;
+    let redo: u8 = 0;
     loop {
         os.screen = S_LAUNCHER;
         draw_launcher();
@@ -360,6 +363,9 @@ fn launcher() {
             set_pal(0, 1);
             mmio_write(PPU_CTRL, SHOW_ALL);
             fade_in(1);
+        } else if slide == 0 {
+            set_pal(3, 1);               // back from the quick actions' menu: no slide
+            mmio_write(PPU_CTRL, SHOW_ALL);
         } else {
             set_pal(3, 1);
             mmio_write(PPU_CTRL, SHOW_ALL);
@@ -368,7 +374,8 @@ fn launcher() {
         settle_pad();
         os.hold = 0;
         pg = 0;
-        while pg == 0 {
+        redo = 0;
+        while pg == 0 && redo == 0 {
             wait_vblank();
             os.frames += 1;
             poppol(os.frames);
@@ -426,11 +433,22 @@ fn launcher() {
                     message(os.msg);
                 }
             }
-            if (lp & P_START) != 0 && os.cart_src != 0 {
-                keep_place(0, 0);
-                launch(os.cart_src, 0);
-                message(os.msg);
+            if (lp & P_START) != 0 {
+                // the quick actions of the icon under the cursor (decision 65): a menu, Play the cart first
+                os.ov_arg = os.cursor;
+                let qa: u8 = run_page(PG_TRAY, 4);
+                if qa == ACT_LAUNCH {
+                    keep_place(0, 0);
+                    launch(os.req_src, os.req_base);
+                } else if qa == ACT_PAGE {
+                    pg = os.ov_arg;
+                }
+                redo = 1;
             }
+        }
+        if pg == 0 {
+            slide = 0;
+            continue;
         }
         mmio_write(PPU_CTRL, 0);
         pages(pg, os.ov_cmd);

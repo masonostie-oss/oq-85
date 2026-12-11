@@ -1,0 +1,57 @@
+# OQ 85 for Windows
+
+OQ85.exe is a Station 85 / Pocket 85 on your computer. It runs the same cycle-exact emulator the project tests
+against the chip design, so what you see is what the real chip would do.
+
+## Start it
+1. Unzip `OQ85-windows.zip` anywhere (Desktop is fine).
+2. Double-click **OQ85.exe**.
+   * Windows may say "Windows protected your PC" because the program isn't signed. Click **More info**, then
+     **Run anyway**. It only asks the first time.
+3. Pick **Station 85** or **Pocket 85**, then click **Power on**. You get the OQ System self-test, the OWL logo
+   and chime, then OWL. The first time, PopPol walks you through setup (date, time, your
+   name and colour, and formatting a blank memory card).
+
+## Put in what we send you
+| We send you | What to do |
+|---|---|
+| a game cart (`.owp`) | **Game cart: Choose...**, pick it, then **Power on**. Or drag the file onto OQ85.exe. |
+| a board ROM with OWL (`board_rom.bin`) | **Board ROM (OWL): Choose...**, pick it. **Built-in** goes back to the one inside the app. |
+| a system ROM (`sysrom.bin`) | **System ROM: Choose...**, pick it. **Built-in** goes back to the one inside the app. |
+| a song (`.owa`, or song text like `owl/songs/morning_owl.txt`) | Drag it onto OQ85.exe, or **Memory card: Add a song...** It goes in the memory card's files (OWL needs to have made a profile on the card first); power on and open **Listen** to play it. A song of the same name is replaced. |
+| a program image (`.img`) | **Open a program file...** It runs straight on the chip, no OS (like Ten 85 and the hardware demo). |
+| a new OQ85.exe | Replace the old one. Your memory card and saves stay where they are. |
+
+Games are not built into OWL: the first time, the app puts **Ten 85** in the cart slot (`Documents\OQ 85\carts\Ten 85.owp`). In OWL, **Arcade** (or Start) plays the cart that is in; **Clear** takes it out.
+
+The app remembers what you picked last time. **Station 85** has two slots (memory card on the side, cart on top).
+**Pocket 85** has one: if you choose a cart, it goes in that slot and the memory card stays out.
+
+## Keys
+| Pad | Keyboard |
+|---|---|
+| D-pad | Arrow keys or W A S D |
+| A / B | Z / X (or J / K) |
+| Start / Select | Enter (or Space) / Shift |
+| L / R | Q / E (or L / R) |
+| X / Y | C / V |
+| OWL button (hold it in a game to go back to OWL) | O |
+| Fast forward | Tab |
+| Sound on / off | M |
+| Reset switch | F5 |
+| Where is it? (debug help: names the OWL function it is in, writes `debug.txt`) | F9 |
+| Save a picture | F12 |
+| Stop | Esc, or close the window |
+
+## Where your things go
+`Documents\OQ 85\`: the memory card (`memory_card.owc`, 128 KB; an older 64 KB one grows to 128 KB and keeps everything on it), cart saves (`saves\`), the clock's settings and device RAM
+(like the battery in the machine), pictures (`pictures\`), recorded sound (`sound\`), and `debug.txt` (F9, or by
+itself when an error screen such as E9 comes up: where the chip was and what OWL was doing).
+
+## Good to know
+* **Speed and sound.** It runs at the chip's real speed, 60 frames a second, with live sound. The fast core is a C
+  copy of the reference emulator, checked against it cycle for cycle (every instruction, bus write, frame and the
+  sound). Tab fast-forwards, M mutes.
+* Tick "Also record the sound to a .wav file" to save the sound to `Documents\OQ 85\sound\` when you stop.
+* The clock starts from your computer's time.
+* If something goes wrong, the details are in `Documents\OQ 85\last_error.txt`.

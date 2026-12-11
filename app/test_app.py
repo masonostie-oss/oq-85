@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Checks for the desktop app (app/oq85_app.py), run before packaging (about 1 minute):
+
+  1. a program run in the app gives the same frames, cycles and registers as the plain emulator
+  2. power-on in the app gives the same frames as tools/test_boot.py's way (emulator + board), on both devices
+  3. batteries: the memory card, device RAM and clock settings are written back and read again; reset is warm
+  4. writes app/roms/selftest.json, the frame hashes OQ85.exe --self-test must reproduce
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import struct
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "app"))
+import oq85_app as A   # noqa: E402  (puts emu/, tools/, asm/ on the path)
+import oq85_emu as E   # noqa: E402
+import oq85_board as B  # noqa: E402
+import owp             # noqa: E402
+
+FAIL = []
+
+
+def check(name, ok, detail=""):
+    print(f"{'PASS' if ok else 'FAIL'}  {name}{'  ' + detail if detail else ''}")
+    if not ok:
+        FAIL.append(name)
+
+
+def frames(m_or_e, n, step):
+    for _ in range(n):
+        step()
+    return m_or_e.render_frame(), m_or_e.cyc, m_or_e.instr, m_or_e.pc, list(m_or_e.r)
+
+
+def main():
+    roms = A.built_in_roms()
+    check("shipped ROMs present", "sysrom" in roms and "ten85" in roms and "hwdemo" in roms, ", ".join(sorted(roms)))
+    tmp = Path(tempfile.mkdtemp())
+
+    # 1. programs straight on the chip
+    for key, base in (("ten85", 0xA000), ("hwdemo", 0x9800)):
+        img = roms[key].read_bytes()
+        check(f"{key} load address", A.program_base(img) == base, f"${A.program_base(img):04X}")
+        m = A.Machine("station", program=img, folder=tmp)
+        e = E.OQ85Emulator()
+        e.pad_in = e.pad_in2 = 0
+        e.load_rom(img, base_addr=base)
+        pads = [0] * 20 + [E.PAD_BIT_START] * 3 + [0] * 10 + [E.PAD_BIT_A] * 2 + [0] * 10
+        it = iter(pads)
+        def em_step():
+            e.pad_in = next(it2); e.pad_in2 = 0; e.run_frame()
+        it2 = iter(pads)
+        a = frames(m.emu, len(pads), lambda: m.frame(next(it)))
+        b = frames(e, len(pads), em_step)
+        check(f"{key}: app = plain emulator after {len(pads)} frames with buttons", a == b, f"cycle {a[1]}")
+
+    # 2. power-on = emulator + board built the test way
+    sysrom = roms["sysrom"].read_bytes()
+    owl = roms["owl"].read_bytes() if "owl" in roms else None
+    now = A.SELFTEST_TIME
+    for dev in A.DEVICES:
+        card = tmp / f"{dev}.owc"
+        m = A.Machine(dev, sysrom=sysrom, owl=owl, card=card, now=now, folder=tmp / dev)
+        brom = bytearray(owl or b"") + b"\xFF" * max(0, 0x40000 - len(owl or b""))
+        side = B.Card(card.read_bytes(), ram_from=0)
+        regs = A.rtc_now(None, now)
+        bd = B.Board(bytes(brom), side, None, has_top=dev == "station", dram_size=0x8000, rtc=B.Rtc(regs))
+        e = E.OQ85Emulator()
+        e.pad_in = e.pad_in2 = 0
+        e.load_rom(sysrom, 0xC000)
+        bd.attach(e)
+        n = 40
+        a = frames(m.emu, n, lambda: m.frame(0))
+        b = frames(e, n, e.run_frame)
+        check(f"{dev}: power-on = emulator + board after {n} frames", a == b, f"PC ${a[3]:04X}")
+        # 3. batteries
+        m.board.dram[5] = 0x42
+        m.board.side.data[0x4000] = 0x99
+        m.board.rtc.regs[0x20] = 0x77
+        m.save_batteries()
+        m2 = A.Machine(dev, sysrom=sysrom, owl=owl, card=card, now=now, folder=tmp / dev)
+        check(f"{dev}: memory card, device RAM, clock RAM kept",
+              m2.board.dram[5] == 0x42 and m2.board.side.data[0x4000] == 0x99 and m2.board.rtc.regs[0x20] == 0x77)
+        for _ in range(20):                      # past the hand-off to OWL, which leaves the warm signature
+            m2.frame(0)
+        m2.reset()
+        for _ in range(10):
+            m2.frame(0)
+        flags = m2.emu.mem[0x201]
+        check(f"{dev}: reset keeps RAM (warm start)", owl is None or (flags & 0x80 and not flags & 0x01), f"boot flags ${flags:02X}")
+
+    # a cart with save RAM, on both devices
+    pages = {0: bytes(0x2000), 1: bytes(0x2000)}
+    cart = tmp / "test_cart.owp"
+    img = owp.build_owp(pages, name="TEST CART", entry=0x8100, save_banks=1)
+    cart.write_bytes(img)
+    check("classify", A.classify(cart) == "cart" and A.classify(roms["sysrom"]) == "sysrom"
+          and A.classify(roms["ten85"]) == "program" and A.classify(tmp / "station.owc") == "card")
+    for dev in A.DEVICES:
+        m = A.Machine(dev, sysrom=sysrom, owl=owl, cart=cart, card=tmp / f"{dev}.owc", now=now, folder=tmp / dev)
+        slot = m.board.top if dev == "station" else m.board.side
+        check(f"{dev}: cart in its slot with save RAM", slot is not None and slot.ram_from == len(img)
+              and len(slot.data) == len(img) + 0x4000)
+        slot.data[len(img) + 3] = 0x5A
+        m.save_batteries()
+        m2 = A.Machine(dev, sysrom=sysrom, owl=owl, cart=cart, card=tmp / f"{dev}.owc", now=now, folder=tmp / dev)
+        slot2 = m2.board.top if dev == "station" else m2.board.side
+        check(f"{dev}: cart save kept", slot2.data[len(img) + 3] == 0x5A)
+
+    # first-run setup on a new memory card: the profile is written to the card and kept after a power-off
+    K = {"U": E.PAD_BIT_UP, "D": E.PAD_BIT_DOWN, "L": E.PAD_BIT_LEFT, "R": E.PAD_BIT_RIGHT, "A": E.PAD_BIT_A,
+         "B": E.PAD_BIT_B, "SEL": E.PAD_BIT_SELECT, "ST": E.PAD_BIT_START}
+    def keys(m, seq):
+        for k in seq.split():
+            for _ in range(3):
+                m.frame(K[k])
+            for _ in range(12):
+                m.frame(0)
+    sdir = tmp / "setup"
+    card = sdir / "memory_card.owc"
+    m = A.Machine("station", sysrom=sysrom, owl=owl, card=card, now=now, folder=sdir)
+    for _ in range(400):
+        m.frame(0)
+    keys(m, "A U D L R A B SEL ST")
+    for _ in range(40):
+        m.frame(0)
+    keys(m, "A A D R R R R A D L L A U L A ST R R A A A")
+    for _ in range(120):
+        m.frame(0)
+    m.save_batteries()
+    c = card.read_bytes()
+    at = c.find(b"OWLP")
+    check("first-run setup writes the profile to the memory card (name OWL)",
+          at > 0 and c[at + 8:at + 11] == b"OWL", f"OWLP at {at}")
+    m2 = A.Machine("station", sysrom=sysrom, owl=owl, card=card, now=now, folder=sdir)
+    pages = set()
+    for _ in range(500):
+        m2.frame(0)
+        pages.add(m2.emu.mem[0x0300 + 27])
+    check("after a power-off OWL starts with that profile: no setup or profile page, the launcher",
+          not pages & {3, 4, 5} and m2.emu.mem[0x0303] == 3 and m2.emu.mem[0x0300 + 12] == 1,
+          f"pages {sorted(pages)}, state {m2.emu.mem[0x0303]}, profile {m2.emu.mem[0x030C]}")
+
+    check("a new memory card is 128 KB with one PROFILE box (OWL makes the Files box in the rest)",
+          len(c) == 8 * owp.BANK and c[8] == 8 and c[0x40:0x43] == bytes([1, 0, 1]) and c[0x44:0x4B] == b"PROFILE")
+    old = tmp / "old" / "memory_card.owc"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    o = owp.memory_card(4, "MEMORY CARD", 0x1234)
+    old.write_bytes(o)
+    A.Machine("station", sysrom=sysrom, owl=owl, card=old, now=now, folder=old.parent)
+    g = old.read_bytes()
+    check("an older 64 KB memory card grows to 128 KB: header size 8 banks with a good checksum, the box table and "
+          "the first 64 KB as they were, the new banks empty",
+          len(g) == 8 * owp.BANK and g[8] == 8 and g[0x10:0x3E] == o[0x10:0x3E] and g[0x40:0x10000] == o[0x40:]
+          and struct.unpack_from("<H", g, 0x3E)[0] == owp.fletcher16(g, 0, 0x3E) and not any(g[0x10000:]))
+
+    # a song dropped on the exe (decision 58): OWA text or an .owa file, onto the card first-run setup made
+    import card_files as CF
+    st = tmp / "my song.txt"
+    st.write_text((ROOT / "owl" / "songs" / "pocket_waltz.txt").read_text())
+    ow = tmp / "waltz.owa"
+    ow.write_bytes(CF.song_bytes(st))
+    c2 = CF.add_song(c, CF.song_bytes(ow))
+    check("a song for the card: OWA text and .owa are songs, a cart is not; it lands in the card's Files box",
+          CF.is_song_file(st) and CF.is_song_file(ow) and not CF.is_song_file(cart) and A.classify(ow) != "cart"
+          and CF.songs_on(c2) == [CF.song_name(ow.read_bytes())] and c2[:0x40] == c[:0x40], str(CF.songs_on(c2)))
+
+    # debug help (F9 and the error screen): names from the shipped map
+    from oq85_debug import Where
+    mp = A.built_in("owl.map.json")
+    w = Where(mp, m2.board.rom)
+    for _ in range(60):
+        m2.frame(0)
+        w.frame(m2.emu, m2.board.regs())
+    tray = json.loads(mp.read_text())["tray"] if mp else {}
+    regs = [0, 0, 0, 0, 0, tray.get("rom_page", 0)] + [0] * 10
+    check("debug help: the map names OWL's core, a page in slot B and the system ROM's E9 routine",
+          any(n.startswith("OWL ") for _, n in w.recent)
+          and w.name(tray.get("entry", 0), regs) == "OWL page tray: ov_main"
+          and w.name(w.sysrom.addr[w.sysrom.name.index("unimpl")], regs) == "system ROM: unimpl"
+          and w.on_error_screen(w.error_lo) and not w.on_error_screen(m2.emu.pc),
+          f"{list(w.recent)[-3:]}")
+
+    # 4. hashes for the packaged program's self-test
+    hashes = A.selftest_hashes(tmp / "selftest")
+    (ROOT / "app" / "roms" / "selftest.json").write_text(json.dumps(hashes, indent=1))
+    print("selftest.json:", hashes)
+    print("ALL PASS" if not FAIL else f"FAILED: {', '.join(FAIL)}")
+    sys.exit(1 if FAIL else 0)
+
+
+if __name__ == "__main__":
+    main()
