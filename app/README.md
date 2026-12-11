@@ -18,6 +18,7 @@ against the chip design, so what you see is what the real chip would do.
 | a game cart (`.owp`) | **Game cart: Choose...**, pick it, then **Power on**. Or drag the file onto OQ85.exe. |
 | a board ROM with OWL (`board_rom.bin`) | **Board ROM (OWL): Choose...**, pick it. **Built-in** goes back to the one inside the app. |
 | a system ROM (`sysrom.bin`) | **System ROM: Choose...**, pick it. **Built-in** goes back to the one inside the app. |
+| a song (`.owa`, or song text like `owl/songs/morning_owl.txt`) | Drag it onto OQ85.exe, or **Memory card: Add a song...** It goes in the memory card's files (OWL needs to have made a profile on the card first); power on and open **Listen** to play it. A song of the same name is replaced. |
 | a program image (`.img`) | **Open a program file...** It runs straight on the chip, no OS (like Ten 85 and the hardware demo). |
 | a new OQ85.exe | Replace the old one. Your memory card and saves stay where they are. |
 
