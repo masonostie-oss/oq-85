@@ -114,16 +114,16 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 
 | Page | File | What |
 |---|---|---|
-| 0 | `owl/owl.owsc` | the core: start, the launcher (status bar, icons, cursor, PopPol, R to the Tray, OWL held, Select), starting programs, the page runner, the launcher's resume record |
+| 0 | `owl/owl.owsc` | the core: start, the launcher (status bar, icons, cursor, PopPol, Y to the Tray, Start for the icon's menu, OWL held, Select), starting programs, the page runner, the launcher's resume record |
 | 1 | `owl/gen/owl_tiles.bin` | the art tiles, copied to tile RAM at start |
 | 2 | `owl/ov/boot.owsc` | logo and chime, mounting the card, the boot decision, the boot count and diary, reopening the place |
 | 3 | `owl/ov/setup.owsc` | first-run setup, device part: PopPol's hello, the buttons, the date and time, the clock style |
 | 4 | `owl/ov/profile.owsc` | the profile part: name (keyboard), colour, PopPol on or off |
 | 5 | `owl/ov/card.owsc` | a blank card (Format) and a damaged header (Repair, Format), or Start without card |
 | 6 | `owl/ov/system.owsc` | the System screen: about, the clock, the power-on options, reset settings |
-| 7 | `owl/ov/drives.owsc` | Drives: the card (size, free space, its files: open, delete, card info) and the cart (name, play) |
+| 7 | `owl/ov/drives.owsc` | Drives: the card (size, free space, its files: open, delete, card info) and the cart (name, play); command 2 is card info alone |
 | 8 | `owl/ov/settings.owsc` | Settings: this OQ 85, your card (diary), PopPol |
-| 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top) |
+| 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top); command 4 is the launcher's Start menu for an icon (decision 65) |
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |
 | 12 | `owl/ov/notebook.owsc` | Notebook: the list of notes (new, open, delete) |

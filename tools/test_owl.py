@@ -484,9 +484,9 @@ def test_launcher():
           ok and b.text(1, 0, 11) == " OWL  MASON" and b.text(1, 44) == "09:30" and
           b.text(10).split() == LABELS[:4] and b.text(18).split() == LABELS[4:] and b.ow(2) == 6, b.text(18))
     check("PopPol stands in the corner (4 sprites); the hint bar (row 24) draws each button as a key: A opens, Y puts "
-          "in the Tray, Select asks, Start plays the cart",
+          "in the Tray, Select asks, Start opens the icon's menu (decision 65)",
           b.sprite(4)[1] == 376 & 255 and b.sprite(4)[3] & 0x10 and
-          b.text(24) == " [A] OPEN  [Y] TRAY  [SELECT] ASK  [START] CART", b.text(24))
+          b.text(24) == " [A] OPEN  [Y] TRAY  [SELECT] ASK  [START] MENU", b.text(24))
     check("text is in lower case where it is written so (the text tiles from 256, attribute map on)",
           b.m[0x7000 + 18 * 64 + b.text(18).index("ISTEN")] == ord("i") - ord("a") and
           b.m[0x6800 + 18 * 64 + b.text(18).index("ISTEN")] == 8)
@@ -547,7 +547,10 @@ def test_launcher():
     b = Box(board(side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)
     b.keys("ST")
-    check("Start plays the top cart; its program returns, OWL opens the launcher again (no logo), the cursor still on "
+    check("Start on Cart: the quick actions' menu, Play the cart first, then Add to Tray",
+          "PLAY THE CART" in b.text(4) and "ADD TO TRAY" in b.text(5) and b.in_launcher(), b.screen())
+    b.keys("A")
+    check("Play the cart plays the top cart; its program returns, OWL opens the launcher again (no logo), the cursor still on "
           "Cart, and the diary says played then back", b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100)
           and b.ow(2) == 6 and b.ow(1) == 0 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E] and
           [x[0] for x in b.diary()[:2]] == [4, 3])
@@ -592,8 +595,46 @@ def test_launcher():
           b3.in_launcher() and b3.ow(2) == 6 and b3.page() == PG["boot"])
 
     b = Box(board("pocket", side=profile_card()))
-    check("Pocket, memory card, no cart: launcher, cursor on Drives, no Start hint",
-          b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and "START" not in b.text(24))
+    check("Pocket, memory card, no cart: launcher, cursor on Drives, Start is the menu",
+          b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and b.text(24).endswith("[START] MENU"))
+    # the quick actions (decision 65): Start opens a menu for the icon under the cursor
+    b.keys("ST")
+    check("quick actions, no cart: Drives' menu is Card info, then Add to Tray (no Play the cart)",
+          "CARD INFO" in b.text(4) and "ADD TO TRAY" in b.text(5) and not b.has("PLAY THE CART"),
+          b.screen())
+    b.keys("A")
+    check("Card info opens Drives' card info by itself", b.until(lambda b: b.page() == PG["drives"], 60)
+          and b.has("CARD INFO") and b.has("SERIAL"), b.screen())
+    b.keys("A")
+    check("A closes it: back in the launcher, the cursor still on Drives",
+          b.until(lambda b: b.in_launcher(), 60) and b.ow(2) == 0)
+    b.keys("L ST")
+    check("Time's menu: Alarm on (the alarm is off)", "ALARM ON" in b.text(4), b.screen())
+    b.keys("A")
+    check("Alarm on turns the alarm on in the clock chip, and the launcher says for when",
+          b.until(lambda b: b.in_launcher() and b.has("THE ALARM IS ON FOR"), 60) and b.rtc()[0x30] & 1 == 1)
+    b.keys("ST")
+    check("Time's menu now offers Alarm off", "ALARM OFF" in b.text(4), b.screen())
+    b.keys("A")
+    check("Alarm off turns it off", b.until(lambda b: b.in_launcher() and b.has("THE ALARM IS OFF."), 60)
+          and b.rtc()[0x30] & 1 == 0)
+    b.keys("L L ST")
+    check("Notebook's menu: New note", "NEW NOTE" in b.text(4), b.screen())
+    b.keys("A")
+    check("New note opens the editor on a blank note", b.until(lambda b: b.page() == PG["noteedit"], 60))
+    b.keys("B")
+    b.until(lambda b: b.in_launcher() or b.page() == PG["notebook"], 120)
+    if not b.in_launcher():
+        b.keys("B")
+        b.until(lambda b: b.in_launcher(), 120)
+    b.keys("ST D A")
+    check("the menu's last line, Add to Tray, puts the icon in the Tray",
+          b.until(lambda b: b.in_launcher() and b.has("ADDED TO THE TRAY"), 60), b.screen())
+    b.keys("ST B")
+    check("B closes the menu: the launcher again, nothing done", b.until(lambda b: b.in_launcher(), 60)
+          and not b.has("ADD TO TRAY"))
+    b.keys("R R R")
+    check("back to Drives for the checks that follow", b.ow(2) == 0, b.ow(2))
     b.keys("D R R A")
     check("Cart with no game cart in: OWL says to put one in, and stays", b.has("PUT IN A GAME CART TO PLAY.")
           and b.in_launcher())

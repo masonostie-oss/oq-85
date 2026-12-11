@@ -195,7 +195,8 @@ Each needs code first; this page follows the code.
 1. **Game saves on the memory card** for games without save RAM (the profile box's `$1400-$3FFF` and Files type 3
    are both free for it), with a shared bank-call / copy-from-bank routine in the system ROM.
 2. **Songs dropped onto OQ85.exe** land on the card so Listen plays them.
-3. **Quick actions** on the launcher's icons.
+3. **Quick actions** on the launcher's icons: built after 1.0 (Start opens the icon's menu, decision 65); OWL only,
+   nothing for programs.
 4. **Text input** (`TEXT_INPUT_85`), **link play** between two machines and the **input model for link devices**
    (keyboard, mouse) beyond a controller: the v0 draft listed them; nothing is built.
 5. **The clipboard** (v0 draft): not built; the Tray is the nearest thing.
