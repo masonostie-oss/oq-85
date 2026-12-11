@@ -10,7 +10,8 @@ the fast core matches the RTL too.
   python3 tools/build_fast.py && python3 tools/test_fast.py [--quick] [name-filter]
 
 Runs: every parity ROM in asm/parity/ (with its PARITY settings, per-cycle traces), the boot ROM on both boards
-(OWL in board ROM, first-run notice, the launcher with setup done, E4 without OWL, the System screen buttons),
+(OWL in board ROM, first-run notice, the launcher with setup done, E4 without OWL, the System screen buttons, the
+Ten 85 game cart started from the top slot),
 Ten 85 and the hardware demo with scripted buttons, and the recorded sound samples.  About 10 minutes
 (the reference emulator is the slow part)."""
 from __future__ import annotations
@@ -167,6 +168,13 @@ def main():
     # no OWL in board ROM: E4, A starts the cart
     if flt in "e4_station":
         compare("e4_station", **boot("station", None, padseq=[(150 * FRAME, 0x10), (160 * FRAME, 0)], frames=min(nf, 200)))
+    # the game cart OWL ships (build/owl/ten85.owp) in the top slot, A held at power-on: OWL starts it, then pad presses
+    if flt in "cart_ten85_station" and (owl_dir / "ten85.owp").exists():
+        spec_kw = boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01), pad=0x10,
+                       padseq=[(40 * FRAME, 0)] + padseq_random(13, nf, start=120, bits=(0x01, 0x02, 0x04, 0x08, 0x10)))
+        cart = bytearray((owl_dir / "ten85.owp").read_bytes())
+        spec_kw["spec"].top, spec_kw["spec"].top_ram = cart, len(cart)
+        compare("cart_ten85_station", **spec_kw)
     # Start + Select held at power-on: the System screen request
     if flt in "owl_system_screen_pocket":
         compare("owl_system_screen_pocket", **boot("pocket", brom, pad=0xC0, padseq=[(30 * FRAME, 0)], frames=min(nf, 120)))
