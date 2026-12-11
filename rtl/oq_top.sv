@@ -66,6 +66,8 @@ module oq_top (
 
     wire ce = (sub == 2'd3);
 
+    wire ce_pre = (sub == 2'd2);   // the sub-tick before ce: times the registered pad clock
+
     // PSG runs from a 4 MHz enable (every second system cycle)
     logic psg_tog;
     always_ff @(posedge clk or negedge reset_n) begin
@@ -239,6 +241,7 @@ module oq_top (
     oq_io_link u_io (
         .clk        (clk),
         .ce         (ce),
+        .ce_pre     (ce_pre),
         .reset_n    (reset_n),
         .mmio_sel   (io_sel),
         .mmio_addr  (m_addr[5:0]),

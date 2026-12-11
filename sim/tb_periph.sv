@@ -3,10 +3,10 @@
 // Independent check of oq_dma, oq_psg, oq_io_link (link and the 16-bit two-pad scan), oq_sys, oq_timer and oq_mul
 module tb_periph;
     parameter int CE_DIV = 1;
-    logic clk = 0, reset_n = 0, ce = 1;
+    logic clk = 0, reset_n = 0, ce = 1, ce_pre = 1;
     always #5 clk = ~clk;
     int ce_cnt = 0;
-    always @(negedge clk) begin ce_cnt <= (ce_cnt + 1) % CE_DIV; ce <= (ce_cnt == CE_DIV-1); end
+    always @(negedge clk) begin ce_cnt <= (ce_cnt + 1) % CE_DIV; ce <= (ce_cnt == CE_DIV-1); ce_pre <= ((ce_cnt + 1) % CE_DIV == CE_DIV-1); end
 
     int errors = 0, checks = 0;
     task automatic chk(input string w, input int got, input int exp);
@@ -61,10 +61,10 @@ module tb_periph;
     logic [15:0] padw1 = 16'h0000, padw2 = 16'h0000;
     wire a_pd1 = (la.pad_bit_cnt != 5'd0) ? padw1[la.pad_bit_cnt - 5'd1] : 1'b1;
     wire a_pd2 = (la.pad_bit_cnt != 5'd0) ? padw2[la.pad_bit_cnt - 5'd1] : 1'b1;
-    oq_io_link la (.clk(clk), .ce(ce), .reset_n(reset_n), .mmio_sel(a_sel), .mmio_addr(a_a), .mmio_wdata(a_wd),
+    oq_io_link la (.clk(clk), .ce(ce), .ce_pre(ce_pre), .reset_n(reset_n), .mmio_sel(a_sel), .mmio_addr(a_a), .mmio_wdata(a_wd),
                    .mmio_rdata(a_rd), .mmio_we(a_we), .pad_clk(a_padclk), .pad_data(a_pd1), .pad_data2(a_pd2),
                    .link_tx(a_tx), .link_rx(b_tx), .link_clk(lclk), .irq_link(a_irq));
-    oq_io_link lb (.clk(clk), .ce(ce), .reset_n(reset_n), .mmio_sel(b_sel), .mmio_addr(b_a), .mmio_wdata(b_wd),
+    oq_io_link lb (.clk(clk), .ce(ce), .ce_pre(ce_pre), .reset_n(reset_n), .mmio_sel(b_sel), .mmio_addr(b_a), .mmio_wdata(b_wd),
                    .mmio_rdata(b_rd), .mmio_we(b_we), .pad_clk(b_padclk), .pad_data(1'b0), .pad_data2(1'b0),
                    .link_tx(b_tx), .link_rx(a_tx), .link_clk(lclk), .irq_link(b_irq));
     task automatic awr(input [5:0] a, input [7:0] v);

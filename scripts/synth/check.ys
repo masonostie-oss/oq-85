@@ -1,0 +1,8 @@
+# Needs no PDK: design checks and a generic gate count.
+script scripts/synth/read_rtl.ys
+proc
+tee -o build/synth/check.txt check -assert
+# No latches anywhere in the chip.
+select -assert-none t:$dlatch t:$adlatch t:$dlatchsr
+synth -top oq_top
+tee -o build/synth/generic_stat.txt stat
