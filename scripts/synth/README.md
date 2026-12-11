@@ -57,6 +57,30 @@ Results land in `build/synth/` (not committed). Set `YOSYS=` or `ABC=` to use ot
   `mem_addr` itself (ready by about 6 ns), or else count the memory's access time from `mem_en` plus the pad and
   board delay, which leaves roughly 30 ns for the memory at 3.3 V.
 
+## At the pins, 3.3 V supply sagging to 3.0 V (slow corner, 125 °C)
+
+Core cells at `ss_125C_3v00`; I/O pads from the GF180MCU I/O library (`gf180mcu_fd_io`, revision 2aeec51) at
+`ss_125C_2v97`, the `bi_t` pad at its strongest drive and fast slew, driving 12 pF on the board (about 7 ns;
+20 pF adds about 0.6 ns). Flop clock-to-output about 3 ns and setup about 0.5 ns from the `dffrnq` cell.
+Still no wire delay or clock tree. Times are from the clock edge that starts the slot.
+
+| | ns |
+|---|---|
+| `mem_addr` valid at the pin (from the start of sub-tick 0, or 2 for the PPU) | about 15 |
+| `mem_we` high at the pin (from the start of sub-tick 1) | about 13 |
+| `mem_en` valid at the pin | about 32 |
+| read data must be at the `mem_rdata` pins by (input pad 3 ns, two muxes 2 ns, setup) | about 57 |
+| memory time left, chip select decoded from `mem_addr` on the board | about 40, less board traces |
+| memory time left, chip select from `mem_en` | about 25 |
+| worst path anywhere, with clock-to-output and setup (multiplier, has 62.5 ns) | 43 |
+| colour into the `pix_out` pin flops, with clock-to-output and setup (one sub-tick, 31.25 ns) | 32 |
+
+So the chip makes 32 MHz at 3.0 V with memory of about 40 ns or faster on an address-decoded select. With a 55 ns
+part the memory slot would need about 78 ns, a 39 ns sub-tick, so about 25.6 MHz (about 21 MHz if the select comes
+from `mem_en`). The colour path into the video pin flops is about 0.6 ns over one sub-tick at this corner. The
+pins are read in sub-tick 3, two sub-ticks later, so a late capture only shows for one sub-tick before it is put
+right; loading those flops once per dot instead of every sub-tick would give that logic three sub-ticks.
+
 ## What Phase 5 changed in the RTL
 
 * `hsync`, `vsync`, `blank_n` and `pix_out` are registered (`oq_ppu.sv`). The colour came out of the sprite
