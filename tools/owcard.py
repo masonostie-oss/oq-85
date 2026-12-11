@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""owcard: the Files box of an OQ 85 memory card image (.owc), from the PC side (decision 63).
+"""owcard: the Files box of an OQ 85 memory card image (.owc), from the PC side (decision 66).
 
 The layout is OWL's (owl/lib/files.owsc): a box table entry of type 3; in its first bank a directory of 64 entries of
 32 bytes, a block table of 256 bytes at $0800 (0 free, $FF last block, $FE not usable, else the next block), and 512-byte
@@ -123,6 +123,15 @@ def note_text(raw: bytes) -> bytes:
     return out[:NOTE_MAX]
 
 
+def _song_text(raw: bytes) -> bool:
+    """A text file that starts like OWA song text (its first real line is 'name:')."""
+    for line in raw[:256].decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return line.lower().startswith("name:")
+    return False
+
+
 def put_path(img, path: Path) -> tuple[int, str]:
     """A .txt as a note or a .owa as a song, named after the file.  (entry, what it became)."""
     raw = path.read_bytes()
@@ -132,6 +141,15 @@ def put_path(img, path: Path) -> tuple[int, str]:
         if len(raw) > SONG_MAX:
             raise CardError(f"{path.name} is {len(raw):,} bytes: Listen plays songs up to {SONG_MAX:,}")
         return put(img, path.stem, F_SONG, KEY_LISTEN, raw), "song"
+    if path.suffix.lower() == ".txt" and _song_text(raw):
+        import owa                           # OWA song text (owl/songs/*.txt), compiled as tools/owa.py does
+        try:
+            data = owa.compile_song(raw.decode("utf-8"))
+        except (UnicodeDecodeError, owa.SongError) as exc:
+            raise CardError(f"{path.name}: not a song I can read ({exc})") from None
+        if len(data) > SONG_MAX:
+            raise CardError(f"{path.name} is {len(data):,} bytes as a song: Listen plays songs up to {SONG_MAX:,}")
+        return put(img, path.stem, F_SONG, KEY_LISTEN, data), "song"
     if path.suffix.lower() == ".txt":
         return put(img, path.stem, F_NOTE, KEY_NOTEBOOK, note_text(raw)), "note"
     raise CardError("only .txt (a note) and .owa (a song) go on the card")

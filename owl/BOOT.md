@@ -52,7 +52,7 @@ offers Repair, Format or Start without card.
 | `$0204` | boot option (0 none, 1 System screen, 2 skip resume, 3 start the cart, 4 safe start) |
 | `$0205-$0208` | SYS_ID, SYS_REV, SYS_CAPS, SYS_CAPS2 |
 | `$0209-$020A` | MAP_ID, mapper STATUS |
-| `$020B-$020C` | system ROM version (0.3) |
+| `$020B-$020C` | system ROM version (major, minor; 0.7 with the interrupt hook, 0.5 at OWL 85 1.0; also at `$C006`) |
 | `$020E-$020F` | the running program's interrupt handler (`irq_set`, v0.7), low then high; high byte 0 = none |
 | `$0210-$022F` | the clock chip's settings |
 | `$0230-$0233` | warm signature |
@@ -90,8 +90,8 @@ Entries 7-10 are OWSC (`owl/sysrom/sysext.owsc`, compiled by `tools/build_sysrom
 zero page `$0C-$2F` and parameters `$C0-$EF`; the kit's arguments are at `$F0-$FF`); their card layout is `owl/abi/card.owsc` (decision 45). They work on
 the profile box OWL mounted: the card context at `$0260` (ok, source, bank, flags, the running app's key).
 
-These are a start; the Platform Contract's list (bank interface, card driver, input, sound, text input...) fills the
-rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
+What a program may call, and the rest of the rules a program lives by, are in `docs/PLATFORM_CONTRACT.md` (v1). Its
+list of what is still missing (text input, link play) fills the rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
 
 ## Space
 The system ROM (v0.7: OWL 85 1.0, game saves (decision 57) and the interrupt hook (decision 62)) has about 3.4 KB free (`python3 tools/build_sysrom.py` prints the budget). The kit
@@ -119,25 +119,25 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 
 | Page | File | What |
 |---|---|---|
-| 0 | `owl/owl.owsc` | the core: start, the launcher (status bar, icons, cursor, PopPol, R to the Tray, OWL held, Select), starting programs, the page runner, the launcher's resume record |
+| 0 | `owl/owl.owsc` | the core: start, the launcher (status bar, icons, cursor, PopPol, Y puts an icon in the Tray, Start opens the icon's menu, OWL held opens the Tray, Select asks PopPol), starting programs, the page runner, the launcher's resume record |
 | 1 | `owl/gen/owl_tiles.bin` | the art tiles, copied to tile RAM at start |
 | 2 | `owl/ov/boot.owsc` | logo and chime, mounting the card, the boot decision, the boot count and diary, reopening the place |
 | 3 | `owl/ov/setup.owsc` | first-run setup, device part: PopPol's hello, the buttons, the date and time, the clock style |
 | 4 | `owl/ov/profile.owsc` | the profile part: name (keyboard), colour, PopPol on or off |
 | 5 | `owl/ov/card.owsc` | a blank card (Format) and a damaged header (Repair, Format), or Start without card |
 | 6 | `owl/ov/system.owsc` | the System screen: about, the clock, the power-on options, reset settings |
-| 7 | `owl/ov/drives.owsc` | Drives: the card (size, free space, its files: open, delete, card info) and the cart (name, play) |
+| 7 | `owl/ov/drives.owsc` | Drives: a tab per slot, by what is in it (decision 64): a drive (size, free space, its files: open, delete, card info) or a game (name, play); command 2 is card info alone |
 | 8 | `owl/ov/settings.owsc` | Settings: this OQ 85, your card (diary), PopPol |
-| 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top) |
+| 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top); command 4 is the launcher's Start menu for an icon (decision 65) |
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |
 | 12 | `owl/ov/notebook.owsc` | Notebook: the list of notes (new, open, delete) |
-| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the kit's frame wait rings it over any app, decision 63) |
+| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the kit's frame wait rings it over any app, decision 66) |
 | 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
 | 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
 | 16 | `owl/ov/listen.owsc` | Listen: the three built-in songs (a ROM page of their own, from `owl/songs/*.txt` by `tools/owa.py`) and the card's songs; they play on behind OWL's other apps |
-| 17 | `owl/ov/arcade.owsc` | Arcade: the cart in the slot and the games installed on the card; best scores, the game's saves; install and remove |
-| 18 | `owl/ov/dtools.owsc` | Drives' tools (decision 63): file info, copy, check the card, erase all files, card info |
+| 17 | `owl/ov/arcade.owsc` | Arcade: the games in the top and side slots and the games installed on the card; best scores, the game's saves; install and remove |
+| 18 | `owl/ov/dtools.owsc` | Drives' tools (decision 66): file info, copy, check the card, erase all files, card info |
 | 19 | `owl/ov/dname.owsc` | Drives' naming tools: rename a file, rename the card (the keyboard) |
 | 20 | `owl/ov/howto.owsc` | How do I...? (from Ask): ten short answers |
 

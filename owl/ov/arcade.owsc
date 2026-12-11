@@ -1,8 +1,9 @@
 // OWL page 17: Arcade, the game shelf (the Master Bible's OWL '85 Play app; decision 54).
-//   command 1  the shelf: the game cart in the slot first, then the games installed on your memory card.  The game
+//   command 1  the shelf: the games in the top and side slots first (either slot takes a game, decision 64), then
+//              the games installed on your memory card.  The game
 //              under the cursor shows its maker and your best six scores (games report them with score_submit).
 // The game's saves on your card are listed (games keep them with game_save, decision 57); Start can delete them.
-// A plays.  Start: install the cart's game on your card (Station; its banks come from the end of the Files box, which
+// A plays.  Start: install a slot's game on your card (Station; its banks come from the end of the Files box, which
 // must have them free) or remove an installed one (X does too; asks first; the banks go back to the Files box).
 // Its place (the game under the cursor) is kept.
 
@@ -18,9 +19,9 @@ const SHELF_TOP = 5;
 let has_fs: u8;
 let sel: u8;
 let n_games: u8;
-let g_src: u8[8] @ $3980;        // the source: 2 the top slot, 1 the side card
+let g_src: u8[8] @ $3980;        // the source: 2 the top slot, 1 the side slot
 let g_base: u8[8] @ $3988;       // the first bank there
-let g_box: u8[8] @ $3990;        // the box table entry (installed games)
+let g_box: u8[8] @ $3990;        // the box table entry (installed games; 255 a game in a slot)
 let hdr: u8[128] @ $3900;        // the program header of the game under the cursor (app RAM; songs start at $3A00)
 
 fn ov_main() -> u8 in $A000..$BFFF {
@@ -48,10 +49,11 @@ fn read_hdr(src: u8, bank: u8) -> u8 {
 
 fn find_games() {
     n_games = 0;
-    if os.cart_src == 2 || os.cart_src == 1 {
-        g_src[0] = os.cart_src;
-        g_base[0] = 0;
-        n_games = 1;
+    if (bi.top.result & 6) == 6 {
+        slot_game(2);
+    }
+    if (bi.side.result & 6) == 6 {
+        slot_game(1);
     }
     if os.card != C_PROFILE {
         return;
@@ -70,8 +72,15 @@ fn find_games() {
     }
 }
 
+fn slot_game(src: u8) {
+    g_src[n_games] = src;
+    g_base[n_games] = 0;
+    g_box[n_games] = 255;
+    n_games += 1;
+}
+
 fn installed(i: u8) -> u8 {
-    return i > 0 || (os.cart_src != 2 && os.cart_src != 1);
+    return g_box[i] != 255;
 }
 
 fn draw() {
@@ -94,7 +103,7 @@ fn draw() {
         }
         if installed(i) == 0 {
             if g_src[i] == 2 {
-                print(22, row, "in the cart slot");
+                print(22, row, "in the top slot");
             } else {
                 print(22, row, "in the side slot");
             }
@@ -247,7 +256,7 @@ fn run() -> u8 {
                 if m == 0 {
                     remove();
                 }
-            } else if g_src[sel] == 2 {
+            } else if g_src[sel] != 0 {
                 m = menu("Install on card|Delete its saves");
                 if m == 0 {
                     install();
@@ -288,7 +297,8 @@ fn install() {
         say("Installing needs your memory card.", "");
         return;
     }
-    read_hdr(2, 0);
+    let src: u8 = g_src[sel];
+    read_hdr(src, 0);
     let need: u8 = hdr[8];
     card_xfer(0, 1, 0, $40, &buf2[0] as u16, 128);
     let fe: u8 = files_entry();
@@ -322,7 +332,7 @@ fn install() {
     let at: u8 = buf2[fe] + keep;
     for b in 0..need {
         for c in 0..16 {
-            card_xfer(0, 2, b, (c as u16) << 10, &buf[0] as u16, 1024);
+            card_xfer(0, src, b, (c as u16) << 10, &buf[0] as u16, 1024);
             card_xfer(1, 1, at + b, (c as u16) << 10, &buf[0] as u16, 1024);
         }
         put_char(18 + b, 18, '.');

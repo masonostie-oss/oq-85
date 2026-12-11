@@ -8,7 +8,8 @@ OQ85Emulator.run_frame().  Everything here is around the chip: picking files, th
 the memory card, cart save RAM, device RAM and the clock chip's battery RAM between runs (like batteries would).
 
   python3 app/oq85_app.py                     the start window
-  python3 app/oq85_app.py FILE                start with FILE (.owp cart or OWL image, .img/.bin program, system ROM)
+  python3 app/oq85_app.py FILE                start with FILE (.owp cart or OWL image, .img/.bin program, system ROM;
+                                              a song, .owa or OWA text, goes on the memory card for Listen)
 
 Packaged for Windows with app/build_windows.py (PyInstaller, one double-clickable OQ85.exe).  The ROMs it ships
 with are in app/roms/ when packaged; when run from the repo they are built from source on first use.
@@ -39,6 +40,7 @@ import oq85_board as B    # noqa: E402
 import owp                # noqa: E402
 import owcard             # noqa: E402
 from oq85_debug import Where  # noqa: E402
+import card_files as CF   # noqa: E402  (songs into the memory card's Files box, decision 58)
 try:
     import oq85_fast as F  # noqa: E402  (the C core; emu/oq85_emu.py stays the reference and the fallback)
 except Exception:          # pragma: no cover
@@ -160,7 +162,7 @@ def classify(path: Path) -> str:
     if len(data) >= 0x40 and data[0:4] == b"OWCD" and data[5] == 2:
         return "card"
     if path.suffix.lower() in (".txt", ".owa"):
-        return "onto_card"                 # a note or a song for the memory card's Files box (decision 63)
+        return "onto_card"                 # a note or a song for the memory card's Files box (decision 66)
     if is_system_rom(data):
         return "sysrom"
     if 0 < len(data) <= 0x8000:
@@ -348,7 +350,7 @@ class Machine:
                 self.frames_left_in_second = FRAMES_PER_SECOND
                 self.board.rtc_tick()
 
-    # ---- the memory card while the machine runs (the window's Card menu, decision 63)
+    # ---- the memory card while the machine runs (the window's Card menu, decision 66)
     def has_card(self) -> bool:
         """True when the memory card is in the side slot (Pocket 85 with a cart: the cart is there)."""
         return bool(self.card_path) and self.board is not None and (self.device == "station" or not self.cart_path)
@@ -481,6 +483,7 @@ class App:
                        command=lambda k=key: self.clear(k)).grid(row=r, column=3, padx=2)
             if key == "card":
                 ttk.Button(on, text="New...", command=self.new_card).grid(row=r, column=4, padx=2)
+                ttk.Button(on, text="Add a song...", command=self.choose_song).grid(row=r, column=5, padx=2)
         ttk.Button(on, text="Power on", command=self.power_on).grid(row=len(rows), column=0, columnspan=4, pady=(8, 0), sticky="ew")
 
         prog = ttk.LabelFrame(f, text="Run a program straight on the chip (no OS, the old test board)", padding=8)
@@ -532,7 +535,8 @@ class App:
         for k in self.lbl:
             self.lbl[k].configure(text=self._show(k))
         if self.device.get() == "pocket" and self.cart.get():
-            self.msg.configure(text="Pocket 85 has one slot: the cart goes in it, so no memory card this time.")
+            self.msg.configure(text="Pocket 85 has one slot: the cart goes in it, so no memory card this time.",
+                               foreground="#a00")
         else:
             self.msg.configure(text="")
 
@@ -567,15 +571,45 @@ class App:
         if p:
             self.open_file(Path(p), start=True)
 
+    def choose_song(self) -> None:
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(title="A song for Listen (.owa, or OWA song text)",
+                                       filetypes=[("Song", "*.owa *.txt"), ("All files", "*.*")])
+        if p:
+            self.add_song(Path(p))
+
+    def add_song(self, path: Path) -> bool:
+        """Puts a song on the memory card in the Card row, where Listen finds it.  True if it went on."""
+        ok = False
+        try:
+            card_path = Path(self.card.get()) if self.card.get() else None
+            if card_path is None or not card_path.is_file():
+                raise CF.CardError("there is no memory card yet: power on with one and make a profile first")
+            data = CF.song_bytes(path)
+            img = card_path.read_bytes()
+            img = grow_card(img) or img
+            card_path.write_bytes(CF.add_song(img, data))
+            text, color, ok = (f"{CF.song_name(data)} is on your memory card ({card_path.name}). "
+                               "Power on and open Listen to play it."), "#060", True
+        except (CF.CardError, OSError) as exc:
+            text, color = f"Could not add {Path(path).name}: {exc}", "#a00"
+        self.msg.configure(text=text, foreground=color)
+        return ok
+
     def open_file(self, path: Path, start: bool = False) -> None:
         """A file dropped on the .exe or picked: put it where it belongs."""
+        running = self.game is not None and self.game.m.has_card()
+        if CF.is_song_file(path) and not running:   # the card file; a running machine's card goes by put_on_card
+            self.add_song(path)
+            return
         kind = classify(path)
         if kind == "program":
             if start:
                 self.run_program(path)
             return
         if kind == "unknown":
-            self.msg.configure(text=f"{path.name}: not an OQ 85 file I know (.owp, .owc, .img, .bin, .txt, .owa).")
+            self.msg.configure(text=f"{path.name}: not an OQ 85 file I know (.owp, .owc, .img, .bin, .txt, .owa).",
+                               foreground="#a00")
             return
         if kind == "onto_card":
             self.put_on_card([path])
@@ -586,7 +620,7 @@ class App:
         if start and kind in ("cart", "owl", "sysrom"):
             self.power_on()
 
-    # ---- memory cards (decision 63): new blank cards, files from the PC onto the card, notes back out
+    # ---- memory cards (decision 66): new blank cards, files from the PC onto the card, notes back out
     def ask_card_size(self, parent) -> int | None:
         """A small window: 64, 128 or 256 KB.  The size picked, or None."""
         tk, ttk = self.tk, self.ttk
@@ -667,7 +701,7 @@ class App:
                         sound=self.sound.get())
             m.map_path = self.map_path()
         except Exception as exc:
-            self.msg.configure(text=f"Could not power on: {exc}")
+            self.msg.configure(text=f"Could not power on: {exc}", foreground="#a00")
             return
         title = DEVICES[self.device.get()] + (f"  ·  {cart.name}" if cart else "")
         self.start_game(m, title)
@@ -688,7 +722,7 @@ class App:
                 raise RuntimeError("a program image is at most 32 KB (it is loaded so it ends at $FFFF)")
             m = Machine("station", program=data, record=self.record.get(), sound=self.sound.get())
         except Exception as exc:
-            self.msg.configure(text=f"Could not start {Path(path).name}: {exc}")
+            self.msg.configure(text=f"Could not start {Path(path).name}: {exc}", foreground="#a00")
             return
         self.start_game(m, f"{Path(path).name}  (at ${program_base(data):04X})")
 
@@ -745,7 +779,7 @@ class Game:
         self.win.focus_force()
         self.win.after(1, self.tick)
 
-    # ---- the Card menu (decision 63)
+    # ---- the Card menu (decision 66)
     def _card_menu(self, tk) -> None:
         bar = tk.Menu(self.win)
         self.cmenu = tk.Menu(bar, tearoff=0)

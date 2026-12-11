@@ -1,7 +1,7 @@
-// OWL page 18: Drives' tools (decision 63), opened from Drives' Start menu; Drives opens again after.  The two that
+// OWL page 18: Drives' tools (decision 66), opened from Drives' Start menu; Drives opens again after.  The two that
 // type a name (rename the file, rename the card) are page 19 (owl/ov/dname.owsc).
 //   command: (tool << 6) | the file's entry for tools 0-2 (file info, rename, copy); 192 + tool for 3-6 (check the
-//   card, erase all its files, rename the card, the card's info).
+//   card, erase all its files, rename the card, the card's info); 255 the card's info alone, then the launcher.
 
 include "../abi/owl.owsc";
 include "../gen/owl_art.owsc";
@@ -13,6 +13,11 @@ fn ov_main() -> u8 in $A000..$BFFF {
     os.screen = S_DRIVES;
     let c: u8 = os.ov_cmd;
     page_frame("Drives");
+    if c == 255 {                        // the card's info alone (the launcher's quick action), then the launcher
+        card_info();
+        mmio_write(PPU_CTRL, 0);
+        return ACT_LAUNCHER;
+    }
     if fs_mount() != 0 {
         if c >= 192 {
             card_tool(c - 192, 255);
