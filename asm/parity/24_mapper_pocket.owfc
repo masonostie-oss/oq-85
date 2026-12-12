@@ -1,6 +1,6 @@
-; Platform Contract board, Pocket (W6): no top slot, so source 2 reads $FF, takes no writes, and STATUS bits 2, 3 and
+; Platform Contract board, a board with no top slot (the old one-slot Pocket of W6; decision 67 gave Pocket 85 two slots), so source 2 reads $FF, takes no writes, and STATUS bits 2, 3 and
 ; 5 read 0 even though the top lines wiggle; the side card's changed bit and the battery-low bit still work.
-; PARITY cycles=60000 board=pocket pins=0D ev=20000:0C,30000:1D
+; PARITY cycles=60000 board=pocket1 pins=0D ev=20000:0C,30000:1D
 .include "../oq85_mmio.inc"
 .org $C000
 boot:
