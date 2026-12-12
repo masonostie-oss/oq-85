@@ -337,7 +337,7 @@ def test_card_routines():
     r = call(9, r4=3, r5=0x82, r0=0, r1=85)
     check("diary_log: 1; the event (verb, app, item, month, day, hour, minute) at the head, head and count move on",
           r == 1 and bytes(img[B + 0x800:B + 0x808]) == bytes([3, 0x82, 85, 0, 12, 6, 9, 30]) and
-          bytes(img[B + 0x1C:B + 0x1F]) == bytes([1, 1, 0]), bytes(img[B + 0x800:B + 0x808]).hex())
+          bytes(img[B + 0x1C:B + 0x1F]) == bytes([1, 2, 0]), bytes(img[B + 0x800:B + 0x808]).hex())
     for _ in range(256):
         call(9, r4=1, r5=0, r0=0, r1=1)
     check("the diary is a ring: after 257 events the head is back at 1 and the count stays 256",

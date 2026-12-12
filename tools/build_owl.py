@@ -62,7 +62,7 @@ FIRST_PAGE = 2
 OWL_BANKS = 13                  # decision 51: OWL and its apps; banks 13-15 are PopPol's Quick brain
 OPT = True                      # the peephole pass (lang/owsc_opt.py): same behaviour, smaller pages
 BANKS = 16
-VERSION = (1, 1, 0)
+VERSION = (1, 2, 0)
 FIXED = ("bi", "os", "ctx", "rq", "buf", "buf2", "place", "ov_ret", "zsave", "oam", "numbuf", "ck", "dhead", "ev", "mu", "idle", "gs", "gs_box", "gs_new", "gs_back")
 
 

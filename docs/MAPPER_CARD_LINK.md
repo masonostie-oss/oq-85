@@ -31,7 +31,8 @@ program runs unchanged on the board. Try it: `python3 tools/parity.py <rom> --bo
 - **Unlock:** `$5A` to UNLOCK arms; any other mapper register write disarms. A CTRL write while not armed can clear
   write-enable bits but not set them. SHADOW needs no unlock. UNLOCK reads `$5A` while armed, else `$00`.
 - **Reset:** both slots board ROM, base 0, PAGE_A 0, PAGE_B 1, CTRL 0, not armed, changed bits 0. Reserved register
-  bits (SRC 7:2, CTRL 7:3) and reserved registers read 0.
+  bits (SRC 7:2, CTRL 7:3) and reserved registers read 0.  `$FFEA` KEY_STATUS and `$FFEB` KEY_DATA (decision 67) carry
+  a keyboard's typed text: see `docs/PLATFORM_CONTRACT.md` section 4.
 - **Card detect:** a change of a present line after reset sets STATUS bit 4 or 5 (insert or remove); power-on does
   not. A set and a clear in the same clock: the set wins.
 - **Addresses:** (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, the missing top slot of a Pocket and

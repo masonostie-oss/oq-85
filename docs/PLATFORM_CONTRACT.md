@@ -11,12 +11,13 @@ not: they grow by **adding**, never by moving or changing what has shipped.
 ## 1. The two machines
 | | Station 85 | Pocket 85 |
 |---|---|---|
-| Side slot | a game or a drive (memory card), at most 512 KB; your profile is on the drive here | one slot: a memory card or a game card |
-| Top slot | a game or a drive, at most 1 MB (decision 64) | none (reads `$FF`, STATUS bit 2 is 0) |
+| Side slot | a game or a drive (memory card), at most 512 KB; your profile is on the drive here | the same, a mini card slot (decision 67) |
+| Top slot | the main cart slot: a game or a drive, at most 1 MB (decision 64) | the same (decision 67: "then they both match technically") |
 | Board ROM | 256 KB, OWL 85 | the same |
 | Device RAM | 32 KB, battery backed | the same |
 | Clock chip | MC146818 style, battery RAM holds the device settings | the same |
 | Link port | host (master) | device (slave), e.g. a Pocket used as a controller |
+| Controllers | two OQ 85 controller ports; on board Rev A also two USB ports (a USB keyboard, USB gamepads) | the built-in pad |
 
 The test boards that every tool uses are `tools/oq85_boards.py` (`station`, `pocket`).
 
@@ -63,9 +64,11 @@ keeps `$3A00-$3FFF` free for the song that plays behind it (decision 54).
 | `$FFE7` | UNLOCK | write `$5A` just before a CTRL write that sets a write-enable bit; reads `$5A` while armed |
 | `$FFE8` | STATUS | [0] side present [1] side write-protect [2] top present [3] top write-protect [4] side changed [5] top changed (write 1 to clear) [6] device RAM battery low |
 | `$FFE9` | MAP_ID | `$01` |
+| `$FFEA` | KEY_STATUS | [0] a typed key is waiting [1] a keyboard is plugged in; write 1 to bit 0: the waiting key is taken and the next one shows (decision 67) |
+| `$FFEB` | KEY_DATA | the waiting key, 0 when none: ASCII `$20-$7E`, `$08` backspace, `$0D` enter, `$1B` escape, `$7F` delete, `$11-$14` up, down, left, right. The board queues up to 16 keys; more are dropped |
 | `$FFEC/D` | RTC_ADDR, RTC_DATA | the clock chip (section 9) |
 
-Address on a source = (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, the Pocket's missing top slot
+Address on a source = (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, an empty slot
 and any address past a source's end read `$FF` and take no writes. A write reaches a source only with the slot's
 write-enable bit set, a source that is not board ROM, the card present with its write-protect slider off, and a RAM
 byte. Reset: both slots board ROM, base 0, PAGE_A 0, PAGE_B 1, CTRL 0. A PAGE_A write takes effect for the very next
@@ -198,7 +201,22 @@ in the Tray, X removes (asking first), OWL held opens the Tray (in OWL) or leave
 
 **OQ85.exe's keys** (`app/README.md`): arrows or WASD, A/B = Z/X (J/K), Start/Select = Enter (Space)/Shift, L/R =
 Q/E (L/R), X/Y = C/V, OWL = O, Tab fast forward, M sound, **F5 the reset switch**, **F9 "where is it?"** (names the
-OWL function the chip is in and writes `debug.txt`), F12 a picture, Esc stop.
+OWL function the chip is in and writes `debug.txt`), **F11 or Alt+Enter full screen**, F12 a picture, Esc stop.
+
+**Keyboards and gamepads (decision 67).** A keyboard does two things at once, on OQ85.exe and on board Rev A (its two
+USB ports, read by a small USB host chip through the FPGA) alike: each key works as its pad button (the key map
+above; F5 is the reset switch), and the key's character goes into the board's queue (`KEY_STATUS`/`KEY_DATA`,
+section 4), so text can be typed straight into a program. A program that takes typed text reads both and, when a key
+came through `KEY_DATA` in a frame, ignores that frame's new pad presses so a letter does not also act as a button
+(OWL does this in Notebook, names and the on-screen keyboard). Gamepads: on Rev A the first USB gamepad is player 1
+and the second player 2 (`PAD_STATE`/`PAD_STATE2`, `PAD_STATE3`/`PAD_STATE4`), beside the two OQ 85 controller
+ports; on OQ85.exe any XInput pad is player 1 (D-pad or left stick, A B X Y, Start, Back = Select, LB/RB = L/R, a
+trigger or the right stick's click = OWL).
+
+**The system volume (decision 67):** the device setting at clock chip `$11` (0 silent to 7; boot info `$0213`,
+`BI_SET + 3`, kept current by OWL). OWL's sounds and its music use it as `PSG_MASTER` bits 6-4. A program that
+wants to follow it writes `PSG_MASTER = $80 | (volume << 4) | channels`; the error beeps of the system ROM stay
+loud on purpose.
 
 ## 9. The clock chip
 MC146818 style, behind the mapper (`$FFEC` register select, `$FFED` data): 0 seconds, 2 minutes, 4 hours (24 h,
@@ -225,13 +243,11 @@ Files: `asm/link/l2_proto_*.owfc`, `tools/test_link.py` (a parser written from t
 
 ## 12. Not in the contract yet (the gaps at 1.0)
 Each needs code first; this page follows the code.
-1. **Game saves in OWL** (system ROM 0.6 has the calls, section 7): Arcade does not show a game's saves yet, and
-   removing a game leaves them. Files type 3 (save) stays reserved.
-2. **Songs dropped onto OQ85.exe** land on the card so Listen plays them.
-3. **Quick actions** on the launcher's icons: built after 1.0 (Start opens the icon's menu, decision 65); OWL only,
-   nothing for programs.
-4. **Text input** (`TEXT_INPUT_85`), **link play** between two machines and the **input model for link devices**
-   (keyboard, mouse) beyond a controller: the v0 draft listed them; nothing is built.
+1. (Done in OWL 85 1.1, decision 66: Arcade shows and deletes a game's saves. Files type 3 stays reserved.)
+2. (Done, decision 58: songs dropped onto OQ85.exe land on the card.)
+3. (Done, decision 65: quick actions; OWL only, nothing for programs.)
+4. **Link play** between two machines and **link devices** beyond a controller (a mouse): the v0 draft listed them;
+   nothing is built. Typed text no longer goes over the link: it is the board's keyboard registers (decision 67).
 5. **The clipboard** (v0 draft): not built; the Tray is the nearest thing.
 6. **Contract version numbers:** headers carry "lowest contract version" (0 everywhere so far). This page is v1, but
    no field says 1 yet; a program that needs anything above v0 has nothing to check against.
