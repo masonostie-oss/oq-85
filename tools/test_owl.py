@@ -337,7 +337,7 @@ def test_card_routines():
     r = call(9, r4=3, r5=0x82, r0=0, r1=85)
     check("diary_log: 1; the event (verb, app, item, month, day, hour, minute) at the head, head and count move on",
           r == 1 and bytes(img[B + 0x800:B + 0x808]) == bytes([3, 0x82, 85, 0, 12, 6, 9, 30]) and
-          bytes(img[B + 0x1C:B + 0x1F]) == bytes([1, 2, 0]), bytes(img[B + 0x800:B + 0x808]).hex())
+          bytes(img[B + 0x1C:B + 0x1F]) == bytes([1, 1, 0]), bytes(img[B + 0x800:B + 0x808]).hex())
     for _ in range(256):
         call(9, r4=1, r5=0, r0=0, r1=1)
     check("the diary is a ring: after 257 events the head is back at 1 and the count stays 256",
@@ -810,7 +810,7 @@ def test_apps():
     b.until(lambda b: b.page() == PG["noteedit"], 60)
     b.bd.set_keyboard(True)
     b.frames(2)
-    st = b.m[0xFFEA]
+    st = b.m[0xFFEA] & 0x13
     for ch in "Dear OWLx":
         b.bd.key_in(ord(ch))
         b.frames(2)
@@ -822,13 +822,14 @@ def test_apps():
         b.bd.key_in(ord(ch))
         b.frames(2)
     b.frames(60)                                     # the board holds 16 keys; OWL catches up a key a redraw
-    check("a keyboard plugged in (KEY_STATUS bit 1); typing goes into the note without the on-screen keyboard, "
-          "backspace and enter too, and the key queue is empty after", st == 2 and b.has("DEAR OWL") and b.has("2!")
-          and not b.has("SHIFT") and b.m[0xFFEA] == 2, b.screen())
+    check("a keyboard plugged in (KEY_STATUS bit 1), text mode on in the editor (bit 4: letters only type); typing goes "
+          "into the note without the on-screen keyboard, backspace and enter too, and the key queue is empty after",
+          st == 0x12 and b.has("DEAR OWL") and b.has("2!")
+          and not b.has("SHIFT") and b.m[0xFFEA] == 0x12, b.screen())
     b.bd.key_in(0x1B)                                # escape keeps the note, as B does
     ok = b.until(lambda b: b.page() == PG["notebook"], 60)
-    check("escape keeps the note: on the card as typed",
-          ok and b"Dear OWL\n2!" in b.side(), b.screen())
+    check("escape keeps the note: on the card as typed; text mode is off again in the list",
+          ok and b"Dear OWL\n2!" in b.side() and b.m[0xFFEA] == 0x02, b.screen())
 
     # Notebook: a new note typed on the keyboard, kept in the Files box OWL made on a 128 KB card
     b = Box(board(side=profile_card(banks=8)))

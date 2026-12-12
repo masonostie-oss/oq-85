@@ -211,6 +211,14 @@ fn kb_name(row: u8, name: *u8) -> u8 {
         n -= 1;
     }
     kb_open();
+    text_mode(1);
+    let ok: u8 = kb_name_loop(row, name, n);
+    text_mode(0);
+    return ok;
+}
+
+fn kb_name_loop(row: u8, name: *u8, n0: u8) -> u8 {
+    let n: u8 = n0;
     loop {
         fill_row(row, 0);
         fill_row(row + 1, 0);

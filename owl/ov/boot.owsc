@@ -37,7 +37,8 @@ fn start() {
         }
         os.set[ST_VOLUME] = 5;           // a new machine sounds before setup has saved a volume
     }
-    mu.vol = os.set[ST_VOLUME] & 7;      // the system volume: OWL's sounds and the music follow it (decision 67)
+    mu.vol = os.set[ST_VOLUME] & 7;
+    text_mode(0);                        // a keyboard's letters are pad buttons again (a program may have left it on)      // the system volume: OWL's sounds and the music follow it (decision 67)
     os.cursor = 0;
     os.said = 0;
     os.skip_card = 0;

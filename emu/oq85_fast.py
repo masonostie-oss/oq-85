@@ -68,6 +68,9 @@ def _load():
         "oq_board_set_pins": (None, [P, I]),
         "oq_board_key_in": (None, [P, I]),
         "oq_board_set_keyboard": (None, [P, I]),
+        "oq_board_set_mods": (None, [P, I]),
+        "oq_board_reg_write": (None, [P, I, I]),
+        "oq_board_text_mode": (I, [P]),
         "oq_board_buf": (U8P, [P, I, C.POINTER(C.c_int)]),
         "oq_board_reg_read": (I, [P, I]),
         "oq_trace_open": (I, [P, C.c_char_p, I, I]),
@@ -167,9 +170,20 @@ class FastBoard:
     def reg_read(self, a: int) -> int:
         return self._e._lib.oq_board_reg_read(self._e._h, a)
 
+    def reg_write(self, a: int, v: int) -> None:
+        """A CPU write to a mapper register (for tests; the chip's own writes go through the bus)."""
+        self._e._lib.oq_board_reg_write(self._e._h, a, v)
+
     def key_in(self, code: int) -> None:
         """A typed key into the board's queue (KEY_STATUS/KEY_DATA, decision 67)."""
         self._e._lib.oq_board_key_in(self._e._h, code)
+
+    def set_mods(self, shift: bool, ctrl: bool) -> None:
+        self._e._lib.oq_board_set_mods(self._e._h, int(bool(shift)) | (int(bool(ctrl)) << 1))
+
+    @property
+    def text_mode(self) -> int:
+        return self._e._lib.oq_board_text_mode(self._e._h)
 
     def set_keyboard(self, present: bool) -> None:
         self._e._lib.oq_board_set_keyboard(self._e._h, int(bool(present)))

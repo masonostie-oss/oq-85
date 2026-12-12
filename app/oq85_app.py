@@ -97,7 +97,7 @@ KEYS = {
 
 
 # the typing keys that are not characters, as the board's KEY_DATA codes (decision 67)
-TYPED = {"BackSpace": 0x08, "Return": 0x0D, "KP_Enter": 0x0D, "Delete": 0x7F,
+TYPED = {"BackSpace": 0x08, "Tab": 0x09, "Escape": 0x1B, "Return": 0x0D, "KP_Enter": 0x0D, "Delete": 0x7F,
          "Up": 0x11, "Down": 0x12, "Left": 0x13, "Right": 0x14}
 
 
@@ -755,6 +755,7 @@ class Game:
         self.win_scale = self.scale
         self.full = False
         self.pads = gamepad.Pads()
+        self.shift = self.ctrl = False
         self.lines = []
         if getattr(m, "board", None) is not None and hasattr(m.board, "set_keyboard"):
             m.board.set_keyboard(True)           # the computer's keyboard is plugged in (KEY_STATUS bit 1)
@@ -894,8 +895,28 @@ class Game:
         if p:
             self._use_card(p)
 
+    def _mods(self, k: str, down: bool) -> None:
+        b = getattr(self.m, "board", None)
+        if b is None or not hasattr(b, "set_mods"):
+            return
+        if k.startswith("Shift"):
+            self.shift = down
+        elif k.startswith("Control"):
+            self.ctrl = down
+        else:
+            return
+        b.set_mods(self.shift, self.ctrl)
+
     def on_press(self, ev) -> None:
         k = getattr(ev, "keysym", "")
+        ch = getattr(ev, "char", "")
+        self._mods(k, True)
+        b = getattr(self.m, "board", None)
+        if getattr(b, "text_mode", 0) and (k in ("Escape", "Tab") or k.startswith(("Shift", "Control"))
+                                            or (len(ch) == 1 and 0x20 <= ord(ch) < 0x7F)):
+            # text mode (board rev 16, decision 67): a character key only types; arrows and Enter still press the pad
+            self.type_key(ev)
+            return
         if k == "F5":                       # the reset switch (R is the R shoulder button)
             self.pad.clear()
             self.stopped_note = None
@@ -937,6 +958,7 @@ class Game:
 
     def on_release(self, ev) -> None:
         k = getattr(ev, "keysym", "")
+        self._mods(k, False)
         if k in KEYS:
             self.pad.release(KEYS[k])
 
