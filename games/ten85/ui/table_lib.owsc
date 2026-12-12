@@ -213,12 +213,16 @@ fn ring_slot(k: u8) {
     ring_card(sl_col, sl_row);
 }
 
-// redraw one slot of your mat (seat 0), and the whole mat
+// the seat whose mat is the big one at the bottom (0 unless two people play: the table turns to whoever moves)
+let view: u8 = 0;
+
+// redraw one slot of the big mat (seat `view`), and the whole mat
 fn draw_slot_big(k: u8) {
+    let vk: u8 = (view << 3) + (view << 1) + k;
     slot_pos(k);
-    if fs[k] == 1 {
-        draw_big(sl_col, sl_row, K_FACE, cs[k]);
-    } else if fs[k] == 0 {
+    if fs[vk] == 1 {
+        draw_big(sl_col, sl_row, K_FACE, cs[vk]);
+    } else if fs[vk] == 0 {
         draw_big(sl_col, sl_row, K_BACK, k + 1);
     } else {
         draw_big(sl_col, sl_row, K_EMPTY, 0);
@@ -234,22 +238,27 @@ fn draw_mat_big() {
 }
 
 // the opponents' mini mats sit in one row at screen positions 1, 2, 3 (columns below), row 2.  With four players seat k sits at
-// position k; with three the two bots sit at the left and the right; with two the bot sits in the middle.  scr_np is the number
+// position k (counted from `view`); with three the two bots sit at the left and the right; with two the bot sits in the middle.  scr_np is the number
 // of players at the table (a program that has no setup leaves it at 4).
 let scr_np: u8 = 4;
+// The table turns with `view`: a seat's place counts round the table from the seat shown big.
 fn scr(seat: u8) -> u8 {
-    if seat == 0 {
+    let rs: u8 = seat + scr_np - view;
+    if rs >= scr_np {
+        rs -= scr_np;
+    }
+    if rs == 0 {
         return 0;
     }
     if scr_np == 2 {
         return 2;
     }
     if scr_np == 3 {
-        if seat == 2 {
+        if rs == 2 {
             return 3;
         }
     }
-    return seat;
+    return rs;
 }
 
 // slot k of seat `seat`:

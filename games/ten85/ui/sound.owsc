@@ -20,9 +20,24 @@ const N_C6 = 9;
 data note_lo = [$76, $EC, $FA, $6F, $BB, $52, $F5, $CB, $7D, $DD];
 data note_hi = [7, 5, 4, 4, 3, 3, 2, 2, 2, 1];
 
+// In the build OWL starts, the system volume (Settings, decision 67: 0 silent to 7, a new machine 5) is in the boot info
+// block at $0213; 5 gives the master volume 4 the game was tuned at, 0 turns the master off.
+data snd_vt = [0, 1, 1, 2, 3, 4, 5, 6];
 fn snd_init() {
     if SND != 0 {
-        mmio_write(47, SND_MASTER);
+        if OWL_EXIT != 0 {
+            let sv_v: u8 = peek($0213);
+            if sv_v > 7 {
+                sv_v = 5;
+            }
+            if sv_v == 0 {
+                mmio_write(47, 0);
+            } else {
+                mmio_write(47, $8F + (snd_vt[sv_v] << 4));
+            }
+        } else {
+            mmio_write(47, SND_MASTER);
+        }
     }
 }
 
@@ -36,9 +51,9 @@ fn note(n: u8, env: u8, duty: u8) {
     }
 }
 
-// a card goes down: you get the higher blip, a bot the lower
+// a card goes down: a person (the seat shown big) gets the higher blip, a bot the lower
 fn sfx_place(seat: u8) {
-    if seat == 0 {
+    if seat == view {
         note(N_C6, $C1, 1);
     } else {
         note(N_G5, $B1, 1);

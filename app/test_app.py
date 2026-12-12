@@ -242,6 +242,24 @@ def main():
           gamepad.to_pad(0, lx=5000, ly=-5000) == 0)
     check("no XInput here (not Windows): no pads, nothing pressed", gamepad.Pads().pad() == 0 or sys.platform == "win32")
 
+    class FakeXInput:                            # pads in user slots 0 (A held) and 2 (B held); slots 1 and 3 empty
+        held = {0: gamepad.X_A, 2: gamepad.X_B}
+
+        def XInputGetState(self, i, ref):
+            if i not in self.held:
+                return 1167                      # ERROR_DEVICE_NOT_CONNECTED
+            ref._obj.Gamepad.wButtons = self.held[i]
+            return 0
+    pads = gamepad.Pads()
+    pads.dll = FakeXInput()
+    p1 = pads.pad()
+    check("two controllers: the first connected is player 1, the second player 2 (decision 60's two-pad play)",
+          p1 == E.PAD_BIT_A and pads.second == E.PAD_BIT_B and pads.connected == 2, f"{p1} {pads.second}")
+    m2.frame(0, E.PAD_BIT_B | P2(E.PAD2_BIT_X))
+    check("the window's frame gives player 2's buttons to pad 2 (PAD_STATE3 and PAD_STATE4)",
+          m2.emu.pad_in3 == E.PAD_BIT_B and m2.emu.pad_in4 == E.PAD2_BIT_X and m2.emu.pad_in == 0)
+    m2.frame(0)
+
     # the keyboard registers (decision 67, board rev 16) behave the same in the Python board and the C core
     def kbd(bd, reg_write, mem):
         out = []
