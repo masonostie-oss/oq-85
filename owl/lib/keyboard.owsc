@@ -1,6 +1,7 @@
 // The on-screen keyboard (OWL 85 design, typing): five rows over the bottom of the screen (rows 18-22, a rule on 17).
 // D-pad moves on the keys, A types the key, X is backspace, Y is a space, L and R move the text cursor, Start is done,
-// B closes.  The Shift key switches capitals.  Page-local; needs owl/lib/ui.owsc first.
+// B closes.  The Shift key switches capitals.  A real keyboard (the board's KEY registers, decision 67) types too.
+// Page-local; needs owl/lib/ui.owsc first.
 
 const KB_TOP = 18;
 const KB_COLS = 13;
@@ -9,6 +10,8 @@ const KB_DONE = 1;
 const KB_CLOSE = 2;
 const KB_LEFT = 3;
 const KB_RIGHT = 4;
+const KB_UP = 5;
+const KB_DOWN = 6;
 const KB_BACK = 8;
 const KB_ENTER = 10;
 
@@ -70,10 +73,47 @@ fn kb_open() {
     settle_pad();
 }
 
+// a key from a real keyboard (decision 67) as the on-screen keyboard's codes: a character, KB_BACK (backspace or
+// delete), KB_ENTER, KB_CLOSE (escape), KB_LEFT, KB_RIGHT, KB_UP, KB_DOWN, or KB_NONE
+fn kb_typed() -> u8 {
+    let t: u8 = typed();
+    if t >= ' ' && t < $7F {
+        return t;
+    }
+    if t == $08 || t == $7F {
+        return KB_BACK;
+    }
+    if t == $0D {
+        return KB_ENTER;
+    }
+    if t == $1B {
+        return KB_CLOSE;
+    }
+    if t == K_LEFT {
+        return KB_LEFT;
+    }
+    if t == K_RIGHT {
+        return KB_RIGHT;
+    }
+    if t == K_UP {
+        return KB_UP;
+    }
+    if t == K_DOWN {
+        return KB_DOWN;
+    }
+    return KB_NONE;
+}
+
 // one frame of the keyboard: the key typed (a character, KB_BACK, KB_ENTER) or KB_DONE, KB_CLOSE, KB_LEFT, KB_RIGHT,
-// or KB_NONE
+// KB_UP, KB_DOWN (those two only from a real keyboard), or KB_NONE.  A real keyboard types straight in.
 fn kb_poll() -> u8 {
     wait_vblank();
+    let t: u8 = kb_typed();
+    if t != KB_NONE {
+        pressed();                       // the same key pressed the pad too (the board's key map): not twice
+        pressed2();
+        return t;
+    }
     let k: u8 = pressed();
     let k2: u8 = pressed2();
     if (k | k2) == 0 {
@@ -182,7 +222,7 @@ fn kb_name(row: u8, name: *u8) -> u8 {
         while c == KB_NONE {
             c = kb_poll();
         }
-        if c == KB_DONE && n != 0 {
+        if (c == KB_DONE || c == KB_ENTER) && n != 0 {
             return 1;
         }
         if c == KB_CLOSE {

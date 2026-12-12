@@ -95,7 +95,7 @@ fn button_test() {
 
 // the eight profile colours and the font's grey ramp, any button goes back
 fn colour_bars() {
-    page_frame("System: colour bars");
+    page_frame("System: color bars");
     for r in 4..18 {
         for i in 0..8 {
             for x in 0..6 {
@@ -103,7 +103,7 @@ fn colour_bars() {
             }
         }
     }
-    print(4, 20, "Every bar should be one clean colour.");
+    print(4, 20, "Every bar should be one clean color.");
     back();
 }
 

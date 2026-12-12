@@ -34,8 +34,8 @@ The game window has a **Card** menu, and the start window stays open beside it:
   A new card asks for your name and colour the first time, like a new card in a real OQ 85.
 The start window's **New...** button (beside Memory card) makes a blank card too.
 
-The app remembers what you picked last time. **Station 85** has two slots (memory card on the side, cart on top).
-**Pocket 85** has one: if you choose a cart, it goes in that slot and the memory card stays out.
+The app remembers what you picked last time. **Station 85** and **Pocket 85** have the same two slots: the cart goes
+in the main slot on top, the memory card in the side slot (the Pocket's is a mini card slot; decision 67).
 
 ## Keys
 | Pad | Keyboard |
@@ -46,12 +46,16 @@ The app remembers what you picked last time. **Station 85** has two slots (memor
 | L / R | Q / E (or L / R) |
 | X / Y | C / V |
 | OWL button (hold it in a game to go back to OWL) | O |
+| Full screen (Esc, F11 or Alt+Enter goes back) | F11 or Alt+Enter |
 | Fast forward | Tab |
 | Sound on / off | M |
 | Reset switch | F5 |
 | Where is it? (debug help: names the OWL function it is in, writes `debug.txt`) | F9 |
 | Save a picture | F12 |
 | Stop | Esc, or close the window |
+
+A **game controller** works too (any Xbox-style XInput pad; up to four, all as player 1 for now): D-pad or left stick,
+A, B, X, Y, Start, Back = Select, LB/RB = L/R, and either trigger or a click of the right stick = the OWL button.
 
 ## Where your things go
 `Documents\OQ 85\`: the memory card (`memory_card.owc`, 128 KB; an older 64 KB one grows to 128 KB and keeps everything on it), cart saves (`saves\`), the clock's settings and device RAM

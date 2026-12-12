@@ -49,6 +49,7 @@ typedef struct {
     int src[2], base[2], page[2], we[2];
     int shadow, armed, chg_side, chg_top, rtc_addr;
     int prev_sp, prev_tp;
+    uint8_t keys[16]; int nkeys, kb;             /* typed keys waiting, a keyboard plugged in (decision 67) */
 } Board;
 
 typedef struct {
@@ -175,6 +176,8 @@ static int reg_read(Board *b, int a) {
     case 0x7: return b->armed ? 0x5A : 0x00;
     case 0x8: return board_status(b);
     case 0x9: return 0x01;
+    case 0xA: return (b->nkeys > 0) | (b->kb << 1);
+    case 0xB: return b->nkeys > 0 ? b->keys[0] : 0x00;
     case 0xC: return b->rtc_addr;
     case 0xD: return rtc_read(b, b->rtc_addr);
     }
@@ -252,6 +255,9 @@ static void reg_write(Emu *e, int a, int v) {
     }
     else if (k == 0x7) b->armed = v == 0x5A;
     else if (k == 0x8) { if (v & 0x10) b->chg_side = 0; if (v & 0x20) b->chg_top = 0; }
+    else if (k == 0xA) {
+        if ((v & 1) && b->nkeys > 0) { memmove(b->keys, b->keys + 1, (size_t)(b->nkeys - 1)); b->nkeys--; }
+    }
     else if (k == 0xC) b->rtc_addr = v & 63;
     else if (k == 0xD) b->rtc[b->rtc_addr & 63] = (uint8_t)v;
     if (remap) board_refresh(e); else mirror_regs(e);
@@ -286,7 +292,7 @@ static void board_bus_write(Emu *e, int addr, int v) {
 static void board_reset_regs(Emu *e) {
     Board *b = &e->board;
     b->src[0] = b->src[1] = 0; b->base[0] = b->base[1] = 0; b->page[0] = 0; b->page[1] = 1;
-    b->we[0] = b->we[1] = 0; b->shadow = 0; b->armed = 0; b->chg_side = 0; b->chg_top = 0; b->rtc_addr = 0;
+    b->we[0] = b->we[1] = 0; b->shadow = 0; b->armed = 0; b->chg_side = 0; b->chg_top = 0; b->rtc_addr = 0; b->nkeys = 0;
     present_bits(b, &b->prev_sp, &b->prev_tp);
     board_refresh(e);
 }
@@ -1182,6 +1188,22 @@ API uint8_t *oq_board_buf(Emu *e, int which, int *len) {
     }
     *len = 0;
     return NULL;
+}
+
+API void oq_board_key_in(Emu *e, int code) {
+    Board *b = &e->board;
+    if (!b->on) return;
+    b->kb = 1;
+    if (b->nkeys < 16) b->keys[b->nkeys++] = (uint8_t)code;
+    mirror_regs(e);
+}
+
+API void oq_board_set_keyboard(Emu *e, int on) {
+    Board *b = &e->board;
+    if (!b->on) return;
+    b->kb = on != 0;
+    if (!on) b->nkeys = 0;
+    mirror_regs(e);
 }
 
 API int oq_board_reg_read(Emu *e, int a) { return e->board.on ? reg_read(&e->board, a) : 0; }

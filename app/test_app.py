@@ -69,7 +69,7 @@ def main():
         brom = bytearray(owl or b"") + b"\xFF" * max(0, 0x40000 - len(owl or b""))
         side = B.Card(card.read_bytes(), ram_from=0)
         regs = A.rtc_now(None, now)
-        bd = B.Board(bytes(brom), side, None, has_top=dev == "station", dram_size=0x8000, rtc=B.Rtc(regs))
+        bd = B.Board(bytes(brom), side, None, has_top=True, dram_size=0x8000, rtc=B.Rtc(regs))
         e = E.OQ85Emulator()
         e.pad_in = e.pad_in2 = 0
         e.load_rom(sysrom, 0xC000)
@@ -103,13 +103,13 @@ def main():
           and A.classify(roms["ten85"]) == "program" and A.classify(tmp / "station.owc") == "card")
     for dev in A.DEVICES:
         m = A.Machine(dev, sysrom=sysrom, owl=owl, cart=cart, card=tmp / f"{dev}.owc", now=now, folder=tmp / dev)
-        slot = m.board.top if dev == "station" else m.board.side
+        slot = m.board.top                 # both machines: the cart in the top (main) slot (decision 67)
         check(f"{dev}: cart in its slot with save RAM", slot is not None and slot.ram_from == len(img)
               and len(slot.data) == len(img) + 0x4000)
         slot.data[len(img) + 3] = 0x5A
         m.save_batteries()
         m2 = A.Machine(dev, sysrom=sysrom, owl=owl, cart=cart, card=tmp / f"{dev}.owc", now=now, folder=tmp / dev)
-        slot2 = m2.board.top if dev == "station" else m2.board.side
+        slot2 = m2.board.top
         check(f"{dev}: cart save kept", slot2.data[len(img) + 3] == 0x5A)
 
     # first-run setup on a new memory card: the profile is written to the card and kept after a power-off
@@ -228,6 +228,19 @@ def main():
           4 in pages and m2.card_len == 4 * owp.BANK, f"pages {sorted(pages)}")
     check("new blank cards: 64, 128 and 256 KB, each with one PROFILE box",
           all(len(owcard.new_card(kb)) == kb * 1024 and owcard.new_card(kb)[8] == kb // 16 for kb in (64, 128, 256)))
+
+    # game controllers (decision 67): an XInput pad's state as the OQ 85's pad
+    import gamepad
+    P2 = lambda b: b << 8
+    check("a game controller: A, B, Start, Back = A, B, Start, Select; LB/RB = L/R; X/Y = X/Y; a trigger or the right "
+          "stick's click = OWL; the left stick past a third = the D-pad",
+          gamepad.to_pad(gamepad.X_A | gamepad.X_START) == E.PAD_BIT_A | E.PAD_BIT_START and
+          gamepad.to_pad(gamepad.X_B | gamepad.X_BACK) == E.PAD_BIT_B | E.PAD_BIT_SELECT and
+          gamepad.to_pad(gamepad.X_LB | gamepad.X_Y) == P2(E.PAD2_BIT_L | E.PAD2_BIT_Y) and
+          gamepad.to_pad(0, lt=255) == P2(E.PAD2_BIT_OWL) == gamepad.to_pad(gamepad.X_RTHUMB) and
+          gamepad.to_pad(0, lx=-20000, ly=20000) == E.PAD_BIT_LEFT | E.PAD_BIT_UP and
+          gamepad.to_pad(0, lx=5000, ly=-5000) == 0)
+    check("no XInput here (not Windows): no pads, nothing pressed", gamepad.Pads().pad() == 0 or sys.platform == "win32")
 
     # 4. hashes for the packaged program's self-test
     hashes = A.selftest_hashes(tmp / "selftest")

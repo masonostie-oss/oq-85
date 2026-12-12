@@ -124,10 +124,10 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 2 | `owl/ov/boot.owsc` | logo and chime, mounting the card, the boot decision, the boot count and diary, reopening the place |
 | 3 | `owl/ov/setup.owsc` | first-run setup, device part: PopPol's hello, the buttons, the date and time, the clock style |
 | 4 | `owl/ov/profile.owsc` | the profile part: name (keyboard), colour, PopPol on or off |
-| 5 | `owl/ov/card.owsc` | a blank card (Format) and a damaged header (Repair, Format), or Start without card |
+| 5 | `owl/ov/card.owsc` | a blank card (Format, the first choice when it is empty) and a damaged header (Repair, Format), or Start without card |
 | 6 | `owl/ov/system.owsc` | the System screen: about, the clock, the power-on options, reset settings |
 | 7 | `owl/ov/drives.owsc` | Drives: a tab per slot, by what is in it (decision 64): a drive (size, free space, its files: open, delete, card info) or a game (name, play); command 2 is card info alone |
-| 8 | `owl/ov/settings.owsc` | Settings: this OQ 85, your card (diary), PopPol |
+| 8 | `owl/ov/settings.owsc` | Settings: this OQ 85 (the system volume, set the date and time, logo, chime, clock, cart at power-on; decision 67), your card (diary), PopPol |
 | 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top); command 4 is the launcher's Start menu for an icon (decision 65) |
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |

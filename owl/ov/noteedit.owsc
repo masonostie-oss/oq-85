@@ -230,6 +230,29 @@ fn keep() -> u8 {
 }
 
 // the editor; 254 if the OWL button sent it home
+// a key from either keyboard: the cursor moves, or the text changes
+fn key(c: u8) {
+    if c == KB_LEFT {
+        if cur > 0 {
+            cur -= 1;
+        }
+    } else if c == KB_RIGHT {
+        if cur < tlen {
+            cur += 1;
+        }
+    } else if c == KB_UP {
+        move_v(0);
+    } else if c == KB_DOWN {
+        move_v(1);
+    } else if c == KB_BACK {
+        backspace();
+        draw_text();
+    } else if c == KB_ENTER || c >= ' ' {
+        insert(c);
+        draw_text();
+    }
+}
+
 fn edit() -> u8 {
     cur = tlen;
     top = 0;
@@ -248,24 +271,28 @@ fn edit() -> u8 {
                 kb = 0;
                 ed_frame();
                 settle_pad();
-            } else if c == KB_LEFT {
-                if cur > 0 {
-                    cur -= 1;
-                }
-            } else if c == KB_RIGHT {
-                if cur < tlen {
-                    cur += 1;
-                }
-            } else if c == KB_BACK {
-                backspace();
-                draw_text();
             } else {
-                insert(c);
-                draw_text();
+                key(c);
             }
             continue;
         }
         wait_vblank();
+        let t: u8 = kb_typed();          // a real keyboard types without opening the on-screen one (decision 67)
+        if t == KB_CLOSE {
+            pressed();
+            pressed2();
+            if keep() != 0 {
+                return 0;
+            }
+            ed_frame();
+            continue;
+        }
+        if t != KB_NONE {
+            pressed();                   // the same key pressed the pad too (the board's key map): not twice
+            pressed2();
+            key(t);
+            continue;
+        }
         let k: u8 = pressed();
         let k2: u8 = pressed2();
         if (k2 & P2_OWL) != 0 || (k & P_B) != 0 {

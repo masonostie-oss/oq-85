@@ -1,7 +1,9 @@
 // OWL page 8: Settings, the last launcher icon.  Device settings live in the clock chip's battery RAM (they stay with
 // the machine); the diary and PopPol settings live in the profile on the card (they go where your card goes).
 //   command 1  the list; up and down pick a line, A or left/right change it.  Select: the help line.  B or OWL saves
-//              and goes back.
+//              and goes back.  command 2: the same, back from setting the date and time (the System screen's page).
+// This OQ 85 (decision 67): the system volume (0 off to 7; OWL's sounds and the music follow it, programs find it in
+// the boot info block), Set the date and time..., the logo, the chime, the clock style, a cart at power-on.
 // The PopPol section (decision 40): PopPol on or off, its chirp, how much it talks.  The diary (owl-vision P5): on or
 // paused, and Clear (asks first).
 
@@ -10,7 +12,7 @@ include "../gen/owl_art.owsc";
 include "../gen/owl_cfg.owsc";
 include "../lib/ui.owsc";
 
-const N = 10;
+const N = 12;
 let dev0: u8;
 let prof0: u8;
 let chat0: u8;
@@ -19,12 +21,15 @@ fn ov_main() -> u8 in $A000..$BFFF {
     let k: u8 = 0;
     let sel: u8 = 0;
     os.screen = S_SETTINGS;
-    dev0 = os.set[ST_FLAGS] ^ os.set[ST_CARTBOOT];
+    dev0 = os.set[ST_FLAGS] ^ os.set[ST_CARTBOOT] ^ (os.set[ST_VOLUME] << 4);
     prof0 = os.prof[PF_FLAGS];
     chat0 = os.prof[PF_CHATTY];
     set_key(KEY_SETTINGS);
     if load_place(&place[0] as u16) != 0 && place[0] < N {
         sel = place[0];
+    }
+    if os.ov_cmd == 2 {                  // back from setting the clock
+        sel = 1;
     }
     draw_all();
     settle_pad();
@@ -55,8 +60,18 @@ fn ov_main() -> u8 in $A000..$BFFF {
             }
         }
         if (k & (P_A | P_LEFT | P_RIGHT)) != 0 {
-            change(sel, (k & P_LEFT) != 0);
-            line(sel);
+            if sel == 1 {
+                if (k & P_A) != 0 {      // the clock is set on the System screen's clock page, then back here
+                    save(sel);
+                    mmio_write(PPU_CTRL, 0);
+                    os.ov_arg = PG_SYSTEM;
+                    os.ov_cmd = 3;
+                    return ACT_PAGE;
+                }
+            } else {
+                change(sel, (k & P_LEFT) != 0, (k & P_A) != 0);
+                line(sel);
+            }
         }
         if (k & P_SELECT) != 0 {
             if help("Up and down pick a line, A changes it.") != 0 {
@@ -77,15 +92,15 @@ fn ov_main() -> u8 in $A000..$BFFF {
 fn draw_all() {
     page_frame("Settings");
     print(4, 4, "This OQ 85");
-    print(4, 10, "Your card");
+    print(4, 12, "Your card");
     print(4, 16, "PopPol");
-    hint_bar("{A} Change  {B} Save, back  {Select} Help");
+    hint_bar("{A} Change  {Select} Help  {B} Save, back");
     for i in 0..N {
         line(i);
     }
 }
 
-data rows = [5, 6, 7, 8, 11, 12, 17, 18, 19, 21];
+data rows = [5, 6, 7, 8, 9, 10, 13, 14, 17, 18, 19, 21];
 
 fn row_of(i: u8) -> u8 {
     return rows[i];
@@ -105,45 +120,62 @@ fn line(i: u8) {
     let p: u8 = os.prof[PF_FLAGS];
     fill_row(r, 0);
     if i == 0 {
+        print(6, r, "Volume");
+        let v: u8 = os.set[ST_VOLUME];
+        for n in 0..7 {
+            let t: u8 = '-' - 32;
+            if n < v {
+                t = 64;                  // the system font's bar tile
+            }
+            put_tile(36 + n, r, t);
+        }
+        if v == 0 {
+            print(44, r, "off");
+        } else {
+            print_num(44, r, v as u16, 1);
+        }
+    } else if i == 1 {
+        print(6, r, "Set the date and time...");
+    } else if i == 2 {
         print(6, r, "Logo at power-on");
         on_off(36, r, (f & 2) == 0);
-    } else if i == 1 {
+    } else if i == 3 {
         print(6, r, "Chime at power-on");
         on_off(36, r, (f & 4) == 0);
-    } else if i == 2 {
+    } else if i == 4 {
         print(6, r, "Clock");
         if (f & 8) != 0 {
             print(36, r, "12-hour");
         } else {
             print(36, r, "24-hour");
         }
-    } else if i == 3 {
+    } else if i == 5 {
         print(6, r, "A cart starts at power-on");
         if (os.set[ST_CARTBOOT] & 1) != 0 {
             print(36, r, "Always");
         } else {
             print(36, r, "Hold A");
         }
-    } else if ctx.ok == 0 && i < 9 {
-        if i == 4 || i == 6 {
+    } else if ctx.ok == 0 && i < 11 {
+        if i == 6 || i == 8 {
             print(6, r, "(needs your memory card)");
         }
-    } else if i == 4 {
+    } else if i == 6 {
         print(6, r, "Diary");
         if (p & 1) != 0 {
             print(36, r, "Paused");
         } else {
             print(36, r, "On");
         }
-    } else if i == 5 {
+    } else if i == 7 {
         print(6, r, "Clear the diary...");
-    } else if i == 6 {
+    } else if i == 8 {
         print(6, r, "PopPol");
         on_off(36, r, (p & 2) == 0);
-    } else if i == 7 {
+    } else if i == 9 {
         print(6, r, "PopPol's chirp");
         on_off(36, r, (p & 4) == 0);
-    } else if i == 8 {
+    } else if i == 10 {
         print(6, r, "PopPol talks");
         let c: u8 = os.prof[PF_CHATTY];
         if c == 0 {
@@ -158,30 +190,48 @@ fn line(i: u8) {
     }
 }
 
-fn change(i: u8, left: u8) {
+// the system volume (decision 67): left and right, A goes up and round; the chirp plays at the new volume
+fn change(i: u8, left: u8, a: u8) {
     if i == 0 {
-        os.set[ST_FLAGS] ^= 2;
-    } else if i == 1 {
-        os.set[ST_FLAGS] ^= 4;
+        let v: u8 = os.set[ST_VOLUME] & 7;
+        if left != 0 {
+            if v > 0 {
+                v -= 1;
+            }
+        } else if v < 7 {
+            v += 1;
+        } else if a != 0 {
+            v = 0;
+        }
+        os.set[ST_VOLUME] = v;
+        mu.vol = v;
+        if mu.on != 0 {
+            mmio_write(PSG_MASTER, $8F | (v << 4));
+        }
+        chirp();
     } else if i == 2 {
-        os.set[ST_FLAGS] ^= 8;
+        os.set[ST_FLAGS] ^= 2;
     } else if i == 3 {
+        os.set[ST_FLAGS] ^= 4;
+    } else if i == 4 {
+        os.set[ST_FLAGS] ^= 8;
+    } else if i == 5 {
         os.set[ST_CARTBOOT] ^= 1;
-    } else if i == 9 {
+    } else if i == 11 {
         about();
     } else if ctx.ok == 0 {
         return;
-    } else if i == 4 {
+    } else if i == 6 {
         os.prof[PF_FLAGS] ^= 1;
         ctx_flags();
-    } else if i == 5 {
+    } else if i == 7 {
         clear_diary();
-    } else if i == 6 {
+    } else if i == 8 {
         os.prof[PF_FLAGS] ^= 2;
         os.pp_on = (os.prof[PF_FLAGS] & 2) == 0;
-    } else if i == 7 {
+    } else if i == 9 {
         os.prof[PF_FLAGS] ^= 4;
-    } else if i == 8 {
+    } else if i == 10 {
         if left != 0 {
             os.prof[PF_CHATTY] += 2;
         } else {
@@ -215,13 +265,13 @@ fn about() {
     print(6, 23, "Ostie Works.  Press A.");
     wait_press(P_A | P_B);
     clear_rows(21, 24);
-    line(9);
+    line(11);
 }
 
 // what changed goes back: the clock chip, the card; the diary notes it; the launcher says so
 fn save(sel: u8) {
     let changed: u8 = 0;
-    if (os.set[ST_FLAGS] ^ os.set[ST_CARTBOOT]) != dev0 {
+    if (os.set[ST_FLAGS] ^ os.set[ST_CARTBOOT] ^ (os.set[ST_VOLUME] << 4)) != dev0 {
         settings_save();
         changed = 1;
     }
