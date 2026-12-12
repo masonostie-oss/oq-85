@@ -6,11 +6,12 @@ include "../gen/owl_art.owsc";
 include "../gen/owl_cfg.owsc";
 include "../lib/ui.owsc";
 
-const N_TOPICS = 10;
+const N_TOPICS = 12;
 
 data topic_t: *u8 = ["save my game?", "leave a game?", "write a note?", "rename or copy a file?",
                      "make room on my card?", "set an alarm?", "play music?", "swap memory cards?",
-                     "fix a card that acts up?", "use the Tray?"];
+                     "fix a card that acts up?", "use the Tray?",
+                     "set the date and time?", "turn the sound down?"];
 data answer_t: *u8 = [
     "A game saves to its cart or to your card.", "Arcade lists a game's saves; Start deletes.",
     "Hold the OWL button for a moment.", "You land back in the launcher.",
@@ -21,7 +22,9 @@ data answer_t: *u8 = [
     "Open Listen and press A on a song.", "It keeps playing while you use OWL.",
     "Go to the launcher, then swap the card.", "OWL sees the new card and sets it up.",
     "In Drives press Start: Check the card.", "OWL checks it each time it starts too.",
-    "Press Y on an app to put it in the Tray.", "Hold the OWL button to see the Tray."];
+    "Press Y on an app to put it in the Tray.", "Hold the OWL button to see the Tray.",
+    "Open Settings: Set the date and time.", "Left/right picks, up/down changes, A sets.",
+    "Open Settings: Volume, left or right.", "Listen's left and right do the same."];
 
 fn ov_main() -> u8 in $A000..$BFFF {
     os.screen = S_TRAY;

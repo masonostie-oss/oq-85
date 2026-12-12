@@ -1,6 +1,7 @@
 // OWL page 6: the System screen (owl/BOOT.md: Start + Select held at power-on; also Utilities in the launcher).
 //   command 1  at power-on: Exit goes on with the boot (ACT_RESTART)
 //   command 2  from the launcher: Exit goes back to it
+//   command 3  from Settings: only the clock page (set the date and time), then Settings again
 // About this OQ 85, the tests (page 10: buttons, colour bars, sound, memory card), the clock, the power-on options,
 // and Reset settings (the device settings are cleared, so first-run setup comes next).  os.notice keeps the menu line
 // while a test runs.
@@ -16,6 +17,14 @@ fn ov_main() -> u8 in $A000..$BFFF {
     let k: u8 = 0;
     os.screen = S_SYSTEM;
     os.notice = 0;
+    if os.ov_cmd == 3 {                  // Settings' "Set the date and time..." (decision 67): the clock page, then back
+        page_frame("Settings: date and time");
+        clock_picker(8);
+        mmio_write(PPU_CTRL, 0);
+        os.ov_arg = PG_SETTINGS;
+        os.ov_cmd = 2;
+        return ACT_PAGE;
+    }
     if sel > 8 {
         sel = 0;
     }
@@ -55,7 +64,7 @@ fn draw_menu() {
     page_frame("System");
     print(8, 5, "About this OQ 85");
     print(8, 6, "Button test");
-    print(8, 7, "Colour bars");
+    print(8, 7, "Color bars");
     print(8, 8, "Sound test");
     print(8, 9, "Memory card check");
     print(8, 10, "Set the clock");

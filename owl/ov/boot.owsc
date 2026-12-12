@@ -35,7 +35,9 @@ fn start() {
         for i in 0..32 {
             os.set[i] = 0;
         }
+        os.set[ST_VOLUME] = 5;           // a new machine sounds before setup has saved a volume
     }
+    mu.vol = os.set[ST_VOLUME] & 7;      // the system volume: OWL's sounds and the music follow it (decision 67)
     os.cursor = 0;
     os.said = 0;
     os.skip_card = 0;
@@ -211,7 +213,11 @@ let chime_i: u8;
 // called once a frame with the frame number; plays the events of that frame
 fn chime_step(cf: u8) {
     while chime[chime_i] == cf {
-        poke($8000 + chime[chime_i + 1], chime[chime_i + 2]);
+        let v: u8 = chime[chime_i + 2];
+        if chime[chime_i + 1] == 47 && v != 0 {
+            v = (v & $8F) | (mu.vol << 4);       // the master volume is the system volume
+        }
+        poke($8000 + chime[chime_i + 1], v);
         chime_i += 3;
     }
 }
@@ -220,6 +226,9 @@ fn logo() {
     let fl: u8 = os.set[ST_FLAGS];
     let skip_ok: u8 = fl & 1;
     let quiet: u8 = fl & 4;
+    if mu.vol == 0 {
+        quiet = 4;
+    }
     let lf: u8 = 0;
     os.screen = S_LOGO;
     os.logo = 0;

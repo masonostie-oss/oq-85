@@ -66,6 +66,8 @@ def _load():
         "oq_board_reset": (None, [P]),
         "oq_board_rtc_tick": (None, [P]),
         "oq_board_set_pins": (None, [P, I]),
+        "oq_board_key_in": (None, [P, I]),
+        "oq_board_set_keyboard": (None, [P, I]),
         "oq_board_buf": (U8P, [P, I, C.POINTER(C.c_int)]),
         "oq_board_reg_read": (I, [P, I]),
         "oq_trace_open": (I, [P, C.c_char_p, I, I]),
@@ -164,6 +166,13 @@ class FastBoard:
 
     def reg_read(self, a: int) -> int:
         return self._e._lib.oq_board_reg_read(self._e._h, a)
+
+    def key_in(self, code: int) -> None:
+        """A typed key into the board's queue (KEY_STATUS/KEY_DATA, decision 67)."""
+        self._e._lib.oq_board_key_in(self._e._h, code)
+
+    def set_keyboard(self, present: bool) -> None:
+        self._e._lib.oq_board_set_keyboard(self._e._h, int(bool(present)))
 
 
 class _Psg:

@@ -171,7 +171,11 @@ fn list_files(col: u8) {
     if nfiles > ROWS {
         nfiles = ROWS;
     }
-    hint_bar("{A} Open  {X} Delete  {L}{R} Tabs  {B} Back");
+    if tab == 0 && os.card == C_PROFILE {
+        hint_bar("{A} Open  {X} Delete  {Start} Tools  {B} Back");   // the tools are easy to miss otherwise
+    } else {
+        hint_bar("{A} Open  {X} Delete  {L}{R} Tabs  {B} Back");
+    }
 }
 
 // a game in the slot this tab shows

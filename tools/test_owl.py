@@ -537,7 +537,7 @@ def test_setup():
     b.keys("B")
     check("B deletes: OW", b.text(9, 17, 16).startswith("OW_"), b.text(9))
     b.keys("ST")
-    check("Start with a name goes on to the colours", b.has("PICK A COLOUR"))
+    check("Start with a name goes on to the colours", b.has("PICK A COLOR"))
     b.keys("R R A")
     check("then PopPol on or off", b.has("KEEP POPPOL ON"))
     b.keys("A")
@@ -572,7 +572,9 @@ def test_decisions():
 
     b = Box(board(side="blank"))
     b.until(lambda b: b.page() == PG["card"] and b.has("FORMAT THE CARD"), 100)
-    b.keys("A")
+    check("an empty card: Format is the first choice, so A keeps things (decision 67)",
+          b.has("THIS MEMORY CARD IS NEW AND EMPTY") and b.text(12, 6, 1) == ">", b.text(12))
+    b.keys("D A")
     check("Start without card: the launcher as a guest, saying nothing is kept; the blank card left blank",
           b.until(lambda b: b.in_launcher(), 120) and b.has("NOTHING WILL BE KEPT") and b.text(1, 0, 20) ==
           " OWL  GUEST - CARD N" and not any(b.side()[:64]))
@@ -612,9 +614,9 @@ def test_decisions():
     check("A held with a cart: it starts at once, no logo (the top cart's marks)", b.ow(0) in (D_CART_NOW, D_BACK) and
           b.ow(5) == 0 and b.ow(4) == 3 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
 
-    b = Box(board("pocket", side="cart"))
+    b = Box(board("pocket", side="cart", pins=0x01))
     b.until(lambda b: b.ow(1) == 0xA5, 100)
-    check("a Pocket with only a game in its slot: started after the logo", b.ow(1) == 0xA5 and b.ow(4) == 2)
+    check("a Pocket with a game in its side slot and its main slot empty: started after the logo", b.ow(1) == 0xA5 and b.ow(4) == 2)
 
 
 # ---------------------------------------------------------------- 5. the launcher and its pages
@@ -676,12 +678,27 @@ def test_launcher():
     b.keys("B")
     check("any other button puts it away", not b.has("UP AND DOWN PICK A LINE") and b.sprite(4)[0] >= 240 and
           b.page() == PG["settings"])
-    b.keys("D D A D D A")
+    check("Settings' first lines (decision 67): Volume (5, a bar of five) and Set the date and time",
+          "VOLUME" in b.text(5) and "5" in b.text(5, 44, 3)
+          and b.has("SET THE DATE AND TIME") and b.text(24).endswith("[B] SAVE, BACK"), b.text(5) + b.text(24))
+    b.keys("R R L")
+    check("right and left change the system volume at once: the music's volume follows (6)",
+          b.m[0x0320 + 3] == 6 and b.m[0x03F1] == 6 and "6" in b.text(5, 44, 3), b.text(5))
+    b.keys("D A")
+    check("Set the date and time opens the clock page (Settings saved first)",
+          b.until(lambda b: b.page() == PG["system"] and b.has("SETTINGS: DATE AND TIME"), 100)
+          and b.has("UP/DOWN: CHANGE") and b.rtc()[0x11] == 6, b.screen())
+    b.keys("A")
+    check("A sets the clock and goes back to Settings, the cursor on the same line",
+          b.until(lambda b: b.page() == PG["settings"] and b.has("LOGO AT POWER-ON"), 100))
+    b.keys("D D D A D D A")
     b.keys("B")
     s = b.rtc()[0x0E:0x2E]
-    check("changing the clock style and pausing the diary: the clock chip (checksum good) and the card keep them",
+    check("changing the clock style and pausing the diary: the clock chip (checksum good) and the card keep them; "
+          "the volume is in the boot info block for programs",
           b.until(lambda b: b.in_launcher(), 60) and s[2] & 8 and struct.unpack_from("<H", s, 30)[0] ==
-          owp.fletcher16(s, 0, 30) and b.prof(5)[0] & 1 and b.has("SETTINGS SAVED"))
+          owp.fletcher16(s, 0, 30) and b.prof(5)[0] & 1 and b.has("SETTINGS SAVED") and s[3] == 6
+          and b.m[0x0213] == 6, s.hex())
     b.keys("L A")
     check("Cart plays the game cart that is in (the top cart); it returns and OWL opens the launcher again",
           b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100) and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
@@ -736,7 +753,7 @@ def test_launcher():
     check("B held at power-on: the launcher, not the place (the cursor on Cart, the cart's icon)",
           b3.in_launcher() and b3.ow(2) == 6 and b3.page() == PG["boot"])
 
-    b = Box(board("pocket", side=profile_card()))
+    b = Box(board("pocket", side=profile_card(), pins=0x01))
     check("Pocket, memory card, no cart: launcher, cursor on Drives, Start is the menu",
           b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and b.text(24).endswith("[START] MENU"))
     # the quick actions (decision 65): Start opens a menu for the icon under the cursor
@@ -784,6 +801,35 @@ def test_launcher():
 
 # ---------------------------------------------------------------- 6. the apps
 def test_apps():
+    # a real keyboard (board Rev A's KEY registers, decision 67): typed text goes straight into a note
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L A")
+    b.until(lambda b: b.page() == PG["notebook"] and b.has("+ NEW NOTE"), 60)
+    b.keys("A")
+    b.until(lambda b: b.page() == PG["noteedit"], 60)
+    b.bd.set_keyboard(True)
+    b.frames(2)
+    st = b.m[0xFFEA]
+    for ch in "Dear OWLx":
+        b.bd.key_in(ord(ch))
+        b.frames(2)
+    b.bd.key_in(0x08)                                # backspace takes the x
+    b.frames(2)
+    b.bd.key_in(0x0D)
+    b.frames(2)
+    for ch in "2!":
+        b.bd.key_in(ord(ch))
+        b.frames(2)
+    b.frames(60)                                     # the board holds 16 keys; OWL catches up a key a redraw
+    check("a keyboard plugged in (KEY_STATUS bit 1); typing goes into the note without the on-screen keyboard, "
+          "backspace and enter too, and the key queue is empty after", st == 2 and b.has("DEAR OWL") and b.has("2!")
+          and not b.has("SHIFT") and b.m[0xFFEA] == 2, b.screen())
+    b.bd.key_in(0x1B)                                # escape keeps the note, as B does
+    ok = b.until(lambda b: b.page() == PG["notebook"], 60)
+    check("escape keeps the note: on the card as typed",
+          ok and b"Dear OWL\n2!" in b.side(), b.screen())
+
     # Notebook: a new note typed on the keyboard, kept in the Files box OWL made on a 128 KB card
     b = Box(board(side=profile_card(banks=8)))
     b.until(lambda b: b.in_launcher(4), 100)
@@ -932,6 +978,11 @@ def test_apps():
     b.until(lambda b: b.page() == PG["listen"], 60)
     b.keys("X")
     check("X in Listen stops it", b.m[0x3F0] == 0 and b.has("NOTHING"))
+    b.keys("ST")
+    check("Start in Listen opens its menu (decision 67): loop or once", b.has("PLAY ON A LOOP") and b.has("PLAY ONCE"),
+          b.screen())
+    b.keys("D A")
+    check("Play once: the loop is off", b.m[0x3F2] == 0 and b.has("LOOP OFF"), b.text(5))
     b.keys("B")
     b.until(lambda b: b.in_launcher(), 60)
 
@@ -1051,8 +1102,10 @@ def test_apps():
     b.keys("D D D D D A")
     b.until(lambda b: b.page() == PG["howto"], 60)
     b.keys("A")
-    check("Ask, How do I...?: ten questions; A on the first answers how saves work",
-          b.has("HOW DO I USE THE TRAY?") and b.has("A GAME SAVES TO ITS CART"))
+    check("Ask, How do I...?: twelve questions; A on the first answers how saves work",
+          b.has("HOW DO I USE THE TRAY?") and b.has("HOW DO I TURN THE SOUND DOWN?") and b.has("A GAME SAVES TO ITS CART"))
+    b.keys(" ".join(["D"] * 11) + " A")
+    check("the last one: Settings' volume (decision 67)", b.has("OPEN SETTINGS: VOLUME"), b.screen())
     b.keys("B")
     check("B goes back to Ask", b.until(lambda b: b.page() == PG["ask"], 60))
     b.hold_owl(5)

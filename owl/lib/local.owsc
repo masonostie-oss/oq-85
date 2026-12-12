@@ -112,7 +112,9 @@ fn settings_save() {
     os.set[31] = (f >> 8) as u8;
     for i in 0..32 {
         rtc_set($0E + i, os.set[i]);
+        bi.settings[i] = os.set[i];      // a program started later sees them too (the system volume, decision 67)
     }
+    bi.flags |= 2;
     os.set_ok = 1;
 }
 
@@ -275,4 +277,14 @@ fn say(a: *u8, b: *u8) {
     print(6, 11, b);
     hint_bar("{A} OK");
     wait_press(P_A | P_B);
+}
+
+// a key typed on a keyboard (decision 67): its code, taken from the board's queue, or 0 when none is waiting
+fn typed() -> u8 {
+    if (peek(KEY_STATUS) & 1) == 0 {
+        return 0;
+    }
+    let c: u8 = peek(KEY_DATA);
+    poke(KEY_STATUS, 1);
+    return c;
 }

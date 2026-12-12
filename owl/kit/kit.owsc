@@ -684,9 +684,17 @@ fn poppol_at(x: u16, y: u8, blink: u8) {
 }
 
 // PopPol's chirp: one short high note on pulse channel 1 (it fades by itself)
+// At the system volume (mu.vol, decision 67); at volume 0 only the alarm sounds, quietly.
 fn chirp() {
-    if mu.on == 0 {
-        mmio_write(PSG_MASTER, $F7);
+    let v: u8 = mu.vol;
+    if v == 0 {
+        if idle.ring == 0 {
+            return;
+        }
+        v = 2;
+    }
+    if mu.on == 0 || mu.vol == 0 {
+        mmio_write(PSG_MASTER, $87 | (v << 4));
     }
     mmio_write(PSG_P1_ENV, $A2);
     mmio_write(PSG_P1_SWP, 0);

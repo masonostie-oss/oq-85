@@ -227,12 +227,12 @@ def test_good_boot():
 
 # ---------------------------------------------------------------- 3. every other path
 def test_paths():
-    r = Run(board("pocket"))
+    r = Run(board("pocket", pins=0x01))
     good_boot_checks(r, "pocket")
-    check("pocket: flags = cold, board ROM good, side present, no top; top record empty",
+    check("pocket, its main cart slot empty: flags = cold, board ROM good, side present, no top; top record empty",
           r.bi(1) == 0x0D and card(r, 2) == [0] * 8, f"{r.bi(1):02X}")
-    r = Run(board("pocket", side="cart"))
-    check("pocket with only a game cart in its slot: the side record holds the program (kind 3, entry $8100), "
+    r = Run(board("pocket", side="cart", pins=0x01))
+    check("pocket with only a game card in its side slot: the side record holds the program (kind 3, entry $8100), "
           "OWL still starts", card(r, 1)[:4] == [0x07, 3, 0x00, 0x81] and r.m[0x30] == 0x0B, str(card(r, 1)))
     r = Run(board("station", pins=0x04))
     check("no side card: flag clear, side record 0, OWL starts", r.bi(1) == 0x15 and card(r, 1) == [0] * 8 and
@@ -326,11 +326,11 @@ def test_errors():
     check("E4, A pressed: the top cart is launched the contract's way and its code runs (marks $70-$72, its slot B "
           "page read)", r.m[0x70] == 0xC8 and r.m[0x72] == 0x5E and r.m[0x71] == OB.top_cart()[0][0x2000],
           " ".join(f"{x:02X}" for x in r.m[0x70:0x73]))
-    r = Run(board("pocket", brom=brom), cycles=20_000_000)
+    r = Run(board("pocket", brom=brom, pins=0x01), cycles=20_000_000)
     check("E4 on a Pocket with only a memory card: 'NO GAME CART FOUND.', stops after the beeps",
           r.text(11, 2) == "NO GAME CART FOUND." and r.e.halted and beeps_match(r.beeps(), [LONG, SHORT, SHORT]))
-    r = Run(board("pocket", brom=brom, side="cart"), cycles=14_000_000, pad_at=(12_500_000, 0x10))
-    check("E4 on a Pocket with a game cart in its slot: A starts the cart from the side slot",
+    r = Run(board("pocket", brom=brom, side="cart", pins=0x01), cycles=14_000_000, pad_at=(12_500_000, 0x10))
+    check("E4 on a Pocket with a game card in its side slot: A starts the cart from the side slot",
           r.m[0x70] == 0xC8 and r.m[0x72] == 0x5E)
     code = stub_page(".org $8000\n.byte 0\n.org $8100\n    ldi r2, #$C4\n    ldi r3, #$00\n    call p1\n    hlt\n")
     r = Run(board("station", brom=owl_rom(code)), cycles=20_000_000)

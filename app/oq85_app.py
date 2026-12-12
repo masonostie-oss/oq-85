@@ -41,6 +41,7 @@ import owp                # noqa: E402
 import owcard             # noqa: E402
 from oq85_debug import Where  # noqa: E402
 import card_files as CF   # noqa: E402  (songs into the memory card's Files box, decision 58)
+import gamepad            # noqa: E402  (game controllers, decision 67)
 try:
     import oq85_fast as F  # noqa: E402  (the C core; emu/oq85_emu.py stays the reference and the fallback)
 except Exception:          # pragma: no cover
@@ -93,6 +94,11 @@ KEYS = {
     "c": E.PAD2_BIT_X << 8, "C": E.PAD2_BIT_X << 8, "v": E.PAD2_BIT_Y << 8, "V": E.PAD2_BIT_Y << 8,
     "o": E.PAD2_BIT_OWL << 8, "O": E.PAD2_BIT_OWL << 8,
 }
+
+
+# the typing keys that are not characters, as the board's KEY_DATA codes (decision 67)
+TYPED = {"BackSpace": 0x08, "Return": 0x0D, "KP_Enter": 0x0D, "Delete": 0x7F,
+         "Up": 0x11, "Down": 0x12, "Left": 0x13, "Right": 0x14}
 
 
 # ------------------------------------------------------------------------------------------------ files and folders
@@ -290,13 +296,10 @@ class Machine:
             save = sf.read_bytes() if sf and sf.exists() else None
             cart, rom_len, ram_len = cart_card(self.cart_path.read_bytes(), save)
             self.cart_ram = (rom_len, ram_len)
-        if self.device == "station":
-            side, top = card, cart
-        else:                                                           # Pocket 85: one slot, the cart or the card
-            side = cart if cart else card
+        side, top = card, cart          # both machines: the game cart on top, the memory card in the side (decision 67)
         clock = self._clock_file()
         rtc = B.Rtc(rtc_now(clock.read_bytes() if clock.exists() else None, self.now))
-        b = B.Board(bytes(brom), side, top, has_top=self.device == "station", dram_size=DRAM_SIZE, rtc=rtc)
+        b = B.Board(bytes(brom), side, top, has_top=True, dram_size=DRAM_SIZE, rtc=rtc)
         d = self._dram_file()
         if d.exists():
             data = d.read_bytes()[:DRAM_SIZE]
@@ -352,8 +355,8 @@ class Machine:
 
     # ---- the memory card while the machine runs (the window's Card menu, decision 66)
     def has_card(self) -> bool:
-        """True when the memory card is in the side slot (Pocket 85 with a cart: the cart is there)."""
-        return bool(self.card_path) and self.board is not None and (self.device == "station" or not self.cart_path)
+        """True when the memory card is in the side slot (both machines have it, decision 67)."""
+        return bool(self.card_path) and self.board is not None
 
     def card_image(self) -> bytearray:
         return bytearray(self.board.side.data[:self.card_len])
@@ -372,7 +375,7 @@ class Machine:
     def set_card_present(self, present: bool) -> None:
         """The card in or out of the side slot: the slot's present line, as the chip sees it (STATUS, changed bit)."""
         b = self.board
-        top = 4 if self.device == "station" and b.top is not None and b.top.present else 0
+        top = 4 if b.top is not None and b.top.present else 0
         self.card_present = present
         b.set_pins((1 if present else 0) | top)
 
@@ -385,12 +388,12 @@ class Machine:
         self._clock_file().write_bytes(bytes(b.rtc.regs))
         self._dram_file().write_bytes(bytes(b.dram))
         done.append("clock settings and device RAM")
-        card_slot = b.side if (self.device == "station" or not self.cart_path) else None
+        card_slot = b.side
         if self.card_path and card_slot is not None:
             self.card_path.write_bytes(bytes(card_slot.data[:self.card_len or len(card_slot.data)]))
             done.append(f"memory card ({self.card_path.name})")
         rom_len, ram_len = self.cart_ram
-        cart = b.top if self.device == "station" else b.side
+        cart = b.top
         if self.cart_path and ram_len and cart is not None:
             sf = self._save_file()
             sf.parent.mkdir(parents=True, exist_ok=True)
@@ -534,11 +537,7 @@ class App:
     def _refresh(self) -> None:
         for k in self.lbl:
             self.lbl[k].configure(text=self._show(k))
-        if self.device.get() == "pocket" and self.cart.get():
-            self.msg.configure(text="Pocket 85 has one slot: the cart goes in it, so no memory card this time.",
-                               foreground="#a00")
-        else:
-            self.msg.configure(text="")
+        self.msg.configure(text="")
 
     def choose(self, key: str) -> None:
         from tkinter import filedialog
@@ -752,15 +751,23 @@ class Game:
         self.win.resizable(False, False)
         w, h = E.VID_W, E.VID_H
         self.canvas = tk.Canvas(self.win, width=w * self.scale, height=h * self.scale, highlightthickness=0, bg="black")
-        self.canvas.pack()
+        self.canvas.pack(expand=True)
+        self.win_scale = self.scale
+        self.full = False
+        self.pads = gamepad.Pads()
+        self.lines = []
+        if getattr(m, "board", None) is not None and hasattr(m.board, "set_keyboard"):
+            m.board.set_keyboard(True)           # the computer's keyboard is plugged in (KEY_STATUS bit 1)
         self.status = tk.StringVar(value="starting...")
-        tk.Label(self.win, textvariable=self.status, anchor="w", padx=6, font=("Consolas", 9)).pack(fill="x")
+        self.lines.append(tk.Label(self.win, textvariable=self.status, anchor="w", padx=6, font=("Consolas", 9)))
         self.note = tk.StringVar(value="")
-        tk.Label(self.win, textvariable=self.note, anchor="w", padx=6, fg="#060").pack(fill="x")
+        self.lines.append(tk.Label(self.win, textvariable=self.note, anchor="w", padx=6, fg="#060"))
         self._card_menu(tk)
-        tk.Label(self.win, anchor="w", padx=6, fg="#555",
-                 text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E or L/R=L/R  C/V=X/Y  O=OWL  Tab=fast forward  M=mute  F5=reset  F9=where  F12=picture  Esc=stop"
-                 ).pack(fill="x")
+        self.lines.append(tk.Label(self.win, anchor="w", padx=6, fg="#555",
+                 text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E=L/R  C/V=X/Y  O=OWL  Tab=fast  M=mute  "
+                      "F5=reset  F9=where  F11=full screen  F12=picture  Esc=stop  (a game controller works too)"))
+        for lb in self.lines:
+            lb.pack(fill="x")
         self.photo = None
         self.item = self.canvas.create_image(0, 0, anchor="nw")
         self.pad = E.PadLatch(2)
@@ -782,6 +789,7 @@ class Game:
     # ---- the Card menu (decision 66)
     def _card_menu(self, tk) -> None:
         bar = tk.Menu(self.win)
+        self.menubar = bar
         self.cmenu = tk.Menu(bar, tearoff=0)
         bar.add_cascade(label="Card", menu=self.cmenu)
         self.win.configure(menu=bar)
@@ -894,8 +902,13 @@ class Game:
             self.where.recent.clear()
             self.m.reset()
             self.where.rom = self.m.board.rom if self.m.board is not None else None
+        elif k == "F11" or (k == "Return" and (getattr(ev, "state", 0) & 0x20000)):   # F11 or Alt+Enter
+            self.toggle_full()
         elif k == "Escape":
-            self.stop()
+            if self.full:
+                self.toggle_full()
+            else:
+                self.stop()
         elif k == "Tab":
             self.fast = not self.fast
         elif k in ("m", "M"):
@@ -906,6 +919,21 @@ class Game:
             self.debug_report()
         elif k in KEYS:
             self.pad.press(KEYS[k])
+        self.type_key(ev)
+
+    def type_key(self, ev) -> None:
+        """Typed text into the board's keyboard registers (KEY_STATUS/KEY_DATA, decision 67), as a USB keyboard on the
+        real board: the key also works as its pad button (above), and OWL's text boxes take the letter."""
+        b = getattr(self.m, "board", None)
+        if b is None or not hasattr(b, "key_in"):
+            return
+        k = getattr(ev, "keysym", "")
+        ch = getattr(ev, "char", "")
+        code = TYPED.get(k)
+        if code is None and len(ch) == 1 and 0x20 <= ord(ch) < 0x7F:
+            code = ord(ch)
+        if code is not None:
+            b.key_in(code)
 
     def on_release(self, ev) -> None:
         k = getattr(ev, "keysym", "")
@@ -951,8 +979,34 @@ class Game:
         self.photo = img
         self.canvas.itemconfigure(self.item, image=img)
 
+    def toggle_full(self) -> None:
+        """Full screen (decision 67): the picture at the biggest whole scale that fits, centered on black; F11, Alt+Enter
+        or Esc goes back to the window."""
+        self.full = not self.full
+        self.win.resizable(self.full, self.full)
+        self.win.attributes("-fullscreen", self.full)
+        self.win.update_idletasks()
+        w, h = E.VID_W, E.VID_H
+        if self.full:
+            for lb in self.lines:
+                lb.pack_forget()
+            self.win.configure(menu="")
+            sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+            self.scale = max(1, min(sw // w, sh // h))
+            self.canvas.configure(width=sw, height=sh)
+            self.canvas.coords(self.item, (sw - w * self.scale) // 2, (sh - h * self.scale) // 2)
+            self.win.configure(bg="black")
+        else:
+            self.scale = self.win_scale
+            self.canvas.configure(width=w * self.scale, height=h * self.scale)
+            self.canvas.coords(self.item, 0, 0)
+            self.win.configure(menu=self.menubar)
+            for lb in self.lines:
+                lb.pack(fill="x")
+        self.win.focus_force()
+
     def _frame(self) -> None:
-        self.m.frame(self.pad.pad())
+        self.m.frame(self.pad.pad() | self.pads.pad())
         self.pad.frame_done()
         self.count += 1
         e = self.m.emu

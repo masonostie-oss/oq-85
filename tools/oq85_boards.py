@@ -131,7 +131,10 @@ def build(kind: str, image: bytes, base: int, pages: dict[int, bytes] | None = N
                            boxes=[(1, 2, "PROFILE", 1, 0x02, 1), (3, 1, "GAMES", 1, 0x02, 2)],
                            fill=lambda i: (i * 7 + (i >> 8) * 3) & 0xFF)
     top, top_ram = top_cart()
-    has_top = kind == "station"
+    # Station 85 and Pocket 85 have the same two slots (decision 67, Mason: "the pocket should get a main cart slot and
+    # probably a mini side one"): the top slot is the main cart slot, the side slot takes the mini memory card.
+    # has_top=False stays for the old one-slot Pocket's tests only (kind "pocket1").
+    has_top = kind != "pocket1"
     if pins is None:
         pins = 0x05 if has_top else 0x01
     return BoardSpec(brom=brom, side=side, side_ram=0, top=top, top_ram=top_ram, has_top=has_top,

@@ -26,8 +26,8 @@ fn profile_part() {
     guide("This memory card will keep your places,", "your Tray and your diary. What's your name?");
     keyboard();
 
-    step("Setup: your colour");
-    guide("Pick a colour for your profile.", "");
+    step("Setup: your color");
+    guide("Pick a color for your profile.", "");
     let col: u8 = colours();
 
     step("Setup: PopPol");
@@ -129,7 +129,14 @@ fn keyboard() {
         }
         wait_vblank();
         k = pressed();
-        if k == 0 {
+        let t: u8 = typed();             // a real keyboard types the name too (decision 67)
+        if t >= 'a' && t <= 'z' {
+            t -= 32;
+        }
+        if t != 0 {
+            k = 0;                       // the same key pressed the pad too (the board's key map): not twice
+        }
+        if k == 0 && t == 0 {
             continue;
         }
         put_tile(kx, ky, 0);
@@ -173,8 +180,12 @@ fn keyboard() {
         if y == 4 {
             x = (x / 5) * 5;
         }
-        let del: u8 = (k & P_B) != 0;
-        let done: u8 = (k & P_START) != 0;
+        let del: u8 = (k & P_B) != 0 || t == $08 || t == $7F;
+        let done: u8 = (k & P_START) != 0 || t == $0D;
+        if n < 16 && ((t >= 'A' && t <= 'Z') || (t >= '0' && t <= '9') || t == ' ' || t == '-' || t == '.' || t == $27) {
+            name[n] = t;
+            n += 1;
+        }
         if (k & P_A) != 0 {
             if y < 4 && n < 16 {
                 name[n] = keys_t[y * 10 + x];
