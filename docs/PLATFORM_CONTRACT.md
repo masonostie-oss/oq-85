@@ -159,6 +159,10 @@ page or OWSC functions the interrupted code uses. The stub adds about 115 cycles
   **`sys_exit` (entry 11)** once it has been held **20 frames**. `sys_exit` turns the sound off and goes back to OWL
   from anywhere, as if the entry had returned; OWL opens the launcher where it was, no logo. The frozen chip cannot
   stop a program from outside, so this is the program's job; the reset switch is the fallback.
+- **No suspend, so save often (decision 69):** the OWL button leaves the game; it does not pause it, and nothing keeps
+  the game's RAM. Every game saves or checkpoints often enough that leaving loses little: at each natural break (a
+  round, a level, a checkpoint, a menu) and whenever something worth keeping happens, with `game_save` (entry 78) or
+  the cart's own save memory, and offers to carry on from that save next time.
 - Returning from the entry does the same.
 
 **Keeping your place:** `save_place` / `load_place` (entries 7, 8) keep one 32-byte record per program key in the

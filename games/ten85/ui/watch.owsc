@@ -10,6 +10,10 @@ let turn_no: u8 = 0;
 let round_no: u8 = 1;
 let rounds_done: u8 = 0;
 let draw_up: u8 = 0;         // watch mode shows the draw pile as a card back
+fn wait_frame() {
+    wait_vblank();
+}
+
 include "table_view.owsc";    // seats, names, piles, the LAST panel, draw_all (shared with play.owsc)
 
 fn show_turn(who: u8) {
@@ -131,6 +135,7 @@ mmio_write(R_TILE, TILE_HI);
 mmio_write(R_MAP, MAP_HI);
 mmio_write(R_OAM, OAM_HI);
 load_palette();
+names_default();
 clear_sprites();
 s0 = SEED0;
 s1 = SEED1;

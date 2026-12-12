@@ -24,7 +24,7 @@ def check(name, cond):
 
 
 def render(calls, cycles, snd=1, jnote=8, record=True):
-    src = (f"const SND = {snd};\nconst J_NOTE = {jnote};\nfn pause(n: u8) {{\n    let pn: u8 = n;\n    let pv: u8 = 0;\n"
+    src = (f"const SND = {snd};\nconst J_NOTE = {jnote};\nconst OWL_EXIT = 0;\nlet view: u8 = 0;\nfn pause(n: u8) {{\n    let pn: u8 = n;\n    let pv: u8 = 0;\n"
            "    while pn != 0 {\n        mmio_write(1, 2);\n        pv = 0;\n        while pv == 0 {\n            pv = mmio_read(1) & 2;\n        }\n        pn -= 1;\n    }\n}\n"
            + LIB + "\nsnd_init();\n" + calls + "\nwhile 1 {\n    asm { wai };\n}\n")
     rom = owfc.assemble(owsc.compile_owsc(src, base_addr=0xC000, path=ROOT / "games" / "ten85" / "ui" / "x.owsc"), base_addr=0xC000, base_dir=ROOT / "asm")

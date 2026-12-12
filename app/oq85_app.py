@@ -342,10 +342,13 @@ class Machine:
             self.emu.audio_close()
             self.sound = False
 
-    def frame(self, pad: int) -> None:
+    def frame(self, pad: int, pad2: int = 0) -> None:
+        """One frame with pad 1's buttons (and pad 2's: a second controller, decision 60's two-pad play)."""
         e = self.emu
         e.pad_in = pad & 0xFF
         e.pad_in2 = (pad >> 8) & 0xFF
+        e.pad_in3 = pad2 & 0xFF
+        e.pad_in4 = (pad2 >> 8) & 0xFF
         e.run_frame()
         if self.board is not None:
             self.frames_left_in_second -= 1
@@ -1028,7 +1031,8 @@ class Game:
         self.win.focus_force()
 
     def _frame(self) -> None:
-        self.m.frame(self.pad.pad() | self.pads.pad())
+        p1 = self.pads.pad()
+        self.m.frame(self.pad.pad() | p1, self.pads.second)
         self.pad.frame_done()
         self.count += 1
         e = self.m.emu

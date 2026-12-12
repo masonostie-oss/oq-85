@@ -72,12 +72,16 @@ class Pads:
         self.live = [True] * 4          # which user slots to read this frame
         self.count = 0
         self.connected = 0
+        self.second = 0                 # the second connected pad's buttons this frame (player 2, PAD_STATE3/4)
 
     @property
     def available(self) -> bool:
         return self.dll is not None
 
     def pad(self) -> int:
+        """Player 1's buttons: the first connected pad, and any past the second.  The second connected pad is player 2
+        (board Rev A: the first USB gamepad is player 1, the second player 2); read it from .second after this call."""
+        self.second = 0
         if self.dll is None:
             return 0
         self.count += 1
@@ -94,6 +98,10 @@ class Pads:
                 continue
             n += 1
             g = st.Gamepad
-            v |= to_pad(g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY)
+            b = to_pad(g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY)
+            if n == 2:
+                self.second = b
+            else:
+                v |= b
         self.connected = n
         return v

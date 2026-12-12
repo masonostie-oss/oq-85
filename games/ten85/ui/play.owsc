@@ -1,4 +1,5 @@
-// Ten 85 - play mode: you (seat 0, the big mat) against three bots on the table screen.
+// Ten 85 - play mode: you (seat 0, the big mat) against up to three bots, or against people on pad 1 or pad 2 (decision 60:
+// each seat is a bot or a person; with two or more people the table turns so whoever moves has the big mat).
 // Your turn: a gold ring on the piles and on your hidden slots; left/right/up/down move it, A takes that card
 // (draw pile, discard pile, or flip the slot under the ring).  The card in hand is shown on the right and goes to its own slot;
 // a Queen or King asks where (ring on your hidden slots, A places it).  Then the bots play, one placement at a time.
@@ -12,35 +13,15 @@ include "table_lib.owsc";
 let round_no: u8 = 1;
 let rounds_done: u8 = 0;
 let draw_up: u8 = 1;              // the rules: both pile tops are face up
-include "table_view.owsc";
-include "sound.owsc";
 
-const P_UP    = 1;
-const P_DOWN  = 2;
-const P_LEFT  = 4;
-const P_RIGHT = 8;
-const P_A     = 16;
-const P_B     = 32;
-
-let in_wait: u8 = 0;              // 1 while the program waits for a button (the tests watch this)
-let wait_kind: u8 = 0;            // what for: 1 where to take a card from, 2 where a wild goes, 3 round over, 4 title, 5 match over, 6 setup
-let cur_kind: u8 = 0;             // the ring: 0 draw pile, 1 discard pile, 2 a slot of your mat
-let cur_slot: u8 = 0;
-let pad_prev: u8 = 0;
+// ---- the frame wait: every wait in the game goes through it, so the OWL button works everywhere --------------------
+extern fn sys_exit() @ $C060;    // system ROM 0.4, jump table 11: back to OWL (only in the build OWL starts)
 let tick: u8 = 0;                 // frames counted and loop turns counted while waiting: the seed comes from these
 let spin: u8 = 0;
-let pk: u8 = 0;                   // the buttons pressed at the last look (a global: parameters are scarce)
-let starter: u8 = 0;              // the seat that starts the round
-let fw: u8 = 0;                   // the slot state the ring may stop on (hidden, or empty for a wild with no hidden slot)
-let sel: u8 = 0;                  // setup: the row the cursor is on (0 players, 1 to 3 the bots)
-let lvl: u8[4];                   // setup: each bot's level, 0 easy, 1 medium, 2 hard (entry 0 is you and unused)
-data lv_thr = [102, 38, 0];       // the engine's error chance out of 256 for easy, medium, hard
-
-// ---- input ------------------------------------------------------------------------------------
-extern fn sys_exit() @ $C060;    // system ROM 0.4, jump table 11: back to OWL (only in the build OWL starts)
-extern fn score_submit() @ $C268;    // system ROM 0.5 kit entry 76: a score for Arcade (decision 54); the score at $F0-$F1
 let owl_hold: u8 = 0;             // frames the OWL button has been held
 
+// One frame.  The contract (decisions 49 and 69): holding the OWL button 20 frames leaves the game, whatever it is doing
+// (a bot's turn, a beat, a jingle, a wait for a button).  The match was saved when the round began, so little is lost.
 fn wait_frame() {
     mmio_write(1, 2);
     let wf: u8 = 0;
@@ -49,7 +30,7 @@ fn wait_frame() {
         wf = mmio_read(1) & 2;
     }
     tick += 1;
-    if OWL_EXIT != 0 {            // the contract (decision 49): holding the OWL button leaves the game
+    if OWL_EXIT != 0 {
         if (mmio_read(PAD_STATE2) & 1) != 0 {
             owl_hold += 1;
             if owl_hold >= 20 {
@@ -61,16 +42,46 @@ fn wait_frame() {
     }
 }
 
+include "table_view.owsc";
+include "sound.owsc";
+
+const P_UP    = 1;
+const P_DOWN  = 2;
+const P_LEFT  = 4;
+const P_RIGHT = 8;
+const P_A     = 16;
+const P_B     = 32;
+
+let in_wait: u8 = 0;              // 1 while the program waits for a button (the tests watch this)
+let wait_kind: u8 = 0;            // what for: 1 where to take a card from, 2 where a wild goes, 3 round over, 4 title, 5 match over, 6 setup, 7 title with Continue
+let cur_kind: u8 = 0;             // the ring: 0 draw pile, 1 discard pile, 2 a slot of the mover's mat
+let cur_slot: u8 = 0;
+let pad_prev: u8 = 0;
+let pad_reg: u8 = 64;             // the pad the program listens to: 64 pad 1 (PAD_STATE), 66 pad 2 (PAD_STATE3)
+let mb: u8 = 0;                   // the mover's first slot (seat * 10) while a person chooses
+let people: u8 = 1;               // seats played by a person (seat 0 always is)
+let pk: u8 = 0;                   // the buttons pressed at the last look (a global: parameters are scarce)
+let starter: u8 = 0;              // the seat that starts the round
+let fw: u8 = 0;                   // the slot state the ring may stop on (hidden, or empty for a wild with no hidden slot)
+let sel: u8 = 0;                  // setup: the row the cursor is on (0 players, 1 to 3 the bots)
+let lvl: u8[4];                   // setup: what plays each seat: 0 easy, 1 medium, 2 hard (bots), 3 a person on pad 1, 4 on pad 2
+data lv_thr = [102, 38, 0];       // the engine's error chance out of 256 for easy, medium, hard
+const K_PAD1 = 3;
+const K_PAD2 = 4;
+
+// ---- input ------------------------------------------------------------------------------------
+extern fn score_submit() @ $C268;    // system ROM 0.5 kit entry 76: a score for Arcade (decision 54); the score at $F0-$F1
+
 // wait for a button that was not down when the wait began (a button still held from the last choice does not count, and
 // one let go while the screen was busy does not hide the next press); returns the newly pressed bits
 fn wait_press() -> u8 {
     let wp: u8 = 0;
     let wn: u8 = 0;
-    pad_prev = mmio_read(64);
+    pad_prev = mmio_read(pad_reg);
     in_wait = 1;
     while wn == 0 {
         wait_frame();
-        wp = mmio_read(64);
+        wp = mmio_read(pad_reg);
         wn = wp & (pad_prev ^ 255);
         pad_prev = wp;
     }
@@ -91,7 +102,7 @@ fn wait_a() {
 fn find_up(start: u8) -> u8 {
     let fu: u8 = start + 1;
     while fu < 10 {
-        if fs[fu] == fw {
+        if fs[mb + fu] == fw {
             return fu;
         }
         fu += 1;
@@ -103,7 +114,7 @@ fn find_down(start: u8) -> u8 {
     let fd: u8 = start;
     while fd > 0 {
         fd -= 1;
-        if fs[fd] == fw {
+        if fs[mb + fd] == fw {
             return fd;
         }
     }
@@ -136,14 +147,14 @@ fn cursor_vertical() {
     if cur_kind == 2 {
         if (pk & P_UP) != 0 {
             if cur_slot >= 5 {
-                if fs[cur_slot - 5] == fw {
+                if fs[mb + cur_slot - 5] == fw {
                     cur_slot -= 5;
                 }
             }
         }
         if (pk & P_DOWN) != 0 {
             if cur_slot < 5 {
-                if fs[cur_slot + 5] == fw {
+                if fs[mb + cur_slot + 5] == fw {
                     cur_slot += 5;
                 }
             }
@@ -163,7 +174,7 @@ fn draw_hand() {
 fn choose_source() -> u8 {
     let key: u8 = 0;
     let nx: u8 = 0;
-    let fh: u8 = first_slot(0, SL_HID);
+    let fh: u8 = first_slot(mb, SL_HID);
     cur_kind = 0;
     cur_slot = 0;
     fw = SL_HID;
@@ -230,11 +241,11 @@ fn choose_wild() {
     let key: u8 = 0;
     let nx: u8 = 0;
     fw = SL_HID;
-    if first_slot(0, SL_HID) == 10 {
+    if first_slot(mb, SL_HID) == 10 {
         fw = SL_EMP;
     }
     cur_kind = 2;
-    cur_slot = first_slot(0, fw);
+    cur_slot = first_slot(mb, fw);
     if cur_slot == 10 {
         return;
     }
@@ -277,7 +288,7 @@ fn choose_wild() {
 // blinks), then the card it uncovered is held in hand.  A turn ends with the LAST panel held.  The lengths are frames, set by
 // build_ten85.py --pace: H_* for you, B_* for the bots (30% shorter); pace 0 has no waiting at all (the tests).
 fn slot_show(seat: u8, k: u8) {
-    if seat == 0 {
+    if seat == view {
         draw_slot_big(k);
     } else {
         draw_slot_mini(seat, k);
@@ -312,19 +323,29 @@ fn put_down(seat: u8, n: u8, on: u8, off: u8) {
 }
 
 // ---- turns -------------------------------------------------------------------------------------
-// Your turn.  Returns 1 if the round is void (both piles empty).
-fn human_turn() -> u8 {
+// A person's turn (seat `who`, on the pad lvl[who] names).  With two or more people the table first turns to them.
+// Returns 1 if the round is void (both piles empty).
+fn human_turn(who: u8) -> u8 {
     let src: u8 = 0;
     let hd: u8 = 0;
     if turn_prep() != 0 {
         return 1;
     }
-    draw_marker(0);
+    if view != who {
+        view = who;
+        draw_all();
+    }
+    mb = (who << 3) + (who << 1);
+    pad_reg = 64;
+    if lvl[who] == K_PAD2 {
+        pad_reg = 66;
+    }
+    draw_marker(who);
     draw_piles();
     clear_rect(41, 12, 9, 11);
     put_text(41, 12, S_TURN, L_TURN);
     src = choose_source();
-    turn_begin(0, src);
+    turn_begin(who, src);
     flip_pick = NONE;
     if t_slot != NONE {
         draw_slot_big(t_slot);
@@ -336,15 +357,16 @@ fn human_turn() -> u8 {
         if t_focus >= 12 {
             choose_wild();
         }
-        hd = turn_step(0);
+        hd = turn_step(who);
         pick_slot = NONE;
-        put_down(0, H_N, H_ON, H_OFF);
+        put_down(who, H_N, H_ON, H_OFF);
         if hd == 0 {
             draw_hand();
             sfx_flip();
             pause(H_REV);
         }
     }
+    pad_reg = 64;
     draw_piles();
     draw_last();
     pause(H_END);
@@ -396,8 +418,8 @@ fn play_one_round() -> u8 {
             if who >= np {
                 who -= np;
             }
-            if who == 0 {
-                rv = human_turn();
+            if lvl[who] >= K_PAD1 {
+                rv = human_turn(who);
             } else {
                 rv = bot_turn(who);
             }
@@ -424,6 +446,132 @@ fn play_one_round() -> u8 {
     return 1;
 }
 
+// ---- the save on the cart (decisions 60 and 69) -------------------------------------------------------
+// The build OWL starts (SAVES = 1) keeps one 32-byte record in save 0 with the system ROM's game_save / game_load (kit entries
+// 78 and 79): on Ten 85's own save chip (a kind 3 cart, from either slot), or in the profile box for a copy installed on a
+// memory card.  It is written when every round begins (a round-start resume: Continue deals that round again) and when a
+// match ends (the stats).  The OWL button leaves the game, so this is what carries a match over.
+//   0-3 "T85" and version 1   4 players   5-8 what plays each seat (lvl)   9 table colour
+//   10 matches played against bots   11 of them won   12 fewest rounds in a win (0 none)
+//   16 a match is going on   17-20 scores   21 round   22 rounds played   23 the seat that starts it   31 check
+extern fn game_save(slot: u8 at $F0, ram: u16 at $F1, len: u16 at $F3) -> u8 @ $C278;
+extern fn game_load(slot: u8 at $F0, ram: u16 at $F1, len: u16 at $F3) -> u8 @ $C280;
+let sv: u8[32];
+
+fn sv_sum() -> u8 {
+    let ss: u8 = $A5;
+    let si: u8 = 0;
+    while si < 31 {
+        ss = ss + sv[si];
+        si += 1;
+    }
+    return ss;
+}
+
+fn save_now(live: u8) {
+    if SAVES != 0 {
+        let sq: u8 = 0;
+        sv[0] = 84;
+        sv[1] = 56;
+        sv[2] = 53;
+        sv[3] = 1;
+        sv[4] = np;
+        while sq < 4 {
+            sv[5 + sq] = lvl[sq];
+            sv[17 + sq] = scores[sq];
+            sq += 1;
+        }
+        sv[16] = live;
+        sv[21] = round_no;
+        sv[22] = rounds_done;
+        sv[23] = starter;
+        sv[31] = sv_sum();
+        game_save(0, &sv as u16, 32);
+    }
+}
+
+// 1 if save 0 is a good Ten 85 record (a new save chip, or a damaged one, is not; sv then starts empty)
+fn load_save() -> u8 {
+    let lq: u8 = 0;
+    if SAVES != 0 {
+        if game_load(0, &sv as u16, 32) == 1 {
+            if sv[0] == 84 {
+                if sv[1] == 56 {
+                    if sv[3] == 1 {
+                        if sv[31] == sv_sum() {
+                            if sv[4] >= 2 {
+                                if sv[4] <= 4 {
+                                    return 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    while lq < 32 {
+        sv[lq] = 0;
+        lq += 1;
+    }
+    return 0;
+}
+
+// ---- table colors (decision 70): green, then blue, red and purple after 1, 5 and 10 matches won against bots -------------
+data felt_off = [S_GREEN, S_BLUE, S_RED, S_PURPLE];
+data felt_len = [L_GREEN, L_BLUE, L_RED, L_PURPLE];
+
+// how many colors the stats have unlocked (1 to 4)
+fn felts_open() -> u8 {
+    let fo: u8 = 1;
+    while fo < 4 {
+        if sv[11] < felt_w[fo] {
+            return fo;
+        }
+        fo += 1;
+    }
+    return 4;
+}
+
+// the chosen color (sv[9]) on the felt and its shadow; one not unlocked (a damaged save) is green
+fn set_felt() {
+    if sv[9] >= felts_open() {
+        sv[9] = 0;
+    }
+    mmio_write($10, felt_c[sv[9]]);
+    mmio_write($11, felt_s[sv[9]]);
+}
+
+// ---- who plays ------------------------------------------------------------------------------------
+data pn_off = [S_P1, S_P2, S_P3, S_P4];
+// after the players change: the bots' error chances, where the seats sit, how many people, and the names (YOU and BOT n with
+// one person; P1-P4 for the people when there are more)
+fn apply_players() {
+    let ap: u8 = 0;
+    scr_np = np;
+    people = 0;
+    names_default();
+    while ap < np {
+        if lvl[ap] >= K_PAD1 {
+            people += 1;
+            thr[ap] = 0;
+        } else {
+            thr[ap] = lv_thr[lvl[ap]];
+        }
+        ap += 1;
+    }
+    if people > 1 {
+        ap = 0;
+        while ap < np {
+            if lvl[ap] >= K_PAD1 {
+                nm_o[ap] = pn_off[ap];
+                nm_l[ap] = L_P1;
+            }
+            ap += 1;
+        }
+    }
+}
+
 // ---- title, setup and the end of a match ---------------------------------------------------------
 fn title_cards() {
     draw_big(18, 3, K_FACE, 10);
@@ -431,7 +579,10 @@ fn title_cards() {
     draw_big(28, 3, K_FACE, 5);
 }
 
-// one row of the setup screen: row 0 is the number of players, rows 1 to 3 are the bots (shown only while they play)
+data kind_off = [S_EASY, S_MEDIUM, S_HARD, S_PAD1, S_PAD2];
+data kind_len = [L_EASY, L_MEDIUM, L_HARD, L_PAD1, L_PAD2];
+
+// one row of the setup screen: row 0 is the number of players, rows 1 to 3 the other seats (shown only while they play)
 fn setup_row(r: u8) {
     let sr: u8 = 8 + (r << 1);
     clear_rect(15, sr, 24, 1);
@@ -443,32 +594,38 @@ fn setup_row(r: u8) {
             put_text(17, sr, S_PLAYERS, L_PLAYERS);
             put_num(32, sr, np);
         } else {
-            put_text(17, sr, name_off[r], name_len[r]);
-            if lvl[r] == 0 {
-                put_text(32, sr, S_EASY, L_EASY);
-            } else if lvl[r] == 1 {
-                put_text(32, sr, S_MEDIUM, L_MEDIUM);
-            } else {
-                put_text(32, sr, S_HARD, L_HARD);
-            }
+            put_text(17, sr, nm_o[r], nm_l[r]);
+            put_text(32, sr, kind_off[lvl[r]], kind_len[lvl[r]]);
         }
     }
 }
 
-// how many players, and each bot's level; A starts.  Sets np, the bots' error chances and where the opponents sit on the screen
+fn setup_rows() {
+    let sw: u8 = 0;
+    apply_players();
+    while sw < 4 {
+        setup_row(sw);
+        sw += 1;
+    }
+    if felts_open() > 1 {         // row 4, the table color, once a second color is unlocked
+        clear_rect(15, 16, 24, 1);
+        if sel == 4 {
+            put_tile(15, 16, 30);
+        }
+        put_text(17, 16, S_TABLE, L_TABLE);
+        put_text(32, 16, felt_off[sv[9]], felt_len[sv[9]]);
+    }
+}
+
+// how many players, and what plays each other seat (a bot's level, or a person on pad 1 or pad 2); A starts
 fn setup() {
     let sk: u8 = 0;
-    let sq: u8 = 0;
     clear_map();
     put_text(22, 3, S_TITLE, L_TITLE);
     put_text(21, 18, S_START, L_START);
     put_text(18, 20, S_CHANGE, L_CHANGE);
     sel = 0;
-    sq = 0;
-    while sq < 4 {
-        setup_row(sq);
-        sq += 1;
-    }
+    setup_rows();
     wait_kind = 6;
     while 1 {
         sk = wait_press();
@@ -476,14 +633,32 @@ fn setup() {
             break;
         }
         if (sk & P_UP) != 0 {
-            if sel > 0 {
+            if sel == 4 {
+                sel = np - 1;
+            } else if sel > 0 {
                 sel -= 1;
             }
         }
         if (sk & P_DOWN) != 0 {
             if sel + 1 < np {
                 sel += 1;
+            } else if felts_open() > 1 {
+                sel = 4;
             }
+        }
+        if sel == 4 {             // the table color: left / right, shown at once
+            if (sk & P_LEFT) != 0 {
+                if sv[9] > 0 {
+                    sv[9] -= 1;
+                }
+            }
+            if (sk & P_RIGHT) != 0 {
+                if sv[9] + 1 < felts_open() {
+                    sv[9] += 1;
+                }
+            }
+            set_felt();
+            sk = sk & (P_UP + P_DOWN);
         }
         if (sk & P_LEFT) != 0 {
             if sel == 0 {
@@ -499,27 +674,19 @@ fn setup() {
                 if np < 4 {
                     np += 1;
                 }
-            } else if lvl[sel] < 2 {
+            } else if lvl[sel] < K_PAD2 {
                 lvl[sel] += 1;
             }
         }
         if sel >= np {
-            sel = np - 1;
+            if sel != 4 {
+                sel = np - 1;
+            }
         }
-        sq = 0;
-        while sq < 4 {
-            setup_row(sq);
-            sq += 1;
-        }
+        setup_rows();
     }
     wait_kind = 0;
-    scr_np = np;
-    thr[0] = 0;
-    sq = 1;
-    while sq < np {
-        thr[sq] = lv_thr[lvl[sq]];
-        sq += 1;
-    }
+    apply_players();
 }
 
 // a fresh match with the same players: everybody on 0 points, round 1, a new deal
@@ -532,6 +699,7 @@ fn new_match() {
     starter = 0;
     round_no = 1;
     rounds_done = 0;
+    view = 0;
     deal();
     draw_all();
 }
@@ -552,6 +720,58 @@ fn end_choice() {
     new_match();
 }
 
+// the match is over and `leader` won it: the banner, the jingle, Arcade's score and the stats (you against bots only)
+fn match_over(leader: u8) {
+    if people == 1 {
+        if SAVES != 0 {
+            if sv[10] < 99 {
+                sv[10] += 1;
+            }
+        }
+    }
+    if lvl[leader] >= K_PAD1 {
+        if people == 1 {
+            say(S_WIN, L_WIN);
+            if OWL_EXIT != 0 {   // your score in OWL's Arcade: 21 for a win in the fewest rounds (3), one less a round
+                let sc: u8 = 1;
+                if rounds_done < 24 {
+                    sc = 24 - rounds_done;
+                }
+                mem_write($F0, sc);
+                mem_write($F1, 0);
+                score_submit();
+            }
+            if SAVES != 0 {
+                if sv[11] < 99 {
+                    sv[11] += 1;
+                    let nf: u8 = 1;
+                    while nf < 4 {
+                        if sv[11] == felt_w[nf] {
+                            put_text(16, 24, S_NEWT, L_NEWT);   // a new table color: the bottom row, under your mat
+                        }
+                        nf += 1;
+                    }
+                }
+                if sv[12] == 0 {
+                    sv[12] = rounds_done;
+                } else if rounds_done < sv[12] {
+                    sv[12] = rounds_done;
+                }
+            }
+        } else {
+            say(nm_o[leader], nm_l[leader]);
+            put_text(29 + nm_l[leader], 10, S_WINS, L_WINS);
+        }
+        save_now(0);
+        jingle_win();
+    } else {
+        save_now(0);
+        jingle_lose();
+        say(nm_o[leader], nm_l[leader]);
+        put_text(29 + nm_l[leader], 10, S_WINS, L_WINS);
+    }
+}
+
 fn run_match() {
     let rv: u8 = 0;
     let top: u8 = 0;
@@ -559,6 +779,7 @@ fn run_match() {
     let leader: u8 = 0;
     let k: u8 = 0;
     while round_no < 60 {
+        save_now(1);
         rv = play_one_round();
         rounds_done += 1;
         if rv == 0 {
@@ -596,23 +817,7 @@ fn run_match() {
                     k += 1;
                 }
                 if ntop == 1 {
-                    if leader == 0 {
-                        say(S_WIN, L_WIN);
-                        if OWL_EXIT != 0 {   // your score in OWL's Arcade: 21 for a win in the fewest rounds (3), one less a round
-                            let sc: u8 = 1;
-                            if rounds_done < 24 {
-                                sc = 24 - rounds_done;
-                            }
-                            mem_write($F0, sc);
-                            mem_write($F1, 0);
-                            score_submit();
-                        }
-                        jingle_win();
-                    } else {
-                        jingle_lose();
-                        say(name_off[leader], name_len[leader]);
-                        put_text(29 + name_len[leader], 10, S_WINS, L_WINS);
-                    }
+                    match_over(leader);
                     return;
                 }
             }
@@ -627,6 +832,52 @@ fn run_match() {
     }
 }
 
+// the title: three cards, TEN 85, and PRESS A; with a match saved, CONTINUE and NEW MATCH instead (up and down choose).
+// With stats saved, WON n OF m under it.  Returns 1 for Continue.  The seed is how long you take to press A.
+fn title() -> u8 {
+    let tk: u8 = 0;
+    let tc: u8 = 1;
+    title_cards();
+    put_text(22, 10, S_TITLE, L_TITLE);
+    if sv[10] != 0 {
+        let tw: u8 = 25;             // WON n OF m, one space between (n is one or two digits)
+        if sv[11] >= 10 {
+            tw = 26;
+        }
+        put_text(19, 19, S_WON, L_WON);
+        put_num(23, 19, sv[11]);
+        put_text(tw, 19, S_OF, L_OF);
+        put_num(tw + 3, 19, sv[10]);
+    }
+    mmio_write(R_CTRL, $8C);
+    if sv[16] == 0 {
+        put_text(21, 13, S_PRESSA, L_PRESSA);
+        wait_kind = 4;
+        wait_a();
+        wait_kind = 0;
+        return 0;
+    }
+    put_text(21, 13, S_CONT, L_CONT);
+    put_text(21, 15, S_NEWM, L_NEWM);
+    wait_kind = 7;
+    while 1 {
+        clear_rect(19, 13, 1, 3);
+        put_tile(19, 15 - (tc << 1), 30);
+        tk = wait_press();
+        if (tk & P_A) != 0 {
+            break;
+        }
+        if (tk & P_UP) != 0 {
+            tc = 1;
+        }
+        if (tk & P_DOWN) != 0 {
+            tc = 0;
+        }
+    }
+    wait_kind = 0;
+    return tc;
+}
+
 // ---- boot ----------------------------------------------------------------------------------
 mmio_write(R_TILE, TILE_AT);      // TILE_AT (_play_cfg.owsc): $A0, the cart window; $40, RAM, in the OWL build
 mmio_write(R_MAP, MAP_HI);
@@ -634,15 +885,25 @@ mmio_write(R_OAM, OAM_HI);
 load_palette();
 clear_sprites();
 clear_map();
+let cont: u8 = 0;
+let bq: u8 = 0;
+np = NP;
+lvl[0] = K_PAD1;
+lvl[1] = LK1;
+lvl[2] = LK2;
+lvl[3] = LK3;
+if load_save() != 0 {             // the players and the table color chosen last time
+    np = sv[4];
+    while bq < 3 {
+        bq += 1;
+        if sv[5 + bq] <= K_PAD2 {
+            lvl[bq] = sv[5 + bq];
+        }
+    }
+}
+set_felt();
 if TIMED != 0 {
-    // title: the seed is how long you take to press A
-    title_cards();
-    put_text(22, 10, S_TITLE, L_TITLE);
-    put_text(21, 13, S_PRESSA, L_PRESSA);
-    mmio_write(R_CTRL, $8C);
-    wait_kind = 4;
-    wait_a();
-    wait_kind = 0;
+    cont = title();
     mmio_write(R_CTRL, 0);
     s0 = spin;
     s1 = tick;
@@ -656,16 +917,20 @@ if TIMED != 0 {
 }
 rng_seed();
 snd_init();
-np = NP;
-scr_np = NP;
-thr[0] = 0;
-thr[1] = LV1;
-thr[2] = LV2;
-thr[3] = LV3;
-lvl[1] = 0;
-lvl[2] = 1;
-lvl[3] = 2;
-if SETUP != 0 {
+apply_players();
+if cont != 0 {                    // Continue: the saved match, from the start of the round it was in (a new deal)
+    bq = 0;
+    while bq < 4 {
+        scores[bq] = sv[17 + bq];
+        bq += 1;
+    }
+    round_no = sv[21];
+    rounds_done = sv[22];
+    starter = sv[23];
+    if starter >= np {
+        starter = 0;
+    }
+} else if SETUP != 0 {
     mmio_write(R_CTRL, $8C);
     setup();
 }
