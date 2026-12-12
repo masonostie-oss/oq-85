@@ -64,8 +64,8 @@ keeps `$3A00-$3FFF` free for the song that plays behind it (decision 54).
 | `$FFE7` | UNLOCK | write `$5A` just before a CTRL write that sets a write-enable bit; reads `$5A` while armed |
 | `$FFE8` | STATUS | [0] side present [1] side write-protect [2] top present [3] top write-protect [4] side changed [5] top changed (write 1 to clear) [6] device RAM battery low |
 | `$FFE9` | MAP_ID | `$01` |
-| `$FFEA` | KEY_STATUS | [0] a typed key is waiting [1] a keyboard is plugged in; write 1 to bit 0: the waiting key is taken and the next one shows (decision 67) |
-| `$FFEB` | KEY_DATA | the waiting key, 0 when none: ASCII `$20-$7E`, `$08` backspace, `$0D` enter, `$1B` escape, `$7F` delete, `$11-$14` up, down, left, right. The board queues up to 16 keys; more are dropped |
+| `$FFEA` | KEY_STATUS | [0] a typed key is waiting [1] a keyboard is plugged in [2] Shift held [3] Ctrl held [4] **text mode** (read/write: while set, the keyboard's character keys only type and stop acting as pad buttons; arrows, Enter and Esc still do). A write sets bit 4 from the value, and 1 in bit 0 takes the waiting key so the next one shows (decision 67; board Rev A rev 16) |
+| `$FFEB` | KEY_DATA | the waiting key, 0 when none: ASCII `$20-$7E`, `$08` backspace, `$09` tab, `$0D` enter, `$1B` escape, `$7F` delete, `$11-$14` up, down, left, right. The board queues up to 16 keys; more are dropped. Reset clears the queue and text mode |
 | `$FFEC/D` | RTC_ADDR, RTC_DATA | the clock chip (section 9) |
 
 Address on a source = (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, an empty slot
@@ -206,9 +206,10 @@ OWL function the chip is in and writes `debug.txt`), **F11 or Alt+Enter full scr
 **Keyboards and gamepads (decision 67).** A keyboard does two things at once, on OQ85.exe and on board Rev A (its two
 USB ports, read by a small USB host chip through the FPGA) alike: each key works as its pad button (the key map
 above; F5 is the reset switch), and the key's character goes into the board's queue (`KEY_STATUS`/`KEY_DATA`,
-section 4), so text can be typed straight into a program. A program that takes typed text reads both and, when a key
-came through `KEY_DATA` in a frame, ignores that frame's new pad presses so a letter does not also act as a button
-(OWL does this in Notebook, names and the on-screen keyboard). Gamepads: on Rev A the first USB gamepad is player 1
+section 4), so text can be typed straight into a program. A program with a text field open sets **text mode**
+(`KEY_STATUS` bit 4) so letters only type, clears it when the field closes, and, when a key came through `KEY_DATA`
+in a frame, ignores that frame's new pad presses (Enter is also Start). OWL does all three in Notebook, names and
+the on-screen keyboard, and clears text mode at every start. Gamepads: on Rev A the first USB gamepad is player 1
 and the second player 2 (`PAD_STATE`/`PAD_STATE2`, `PAD_STATE3`/`PAD_STATE4`), beside the two OQ 85 controller
 ports; on OQ85.exe any XInput pad is player 1 (D-pad or left stick, A B X Y, Start, Back = Select, LB/RB = L/R, a
 trigger or the right stick's click = OWL).

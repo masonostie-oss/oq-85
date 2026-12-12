@@ -54,6 +54,10 @@ in the main slot on top, the memory card in the side slot (the Pocket's is a min
 | Save a picture | F12 |
 | Stop | Esc, or close the window |
 
+**Typing:** in a text box (Notebook, names) your keyboard types straight in. While a text box is open, the letter
+keys only type (Tab, M and Esc type too, instead of fast forward, mute and stop); the arrows and Enter still work as
+the pad.
+
 A **game controller** works too (any Xbox-style XInput pad; up to four, all as player 1 for now): D-pad or left stick,
 A, B, X, Y, Start, Back = Select, LB/RB = L/R, and either trigger or a click of the right stick = the OWL button.
 

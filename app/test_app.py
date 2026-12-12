@@ -242,6 +242,32 @@ def main():
           gamepad.to_pad(0, lx=5000, ly=-5000) == 0)
     check("no XInput here (not Windows): no pads, nothing pressed", gamepad.Pads().pad() == 0 or sys.platform == "win32")
 
+    # the keyboard registers (decision 67, board rev 16) behave the same in the Python board and the C core
+    def kbd(bd, reg_write, mem):
+        out = []
+        bd.set_keyboard(True)
+        bd.set_mods(True, False)
+        for c in (0x41, 0x09):
+            bd.key_in(c)
+        out.append((mem(0xFFEA), mem(0xFFEB)))
+        reg_write(0xFFEA, 0x11)                      # take a key, text mode on
+        out.append((mem(0xFFEA), mem(0xFFEB)))
+        reg_write(0xFFEA, 0x01)                      # take the last, text mode off
+        bd.set_mods(False, True)
+        out.append((mem(0xFFEA), mem(0xFFEB)))
+        return out
+    pe = E.OQ85Emulator()
+    pb = B.Board(bytes(0x40000), None, None)
+    pb.attach(pe)
+    py = kbd(pb, pb.reg_write, lambda a: pe.mem[a])
+    fast = None
+    if A.fast_available():
+        fe = A.F.FastEmulator()
+        fb = fe.attach_board(B.Board(bytes(0x40000), None, None))
+        fast = kbd(fb, fb.reg_write, lambda a: fe.mem[a])
+    check("keyboard registers: status (waiting, plugged in, Shift, Ctrl, text mode) and the queue, the same in the "
+          "C core", py == [(0x07, 0x41), (0x17, 0x09), (0x0A, 0x00)] and (fast is None or fast == py), f"{py} {fast}")
+
     # 4. hashes for the packaged program's self-test
     hashes = A.selftest_hashes(tmp / "selftest")
     (ROOT / "app" / "roms" / "selftest.json").write_text(json.dumps(hashes, indent=1))

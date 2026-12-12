@@ -36,7 +36,9 @@ fn ov_main() -> u8 in $A000..$BFFF {
     } else {
         fe = 255;
     }
+    text_mode(1);                        // a keyboard's letters only type here (decision 67)
     let a: u8 = edit();
+    text_mode(0);
     for n in 0..4 {
         sprite(n, 0, 240, 0, 0);
     }

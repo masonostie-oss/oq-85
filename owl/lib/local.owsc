@@ -285,6 +285,11 @@ fn typed() -> u8 {
         return 0;
     }
     let c: u8 = peek(KEY_DATA);
-    poke(KEY_STATUS, 1);
+    poke(KEY_STATUS, (peek(KEY_STATUS) & KS_TEXT) | 1);   // take it; text mode stays as it is
     return c;
+}
+
+// text mode on or off (board rev 16): while on, a keyboard's character keys only type, they are not pad buttons
+fn text_mode(on: u8) {
+    poke(KEY_STATUS, on << 4);
 }

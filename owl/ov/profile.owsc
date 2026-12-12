@@ -24,7 +24,9 @@ fn profile_part() {
     }
     step("Setup: your profile");
     guide("This memory card will keep your places,", "your Tray and your diary. What's your name?");
+    text_mode(1);
     keyboard();
+    text_mode(0);
 
     step("Setup: your color");
     guide("Pick a color for your profile.", "");

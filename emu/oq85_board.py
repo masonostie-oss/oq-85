@@ -14,10 +14,12 @@ The mapper is a board chip, not part of the SoC.  It splits the cart window into
                    [4] side changed [5] top changed (4 and 5: write 1 to clear) [6] device RAM battery low
   $FFE9 MAP_ID  RO $01
   $FFEC RTC_ADDR [5:0] clock chip register select     $FFED RTC_DATA  clock chip register
-  $FFEA KEY_STATUS  [0] a key is waiting  [1] a keyboard is plugged in (RO); write 1 to bit 0: the waiting key is
-                    taken (the next one in the queue shows)   (decision 67, board Rev A: a USB keyboard's typed text)
+  $FFEA KEY_STATUS  [0] a key is waiting  [1] a keyboard is plugged in  [2] Shift held  [3] Ctrl held (RO)
+                    [4] text mode (RW: while set, the keyboard's character keys stop acting as pad buttons; arrows,
+                    Enter and Esc still do).  A write sets bit 4 from the value, and 1 in bit 0 takes the waiting key
+                    (the next one in the queue shows).   (decision 67, board Rev A rev 16: a USB keyboard's typed text)
   $FFEB KEY_DATA    RO the waiting key (0 when none): ASCII $20-$7E, $08 backspace, $0D enter, $1B escape, $7F delete,
-                    $11-$14 up, down, left, right.  The board keeps up to 16 keys; more are dropped.
+                    $11-$14 up, down, left, right, $09 tab.  The board keeps up to 16 keys; more are dropped.
   $FFEE-F reserved: read $00, writes ignored
 
 Slot A is $8100-$9FFF and shows bytes $0100-$1FFF of its page (SHADOW: $8100-$81FF shows the page tag, bytes
@@ -150,6 +152,8 @@ class Board:
         self.chg_top = 0
         self.rtc_addr = 0
         self.keys = []                  # typed keys waiting (KEY_DATA shows the first)
+        self.text_mode = 0
+        self.mods = getattr(self, "mods", 0)  # [0] Shift [1] Ctrl held
         self.kb = getattr(self, "kb", False)
         self._prev_present = self._present_bits()
         self.refresh()
@@ -176,7 +180,7 @@ class Board:
         if k == 0x7: return UNLOCK_KEY if self.armed else 0x00
         if k == 0x8: return self.status()
         if k == 0x9: return MAP_ID
-        if k == 0xA: return int(bool(self.keys)) | (int(self.kb) << 1)
+        if k == 0xA: return int(bool(self.keys)) | (int(self.kb) << 1) | ((self.mods & 3) << 2) | (self.text_mode << 4)
         if k == 0xB: return self.keys[0] if self.keys else 0x00
         if k == 0xC: return self.rtc_addr
         if k == 0xD: return self.rtc.read(self.rtc_addr)
@@ -206,6 +210,7 @@ class Board:
             if v & 0x10: self.chg_side = 0
             if v & 0x20: self.chg_top = 0
         elif k == 0xA:
+            self.text_mode = (v >> 4) & 1
             if v & 1 and self.keys:
                 self.keys.pop(0)
         elif k == 0xC:
@@ -236,6 +241,11 @@ class Board:
         self.kb = True
         if len(self.keys) < KEY_QUEUE:
             self.keys.append(code & 0xFF)
+        self._mirror_regs()
+
+    def set_mods(self, shift: bool, ctrl: bool) -> None:
+        """Shift and Ctrl held on the keyboard (KEY_STATUS bits 2 and 3)."""
+        self.mods = int(bool(shift)) | (int(bool(ctrl)) << 1)
         self._mirror_regs()
 
     def set_keyboard(self, present: bool) -> None:

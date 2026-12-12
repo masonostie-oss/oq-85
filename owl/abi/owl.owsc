@@ -187,8 +187,10 @@ const T_ICON = 1;                // an OWL app: app = launcher icon
 const T_PROGRAM = 2;             // a program: app = source, item = first bank
 
 // buttons
-// a USB keyboard's typed text (board Rev A, decision 67): KEY_STATUS [0] a key waiting [1] a keyboard plugged in, write 1
-// takes the key; KEY_DATA the key: ASCII $20-$7E, $08 backspace, $0D enter, $1B escape, $7F delete, $11-$14 arrows
+// a USB keyboard's typed text (board Rev A rev 16, decision 67): KEY_STATUS [0] a key waiting [1] a keyboard plugged in
+// [2] Shift [3] Ctrl held [4] text mode (RW); a write sets bit 4, and 1 in bit 0 takes the key; KEY_DATA the key: ASCII
+// $20-$7E, $08 backspace, $09 tab, $0D enter, $1B escape, $7F delete, $11-$14 arrows
+const KS_TEXT = $10;
 const KEY_STATUS = $FFEA;
 const KEY_DATA = $FFEB;
 const K_UP = $11;
