@@ -67,6 +67,15 @@ fn clear_map() {
 }
 
 // ---- text: str_all holds every string; tile = char - 32 ----------------------------------
+// a 0-ended string (Ten 85 1.1's text: str_all's one-byte offsets are used up)
+fn put_z(col: u8, row: u8, z: *u8) {
+    let zi: u8 = 0;
+    while z[zi] != 0 {
+        put_tile(col + zi, row, z[zi] - 32);
+        zi += 1;
+    }
+}
+
 fn put_text(col: u8, row: u8, off: u8, len: u8) {
     let ti: u8 = 0;
     while ti < len {

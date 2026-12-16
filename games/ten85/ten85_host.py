@@ -12,7 +12,7 @@ from pathlib import Path
 JOKER, JACK, QUEEN, KING = 0, 11, 12, 13
 D, U, E = 0, 1, 2                     # slot state: face-down, face-up, empty (card in hand)
 SRC_DRAW, SRC_DISC, SRC_FLIP = 0, 1, 2
-ERR = {"hard": 0, "medium": 38, "easy": 102}   # error chance = value / 256 per decision
+ERR = {"hard": 0, "medium": 38, "easy": 255}   # error chance = value / 256 per decision; 255 = Easy: it just draws (decision 80)
 WIN_POINTS = 3
 
 class Rng:
@@ -81,6 +81,7 @@ class Game:
     def bot_source(g, p):
         legal = [SRC_DRAW] + ([SRC_DISC] if g.disc else []) + ([SRC_FLIP] if D in g.f[p] else [])
         thr = ERR[g.levels[p]]
+        if thr == 255: return SRC_DRAW          # Easy never looks at the tops: it takes the draw pile (no random draw)
         if thr and g.rng.r8() < thr:
             return legal[g.rng.below(len(legal))]
         vd = g.val(p, g.draw[-1]); vc = g.val(p, g.disc[-1]) if g.disc else -1
