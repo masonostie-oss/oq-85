@@ -5,6 +5,8 @@ const SND = 1;
 const J_NOTE = 8;
 const OWL_EXIT = 0;               // the bare chip: the fixed master volume
 let view: u8 = 0;                 // seat 0 is the person (the higher blip)
+struct Slow { mus_on: u8, mus_i: u8, mus_w: u8 }
+let q: Slow;
 
 fn pause(n: u8) {
     let pn: u8 = n;

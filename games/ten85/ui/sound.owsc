@@ -97,3 +97,35 @@ fn jingle_lose() {
     pause(J_NOTE);
     note(N_C4, $F5, 1);
 }
+
+// ---- the title tune (decision 80): pulse 2, quiet, on a loop while the title or setup shows --------------------------
+// pairs of (note, frames); 254 a rest, 255 back to the start.  Called from the frame wait while q.mus_on is set.
+data song = [6, 9, 8, 9, 9, 18, 8, 9, 6, 9, 5, 18, 4, 9, 5, 9, 6, 9, 7, 9, 6, 18, 5, 18,
+             6, 9, 8, 9, 9, 18, 8, 9, 6, 9, 7, 18, 5, 9, 2, 9, 4, 27, 254, 9, 255];
+fn mus_tick() {
+    if SND != 0 {
+        if q.mus_w > 1 {
+            q.mus_w -= 1;
+            return;
+        }
+        if song[q.mus_i] == 255 {
+            q.mus_i = 0;
+        }
+        let mn: u8 = song[q.mus_i];
+        if mn != 254 {
+            mmio_write(38, $62);
+            mmio_write(39, 0);
+            mmio_write(36, note_lo[mn]);
+            mmio_write(37, $C0 + note_hi[mn]);
+        }
+        q.mus_w = song[q.mus_i + 1];
+        q.mus_i += 2;
+    }
+}
+
+// the tune stops (the note playing fades out by itself)
+fn mus_stop() {
+    q.mus_on = 0;
+    q.mus_i = 0;
+    q.mus_w = 0;
+}

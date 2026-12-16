@@ -211,13 +211,16 @@ def host_script(seed, rs, np=4, seats=None):
                 break
         if not void:
             scores = [s + ((wins >> k) & 1) for k, s in enumerate(scores)]
-            ev.append(dict(kind="roundover", st=snap(g, rnd, scores), last=last[0], keys=[], view=view[0]))
             top = max(scores)
-            if top >= 3 and scores.count(top) == 1:
+            if not (top >= 3 and scores.count(top) == 1):
+                ev.append(dict(kind="roundover", st=snap(g, rnd, scores), last=last[0], keys=[], view=view[0], wins=wins,
+                               np=np))
+            else:                                # the match is over: the round's summary page with the winner on it
                 w = scores.index(top)
-                banner = "YOU WIN" if (w == 0 and people == 1) else names[w] + " WINS"
+                you = w == 0 and people == 1     # a win against bots: the first one of this run opens a table color and
+                banner = "YOU WIN" if you else names[w] + " WINS"     # gets the FIRST WIN trophy
                 end = dict(kind="end", st=snap(g, rnd, scores), last=last[0], banner=banner, view=view[0], names=names,
-                           kinds=kinds)
+                           kinds=kinds, wins=wins, np=np, trophy=0 if you else None, new_table=you)
                 ev.append(end)
                 g.deal()                         # A (a rematch) deals a fresh match with the same random generator running on
                 end["after"] = snap(g, 1, [0] * np)
@@ -295,10 +298,10 @@ def expected_map(x, cur, np=4, names=None):
         return model.play_map(*common, v, ("turn",), ring, **kw)
     if k == "wild":
         return model.play_map(*common, v, ("hand", x["hand"], True), ring, **kw)
-    first, src, won, mover = x["last"]
+    sm = (st["rnd"], names or model.NAMES, st["scores"], st["f"], x["wins"], np)
     if k == "roundover":
-        return model.play_map(*common, mover, ("last", first, src, won), None, "ROUND OVER", True, **kw)
-    return model.play_map(*common, mover, ("last", first, src, won), None, x["banner"], False, end=True, **kw)
+        return model.summary_map(*sm)
+    return model.summary_map(*sm, banner=x["banner"], new_table=x["new_table"], trophy=x["trophy"])
 
 
 def diff_cells(a, b):
@@ -455,7 +458,7 @@ def setup_case():
     pl.press(A)
     check("setup: A starts the game", pl.run_to_wait(400) and pl.var("wait_kind") == 1)
     thr = pl.arr("thr", 4)
-    want = [0] + [(102, 38, 0, 0, 0)[lv[k]] for k in range(1, np_)]
+    want = [0] + [(255, 38, 0, 0, 0)[lv[k]] for k in range(1, np_)]
     check("setup: the bots' error chances follow the chosen levels (a person's seat 0)", thr[:np_] == want, f"{thr[:np_]} want {want}")
     check("setup: the seats a person plays are counted (seat 0 and every pad seat)",
           pl.var("people") == 1 + sum(1 for k in range(1, np_) if lv[k] >= 3), str(pl.var("people")))

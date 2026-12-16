@@ -13,7 +13,7 @@ const SRC_FLIP = 2;
 // card values: 0 joker, 1-10, 11 jack, 12 queen, 13 king (12 and above are wild)
 
 let np: u8 = 2;           // players, 2 to 4
-let thr: u8[4];           // per seat: chance of a random decision out of 256 (hard 0, medium 38, easy 102)
+let thr: u8[4];           // per seat: chance of a random decision out of 256 (hard 0, medium 38); 255 = easy: it just draws
 let fs: u8[40];           // slot state, seat * 10 + slot
 let cs: u8[40];           // card in each slot (NONE while the slot is empty)
 let dr: u8[54];           // draw pile, top = dr[dn - 1]
@@ -180,6 +180,9 @@ fn bot_source(p: u8, base: u8) -> u8 {
         nleg += 1;
     }
     let th: u8 = thr[p];
+    if th == 255 {                // Easy (decision 80): never looks at the tops, takes the draw pile, no random number
+        return SRC_DRAW;
+    }
     if th != 0 {
         if rng_byte() < th {
             let idx: u8 = rng_below(nleg);
