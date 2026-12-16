@@ -22,3 +22,18 @@ struct Idle { frames: u16, ring: u8, rang: u8, navy: u8, tick: u8, chg: u8, _r: 
 let idle: Idle @ $03E5;
 const IDLE_DIM = 10800;          // 3 minutes at 60 frames a second
 
+
+// a USB mouse on the board (decision 82, board Rev A rev 17: MOUSE $FFEE, MOUSE_DATA $FFEF).  The kit's frame wait
+// moves the pointer (sprite 0, in front of every other sprite) and turns the buttons into presses: left A, right B,
+// middle Start.  moved: 1 after the pointer moved (a page that follows the pointer clears it).  OS RAM $02A0-$02AF.
+struct Mouse { on: u8, x: u16, y: u8, col: u8, row: u8, btn: u8, click: u8, moved: u8, _r: u8[7] }
+let ms: Mouse @ $02A0;
+const MOUSE = $FFEE;             // read: [0] left [1] right [2] middle [3] MOUSE_DATA shows dy [4] motion waiting
+                                 // [7] a mouse is plugged in.  write: 1 takes the motion (MOUSE_DATA shows dx), 2 dy
+const MOUSE_DATA = $FFEF;        // the motion taken, signed (-127..127)
+
+// the clipboard (decision 82): text kept in the board's device RAM, bank 0 (battery backed, so it is still there
+// after the power is off): "CLIP", the length (2), then the text from $0010.  OS RAM $02B0-$02B7 holds the header
+// while it is read or written.
+const CLIP_MAX = 8000;
+let clh: u8[8] @ $02B0;

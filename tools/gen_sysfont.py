@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The system ROM font (OWOS 85 boot ROM): 64 glyphs, ASCII $20-$5F (space, punctuation, 0-9, A-Z), 8 x 8, 1 bit per
-pixel, 512 bytes.  Digits and letters are the starter kit's (lang/oq85_kit.owsc, read from there so the two never
+pixel, 512 bytes.  Digits (but 0, which has a center dot) and letters are the starter kit's (lang/oq85_kit.owsc, read from there so the two never
 drift); the punctuation is drawn here.  Lower case maps to upper case in the ROM's text routine.
 
   python3 tools/gen_sysfont.py           writes owl/sysrom/font.inc
@@ -56,7 +56,13 @@ def kit_glyphs() -> list[list[int]]:
     return [rows[i * 8:i * 8 + 8] for i in range(36)]
 
 
+# the zero with a dot in its middle (the bible's font; the kit's 0 and O were the same glyph; decision 67)
+ZERO = [".#####..", "##...##.", "##...##.", "##.#.##.", "##...##.", "##...##.", ".#####..", "........"]
+
+
 def glyph_rows(ch: str, kit: list[list[int]]) -> list[int]:
+    if ch == "0":
+        return [int(r.replace("#", "1").replace(".", "0"), 2) for r in ZERO]
     if "0" <= ch <= "9":
         return kit[ord(ch) - 48]
     if "A" <= ch <= "Z":

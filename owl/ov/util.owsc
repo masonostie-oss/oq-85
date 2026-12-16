@@ -118,6 +118,14 @@ fn run() -> u8 {
     loop {
         wait_vblank();
         seed += 1;
+        if ms.moved != 0 {               // the pointer over a calculator key picks it (decision 82)
+            ms.moved = 0;
+            if tab == 0 && ms.col >= 13 && ms.col < 37 && ms.row >= 12 && ms.row < 22 && ((ms.col - 13) % 6) < 5 {
+                calc_cursor(c_sel, 0);
+                c_sel = (((ms.row - 12) >> 1) << 2) + (ms.col - 13) / 6;
+                calc_cursor(c_sel, 1);
+            }
+        }
         let k: u8 = pressed();
         let k2: u8 = pressed2();
         if (k | k2) == 0 {
@@ -141,6 +149,12 @@ fn run() -> u8 {
                 os.ov_cmd = 1;
                 return ACT_PAGE;
             }
+            draw();
+            settle_pad();
+            continue;
+        }
+        if tab == 0 && (k & P_START) != 0 {
+            calc_clip();
             draw();
             settle_pad();
             continue;
@@ -553,6 +567,32 @@ fn calc_show() {
         put_char(12, 7, 'x');
     } else if c_op != 0 {
         put_char(12, 7, c_op);
+    }
+}
+
+// Start: the clipboard (decision 82).  Copy puts the number shown there; Paste types the clipboard's number in
+// (its digits, one point, a minus at the front; anything else ends it)
+fn calc_clip() {
+    let m: u8 = menu("Copy the number|Paste a number");
+    if m == 0 && c_err == 0 {
+        clip_put(&sbuf[0] as u16, calc_text() as u16);
+    } else if m == 1 {
+        let n: u8 = clip_get(&pv[0] as u16, 20) as u8;
+        if n != 0 && c_err == 0 {
+            c_new = 1;
+            let neg: u8 = 0;
+            for i in 0..n {
+                let ch: u8 = pv[i];
+                if ch == '-' && i == 0 {
+                    neg = 1;
+                } else if (ch >= '0' && ch <= '9') || (ch == '.' && c_pt == 0) {
+                    calc_press(ch);
+                } else if ch != ',' && ch != ' ' {
+                    break;
+                }
+            }
+            c_neg = neg;
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 // OWL page 5: the card dialogs (owl/BOOT.md stage 3).  PopPol is the guide (decision 40).
-//   command 1  a blank card (no OWL header): Format, or Start without card
+//   command 1  a blank card (no OWL header): Format (the first choice when the card is empty), or Start without card
 //   command 2  a card whose header is damaged: Repair (the checksum again, nothing else touched), Format, or Start
 //              without card
 // After a format: ACT_PAGE to the profile page.  Otherwise ACT_RESTART: the boot page mounts the card again.
@@ -29,12 +29,27 @@ fn ov_main() -> u8 in $A000..$BFFF {
 // ---- the card dialogs ---------------------------------------------------------------------------------------------------
 fn blank_card() -> u8 {
     step("Memory card");
-    guide("This memory card is blank, or it was", "made for something else.");
-    print(6, 8, "To use it with OWL I must format it,");
-    print(6, 9, "and that erases everything on it.");
+    // a new, empty card (its first 256 bytes all the same): Format is the first choice, so a new owner who presses A
+    // gets a card that keeps things (decision 67).  A card with something else on it: Start without card is.
+    card_xfer(0, 1, 0, 0, &buf[0] as u16, 256);
+    let d: u8 = 0;
+    for i in 1..256 {
+        if buf[i] != buf[0] {
+            d = 1;
+        }
+    }
+    if d == 0 {
+        guide("This memory card is new and empty.", "Let's set it up for OWL.");
+        print(6, 8, "Formatting gets it ready to keep your");
+        print(6, 9, "notes, scores and saves.");
+    } else {
+        guide("This memory card is blank, or it was", "made for something else.");
+        print(6, 8, "To use it with OWL I must format it,");
+        print(6, 9, "and that erases everything on it.");
+    }
     print(8, 12, "Format the card");
     print(8, 13, "Start without card");
-    let k: u8 = choose(6, 12, 2, 1);
+    let k: u8 = choose(6, 12, 2, d);
     if k == 0 {
         return format();
     }

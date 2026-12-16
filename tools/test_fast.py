@@ -38,7 +38,7 @@ FAIL: list[str] = []
 
 
 def run(backend: str, data: bytes, base: int, cycles: int, trace: Path, level: int = 1, pad: int = 0xFF,
-        pads=(0, 0, 0), spec=None, padseq=None, record=False):
+        pads=(0, 0, 0), spec=None, padseq=None, record=False, mouse=None):
     """One run with the parity harness's event rules (an event at cycle N is applied before cycle N runs)."""
     if backend == "py":
         e = oq85_emu.OQ85Emulator(audio=True, record_audio=record)
@@ -55,6 +55,9 @@ def run(backend: str, data: bytes, base: int, cycles: int, trace: Path, level: i
         else:
             e.attach_board(bd)
         events += [(c, 1 if k == "P" else 2, v) for c, k, v in spec.seq]
+    if mouse is not None:                     # a USB mouse plugged in (decision 82): (cycle, dx, dy, buttons) reports
+        e.board.set_mouse(True)
+        events += [(c, 3, (dx, dy, bt)) for c, dx, dy, bt in mouse]
     events.sort(key=lambda x: x[0])
     if backend == "py":
         tf = open(trace, "w")
@@ -70,6 +73,8 @@ def run(backend: str, data: bytes, base: int, cycles: int, trace: Path, level: i
                 e.pad_in2 = (v >> 8) & 0xFF
             elif kind == 1:
                 e.board.set_pins(v)
+            elif kind == 3:
+                e.board.mouse_in(*v)
             else:
                 e.board.rtc_tick()
         stop = min(cycles, events[0][0]) if events else cycles
@@ -165,6 +170,15 @@ def main():
     if flt in "owl_launcher_station":
         seq = padseq_random(7, nf, start=40, bits=(0x01, 0x02, 0x04, 0x08, 0x10, 0x20))
         compare("owl_launcher_station", **boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01), padseq=seq))
+    # the same with a mouse (decision 82): the pointer moved around, clicks (both models of the board must agree)
+    if flt in "owl_mouse_station":
+        rnd = random.Random(11)
+        ms = []
+        for f in range(40, nf, 3):
+            ms.append((f * FRAME + rnd.randrange(FRAME), rnd.randrange(-60, 61), rnd.randrange(-40, 41),
+                       rnd.choice((0, 0, 0, 0, 1, 2))))
+        kw = boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01))
+        compare("owl_mouse_station", mouse=ms, **kw)
     # no OWL in board ROM: E4, A starts the cart
     if flt in "e4_station":
         compare("e4_station", **boot("station", None, padseq=[(150 * FRAME, 0x10), (160 * FRAME, 0)], frames=min(nf, 200)))
@@ -203,6 +217,40 @@ def main():
             FAIL.append("sound_samples")
         else:
             (WORK / "snd.py.txt").unlink(); (WORK / "snd.c.txt").unlink()
+
+    # 4b. two machines on a link cable (decision 82): the contract's protocol pair, Python lockstep vs C run_linked
+    if "link" in flt or not flt:
+        import link2
+        L = ROOT / "asm" / "link"
+        imgs = [parity.to_image(L / f, 0xC000) for f in ("l2_proto_host.owfc", "l2_proto_dev.owfc")]
+        cyc = 250_000
+        pa, pb = WORK / "link.a.py.txt", WORK / "link.b.py.txt"
+        WORK.mkdir(parents=True, exist_ok=True)
+        link2.run_emu(imgs[0], imgs[1], cyc, (0xFF, 0x5A), [pa, pb])
+        es = []
+        for i, (data, base) in enumerate(imgs):
+            e = oq85_fast.FastEmulator(audio=True)
+            e.pad_in = (0xFF, 0x5A)[i]
+            e.pad_in2 = e.pad_in3 = e.pad_in4 = 0
+            e.load_rom(data, base)
+            e.trace_open(WORK / f"link.{'ab'[i]}.c.txt", 1, True)
+            es.append(e)
+        es[0].run_linked(es[1], frames=-1, max_cycles=cyc)
+        same = True
+        for i, e in enumerate(es):
+            e.trace_close(True)
+            ta, tc = WORK / f"link.{'ab'[i]}.py.txt", WORK / f"link.{'ab'[i]}.c.txt"
+            keep = lambda ln: not ln.startswith(("#", "E ")) or ln.startswith(link2.E_KEEP)   # link2 keeps these E lines
+            la = [ln for ln in open(ta) if keep(ln)]
+            lc = [ln for ln in open(tc) if keep(ln)]
+            d = la != lc
+            rep = "".join(x for x in __import__("difflib").unified_diff(la, lc, "PY", "C", n=1))[:3000]
+            if d:
+                same = False
+                print(rep)
+        print(f"{'PASS' if same else 'FAIL'}  link cable: two chips in lockstep (l2_proto host and Pocket), Python vs C")
+        if not same:
+            FAIL.append("link")
 
     # 5. speed
     e = oq85_fast.FastEmulator(audio=True)

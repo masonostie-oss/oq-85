@@ -14,7 +14,17 @@ The mapper is a board chip, not part of the SoC.  It splits the cart window into
                    [4] side changed [5] top changed (4 and 5: write 1 to clear) [6] device RAM battery low
   $FFE9 MAP_ID  RO $01
   $FFEC RTC_ADDR [5:0] clock chip register select     $FFED RTC_DATA  clock chip register
-  $FFEA-B, $FFEE-F reserved: read $00, writes ignored
+  $FFEA KEY_STATUS  [0] a key is waiting  [1] a keyboard is plugged in  [2] Shift held  [3] Ctrl held (RO)
+                    [4] text mode (RW: while set, the keyboard's character keys stop acting as pad buttons; arrows,
+                    Enter and Esc still do).  A write sets bit 4 from the value, and 1 in bit 0 takes the waiting key
+                    (the next one in the queue shows).   (decision 67, board Rev A rev 16: a USB keyboard's typed text)
+  $FFEB KEY_DATA    RO the waiting key (0 when none): ASCII $20-$7E, $08 backspace, $0D enter, $1B escape, $7F delete,
+                    $11-$14 up, down, left, right, $09 tab.  The board keeps up to 16 keys; more are dropped.
+  $FFEE MOUSE       [0] left [1] right [2] middle button down  [3] MOUSE_DATA shows dy (else dx)  [4] motion waiting
+                    [7] a mouse is plugged in (RO).  A write of 1 takes the motion: the counters go to dx and dy and
+                    start again from 0, and MOUSE_DATA shows dx; a write of 2 shows dy.  (decision 82, board Rev A rev 17:
+                    a USB mouse; the USB host chip adds each report's motion to two counters kept in -127..127)
+  $FFEF MOUSE_DATA  RO the motion taken, signed: dx (right is +) or dy (down is +)
 
 Slot A is $8100-$9FFF and shows bytes $0100-$1FFF of its page (SHADOW: $8100-$81FF shows the page tag, bytes
 $0000-$00FF).  Slot B is $A000-$BFFF and shows the whole page.  Address on the source =
@@ -44,6 +54,7 @@ $8100-$BFFF and $FFE0-$FFFF go to Board.bus_write (emu/oq85_emu.py cycle()).
 from __future__ import annotations
 
 SRC_ROM, SRC_SIDE, SRC_TOP, SRC_DRAM = 0, 1, 2, 3
+KEY_QUEUE = 16
 MAP_ID = 0x01
 UNLOCK_KEY = 0x5A
 WIN_MASK = (1 << 22) - 1          # 4 MB
@@ -144,6 +155,15 @@ class Board:
         self.chg_side = 0
         self.chg_top = 0
         self.rtc_addr = 0
+        self.keys = []                  # typed keys waiting (KEY_DATA shows the first)
+        self.text_mode = 0
+        self.mods = getattr(self, "mods", 0)  # [0] Shift [1] Ctrl held
+        self.mouse = getattr(self, "mouse", False)   # a mouse is plugged in (stays through the reset switch)
+        self.mbtn = getattr(self, "mbtn", 0)         # its buttons held: [0] left [1] right [2] middle
+        self.mcnt = [0, 0]              # motion not yet taken (x, y), each kept in -127..127
+        self.mlat = [0, 0]              # the motion taken: MOUSE_DATA shows one of these
+        self.msel = 0                   # 1: MOUSE_DATA shows dy
+        self.kb = getattr(self, "kb", False)
         self._prev_present = self._present_bits()
         self.refresh()
 
@@ -169,8 +189,14 @@ class Board:
         if k == 0x7: return UNLOCK_KEY if self.armed else 0x00
         if k == 0x8: return self.status()
         if k == 0x9: return MAP_ID
+        if k == 0xA: return int(bool(self.keys)) | (int(self.kb) << 1) | ((self.mods & 3) << 2) | (self.text_mode << 4)
+        if k == 0xB: return self.keys[0] if self.keys else 0x00
         if k == 0xC: return self.rtc_addr
         if k == 0xD: return self.rtc.read(self.rtc_addr)
+        if k == 0xE:
+            return ((self.mbtn & 7) | (self.msel << 3) | (int(self.mcnt != [0, 0]) << 4) | (int(self.mouse) << 7)
+                    if self.mouse else 0x00)
+        if k == 0xF: return self.mlat[self.msel] & 0xFF if self.mouse else 0x00
         return 0x00
 
     def reg_write(self, a: int, v: int) -> None:
@@ -196,10 +222,19 @@ class Board:
         elif k == 0x8:
             if v & 0x10: self.chg_side = 0
             if v & 0x20: self.chg_top = 0
+        elif k == 0xA:
+            self.text_mode = (v >> 4) & 1
+            if v & 1 and self.keys:
+                self.keys.pop(0)
         elif k == 0xC:
             self.rtc_addr = v & 63
         elif k == 0xD:
             self.rtc.write(self.rtc_addr, v)
+        elif k == 0xE:
+            if v & 1:
+                self.mlat, self.mcnt, self.msel = self.mcnt, [0, 0], 0
+            elif v & 2:
+                self.msel = 1
         if remap:
             self.refresh()
         else:
@@ -218,6 +253,39 @@ class Board:
         if tp != self._prev_present[1]: self.chg_top = 1
         self._prev_present = (sp, tp)
         self.refresh()
+
+    def key_in(self, code: int) -> None:
+        """A key typed on the keyboard (the USB host chip hands it to the board): queued, at most 16."""
+        self.kb = True
+        if len(self.keys) < KEY_QUEUE:
+            self.keys.append(code & 0xFF)
+        self._mirror_regs()
+
+    def set_mods(self, shift: bool, ctrl: bool) -> None:
+        """Shift and Ctrl held on the keyboard (KEY_STATUS bits 2 and 3)."""
+        self.mods = int(bool(shift)) | (int(bool(ctrl)) << 1)
+        self._mirror_regs()
+
+    def set_keyboard(self, present: bool) -> None:
+        self.kb = bool(present)
+        if not present:
+            self.keys = []
+        self._mirror_regs()
+
+    def set_mouse(self, present: bool) -> None:
+        """A USB mouse plugged in or pulled out (MOUSE bit 7, decision 82)."""
+        self.mouse = bool(present)
+        if not present:
+            self.mbtn, self.mcnt, self.mlat, self.msel = 0, [0, 0], [0, 0], 0
+        self._mirror_regs()
+
+    def mouse_in(self, dx: int, dy: int, buttons: int) -> None:
+        """One report from the mouse: its motion is added to the counters (kept in -127..127), its buttons held."""
+        if not self.mouse:
+            return
+        self.mcnt = [max(-127, min(127, self.mcnt[0] + dx)), max(-127, min(127, self.mcnt[1] + dy))]
+        self.mbtn = buttons & 7
+        self._mirror_regs()
 
     def rtc_tick(self) -> None:
         self.rtc.tick()

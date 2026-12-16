@@ -59,7 +59,8 @@ OW = 0x300
 D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
 S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_DRIVES, S_SETTINGS, S_TRAY = range(1, 10)
 PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tray=9, tests=10, ask=11, notebook=12,
-          time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
+          time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20,
+          notetools=21, link=22)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
 IDLE = 0x03E5                      # the kit's frame jobs (decision 66): frames, ring, rang, navy, tick, chg
@@ -1249,6 +1250,230 @@ def test_song_drop():
           no_profile and not_card)
 
 
+# ---------------------------------------------------------------- 8. the home computer pass (OWL 85 1.4, decision 82)
+def clip(b) -> bytes:
+    """The clipboard as the system ROM keeps it in device RAM: "CLIP", the length, the text from $0010."""
+    d = bytes(b.bd.dram[:0x2000])
+    if d[:4] != b"CLIP":
+        return b""
+    n = d[4] | (d[5] << 8)
+    return d[0x10:0x10 + n]
+
+
+def type_text(b, text, ctrl=False):
+    if ctrl:
+        b.bd.set_mods(False, True)
+    for ch in text:
+        b.bd.key_in(0x0D if ch == "\n" else ord(ch))
+        b.frames(3)
+    if ctrl:
+        b.bd.set_mods(False, False)
+    b.frames(20)
+
+
+def open_icon(b, i):
+    """From the launcher: the cursor right until it is on icon i, then A."""
+    if (b.ow(2) ^ i) & 4:
+        b.keys("D")
+    for _ in range(4):
+        if b.ow(2) == i:
+            break
+        b.keys("R")
+    b.keys("A")
+
+
+def to_notebook(b):
+    open_icon(b, 1)
+    b.until(lambda b: b.page() == PG["notebook"] and b.has("+ NEW NOTE"), 60)
+
+
+def click(b, x, y, button=1):
+    """The pointer to (x, y), then a click of `button` (1 left, 2 right, 4 middle)."""
+    for _ in range(4):                                # the board keeps each counter in -127..127: steps
+        s = b.sprite(0)
+        mx, my = s[1] | ((s[3] & 0x10) << 4), s[0]
+        if (mx, my) == (x, y):
+            break
+        b.bd.mouse_in(max(-127, min(127, x - mx)), max(-127, min(127, y - my)), 0)
+        b.frames(2)
+    b.frames(1)
+    b.bd.mouse_in(0, 0, button)
+    b.frames(2)
+    b.bd.mouse_in(0, 0, 0)
+    b.frames(4)
+
+
+def test_home_pass():
+    # the clipboard: Ctrl+A, Ctrl+C in a note; Ctrl+V; the tools menu; the Tray shows it; a new note made of it
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    to_notebook(b)
+    b.keys("A")
+    b.until(lambda b: b.page() == PG["noteedit"], 60)
+    b.bd.set_keyboard(True)
+    type_text(b, "Milk and eggs\nCall Sam")
+    type_text(b, "ac", ctrl=True)
+    ok = b.until(lambda b: b.page() == PG["noteedit"] and b.has("COPIED 22 CHARACTERS."), 60)
+    check("Notebook: Ctrl+A marks the whole note, Ctrl+C copies it to the clipboard (device RAM: \"CLIP\", the length, "
+          "the text), and the editor says so under the note",
+          ok and clip(b) == b"Milk and eggs\nCall Sam", repr(clip(b)) + "\n" + b.screen())
+    type_text(b, "v", ctrl=True)
+    ok = b.until(lambda b: b.has("PASTED 22 CHARACTERS."), 60)
+    check("Ctrl+V pastes the clipboard at the cursor", ok and b.screen().count("CALL SAM") == 2, b.screen())
+    b.keys("ST")
+    check("Start opens Notebook's tools menu: Mark here, Copy, Cut, Paste, Copy the note, Word count, Delete, Undo",
+          b.until(lambda b: b.page() == PG["notetools"] and b.has("COPY THE NOTE") and b.has("WORD COUNT"), 60))
+    b.keys("D D D D D A")
+    check("Word count from the tools menu: the editor shows it under the note",
+          b.until(lambda b: b.page() == PG["noteedit"] and b.has("WORDS: 9"), 60), b.screen())
+    b.keys("U U ST D A")                              # the cursor onto the first line, Start, Copy
+    check("Copy with no mark takes the line the cursor is on, with its line end",
+          b.until(lambda b: b.page() == PG["noteedit"] and b.has("COPIED"), 60) and clip(b) == b"Milk and eggs\n",
+          repr(clip(b)) + "\n" + b.screen())
+    b.keys("B")
+    b.until(lambda b: b.page() == PG["notebook"], 60)
+    b.keys("B")
+    b.until(lambda b: b.in_launcher(), 60)
+    clip_text = b"Milk and eggs\nCall Sam"
+    b.bd.dram[0x10:0x10 + len(clip_text)] = clip_text
+    b.bd.dram[4] = len(clip_text)
+    b.hold_owl()
+    check("the Tray shows the clipboard's first words",
+          b.until(lambda b: b.page() == PG["tray"] and b.has("CLIPBOARD: MILK AND EGGS"), 60), b.screen())
+    b.keys("ST D A")
+    ok = b.until(lambda b: b.page() == PG["noteedit"] and b.has("CALL SAM"), 60)
+    b.keys("B")
+    ok = ok and b.until(lambda b: b.page() == PG["notebook"], 60)
+    check("Tray, Start, New note from the clipboard: a note of it, kept on the card when B leaves",
+          ok and b.side().count(b"Milk and eggs\nCall Sam") >= 2, b.screen())
+    dram = bytes(b.bd.dram)
+    b2 = power_cycle(b)
+    b2.bd.dram[:] = dram
+    b2.until(lambda b: b.in_launcher(4), 120)
+    b2.hold_owl()
+    check("after a power-off the clipboard is still there (the board's battery-backed device RAM)",
+          b2.until(lambda b: b.page() == PG["tray"] and b.has("CLIPBOARD: MILK AND EGGS"), 60), b2.screen())
+    b2.keys("ST D D A")
+    check("Tray, Start, Empty the clipboard",
+          b2.until(lambda b: b.has("CLIPBOARD: EMPTY"), 60) and clip(b2) == b"", b2.screen())
+
+    # the calculator: Copy the number, then Paste a number after clearing
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    open_icon(b, 2)
+    b.until(lambda b: b.page() == PG["util"], 60)
+    b.keys(calc_path("12.5*4="))
+    b.keys("ST A")
+    check("Utilities' calculator: Start, Copy the number puts the answer on the clipboard", clip(b) == b"50",
+          repr(clip(b)) + "\n" + b.screen())
+    b.keys(calc_path("c"))
+    b.bd.dram[0x10:0x16] = b"-3.25x"
+    b.bd.dram[0:6] = b"CLIP\x06\x00"
+    b.keys("ST D A")
+    check("Start, Paste a number types the clipboard's number in (the minus and the point too; the rest stops it)",
+          b.until(lambda b: "-3.25" in b.text(8), 30), b.text(8))
+
+    # the mouse: the pointer (sprite 0) moves with it, over an icon moves the cursor, a click opens it, right is B
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.bd.set_mouse(True)
+    b.frames(2)
+    check("a mouse plugged in (MOUSE bit 7): the pointer shows in the middle of the screen as sprite 0, in front",
+          b.m[0xFFEE] & 0x80 and b.sprite(0)[0] == 100 and b.sprite(0)[1] == 200 and b.sprite(0)[2] != 0,
+          str(b.sprite(0)))
+    b.bd.mouse_in(40, -52, 0)                         # to (240, 48): over Utilities
+    b.frames(3)
+    check("the pointer moves by the mouse's motion, and over an icon the launcher's cursor goes there",
+          b.sprite(0)[1] == 240 and b.sprite(0)[0] == 48 and b.ow(2) == 2, f"{b.sprite(0)} cursor {b.ow(2)}")
+    for _ in range(2):
+        b.bd.mouse_in(-127, -127, 0)
+        b.frames(2)
+    check("the pointer stays on the screen (0, 0 at the top left)", b.sprite(0)[0] == 0 and b.sprite(0)[1] == 0
+          and not b.sprite(0)[3] & 0x10, str(b.sprite(0)))
+    click(b, 240, 48)
+    check("a left click is A: Utilities opens", b.until(lambda b: b.page() == PG["util"], 60))
+    b.frames(10)
+    click(b, 13 * 8 + 16, 18 * 8 + 2)                 # the calculator's "1" key (its fourth row, first column)
+    check("the pointer over a calculator key picks it; a click presses it", "1" in b.text(8), b.text(8))
+    click(b, 13 * 8 + 16, 18 * 8 + 2, 2)
+    check("a right click is B: back to the launcher", b.until(lambda b: b.in_launcher(), 60))
+    b.hold_owl()
+    b.until(lambda b: b.page() == PG["tray"], 60)
+    b.keys("ST")
+    click(b, 34 * 8, 6 * 8 + 2)                       # the menu's third line (rows 4-6)
+    check("in a menu the pointer picks the line it is on (the kit's choose): Empty the clipboard",
+          b.until(lambda b: b.has("CLIPBOARD: EMPTY") and b.page() == PG["tray"], 60), b.screen())
+    b.bd.set_mouse(False)
+    b.frames(2)
+    check("the mouse pulled out: the pointer goes", b.sprite(0)[0] >= 200 and b.m[0xFFEE] == 0, str(b.sprite(0)))
+
+    test_link_send()
+
+
+def linked(a, b, n=1):
+    for _ in range(n):
+        a.e.run_linked(b.e, frames=1)
+
+
+def test_link_send():
+    if not FAST:
+        print("PASS link cable file send: skipped (needs the fast core: python3 tools/build_fast.py)")
+        return
+    a = Box(board(side=profile_card(banks=8)))
+    r = Box(board(side=profile_card(name="SAM", banks=8)))
+    for x in (a, r):
+        x.until(lambda b: b.in_launcher(4), 100)
+    # the sender makes a note of about 2 KB (pasted from the clipboard)
+    to_notebook(a)
+    a.keys("A")
+    a.until(lambda b: b.page() == PG["noteedit"], 60)
+    a.bd.set_keyboard(True)
+    body = "Shopping list\n" + "".join(f"{i:03d} apples pears\n" for i in range(120))
+    a.bd.dram[0x10:0x10 + len(body)] = body.encode()
+    a.bd.dram[0:6] = b"CLIP" + bytes([len(body) & 255, len(body) >> 8])
+    type_text(a, "v", ctrl=True)
+    a.until(lambda b: b.has("PASTED"), 60)
+    a.keys("B")
+    a.until(lambda b: b.page() == PG["notebook"], 60)
+    a.keys("B")
+    a.until(lambda b: b.in_launcher(), 60)
+    open_icon(a, 0)
+    a.until(lambda b: b.page() == PG["drives"] and b.has("SHOPPING LIST"), 60)
+    # the receiver waits
+    open_icon(r, 0)
+    r.until(lambda b: b.page() == PG["drives"], 60)
+    r.keys("ST D D D D D D D A")
+    ok = r.until(lambda b: b.page() == PG["link"] and b.has("RECEIVE A FILE"), 60)
+    r.keys("A")
+    ok = ok and r.until(lambda b: b.has("WAITING FOR A FILE"), 30)
+    check("Drives, Start, Link cable... on a card with no files: only Receive a file; it waits", ok, r.screen())
+    a.keys("ST D D D D D D D A")
+    ok = a.until(lambda b: b.page() == PG["link"] and b.has("SEND SHOPPING LIST"), 60)
+    check("Drives, Start, Link cable... with a file under the cursor: Send it, or Receive", ok, a.screen())
+    a.e.pad_in = 16
+    linked(a, r, 3)
+    a.e.pad_in = 0
+    done, f = False, 0
+    for f in range(900):
+        linked(a, r, 1)
+        if a.has("SENT.") and r.has("GOT SHOPPING LIST"):
+            done = True
+            break
+    check(f"the file goes over the link cable ({len(body):,} bytes in {f} frames): the sender says Sent, the receiver "
+          "Got it, and the receiver's card holds the note, every byte", done and body.encode() in r.side(),
+          a.screen() + "\n" + r.screen())
+    r.keys("A")
+    check("the receiver's Drives lists it", r.until(lambda b: b.page() == PG["drives"] and b.has("SHOPPING LIST"), 60))
+    # nobody receiving: the sender gives up and says how to receive
+    a.keys("A")
+    a.until(lambda b: b.page() == PG["drives"], 60)
+    a.keys("ST D D D D D D D A")
+    a.until(lambda b: b.page() == PG["link"], 60)
+    a.keys("A", after=1)
+    ok = a.until(lambda b: b.has("NOBODY IS RECEIVING"), 300)
+    check("Send with nobody receiving: eight tries, then it says what to do on the other OQ 85", ok, a.screen())
+
+
 # ---------------------------------------------------------------- 7. RTL = emulator
 def test_rtl():
     import parity
@@ -1283,6 +1508,7 @@ def main():
     print("--- 6. the apps")
     test_apps()
     test_song_drop()
+    test_home_pass()
     if not QUICK:
         print("--- 7. RTL = emulator")
         test_rtl()

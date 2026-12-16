@@ -284,7 +284,15 @@ STRINGS = [
     ("TITLE", "TEN 85"), ("PRESSA", "PRESS A"), ("WIN", "YOU WIN"),
     ("PLAYERS", "PLAYERS"), ("EASY", "EASY"), ("MEDIUM", "MEDIUM"), ("HARD", "HARD"),
     ("START", "A START"), ("CHANGE", "ARROWS CHANGE"), ("ENDHINT", "A REMATCH  B SETUP"),
+    ("P1", "P1"), ("P2", "P2"), ("P3", "P3"), ("P4", "P4"), ("PAD1", "PAD 1"), ("PAD2", "PAD 2"),
+    ("CONT", "CONTINUE"), ("NEWM", "NEW MATCH"), ("WON", "WON"), ("OF", "OF"),
+    ("TABLE", "TABLE"), ("GREEN", "GREEN"), ("BLUE", "BLUE"), ("RED", "RED"), ("PURPLE", "PURPLE"),
+    ("NEWT", "NEW TABLE IN SETUP"),
 ]
+
+# Table colors (decision 70: unlocked by matches won against bots, 0 / 1 / 5 / 10): palette entries 0 (felt) and 1 (shadow)
+FELTS = [(rgb(0, 2, 1), rgb(0, 1, 0)), (rgb(0, 1, 2), rgb(0, 0, 1)), (rgb(2, 0, 0), rgb(1, 0, 0)), (rgb(1, 0, 2), rgb(1, 0, 1))]
+FELT_WINS = [0, 1, 5, 10]
 
 def emit_owsc(T, ids, big_tpl, big_glyph, big_badge, mini_tpl, mini_mid):
     L = []
@@ -295,6 +303,9 @@ def emit_owsc(T, ids, big_tpl, big_glyph, big_badge, mini_tpl, mini_mid):
     w(f"const T_PIP_ON = {ids['T_PIP_ON']};")
     w(f"const T_PIP_OFF = {ids['T_PIP_OFF']};")
     w("")
+    w("data felt_c = [" + ", ".join(str(a) for a, b in FELTS) + "];   // table colors: green, blue, red, purple")
+    w("data felt_s = [" + ", ".join(str(b) for a, b in FELTS) + "];")
+    w("data felt_w = [" + ", ".join(str(n) for n in FELT_WINS) + "];   // matches won that unlock each")
     w("fn load_palette() {")
     for i, c in enumerate(PAL):
         w(f"    mmio_write(${0x10 + i:02X}, ${c:02X});")
@@ -315,6 +326,7 @@ def emit_owsc(T, ids, big_tpl, big_glyph, big_badge, mini_tpl, mini_mid):
         w(f"const S_{name} = {off};")
         w(f"const L_{name} = {len(s)};")
         blob += s; off += len(s)
+    assert off <= 256, f"the strings take {off} bytes; offsets are one byte"
     w(f'data str_all = "{blob}";')
     return "\n".join(L) + "\n"
 

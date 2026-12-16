@@ -14,16 +14,29 @@ fn halt() {
     }
 }
 
+// the includer defines wait_frame() (play.owsc's watches the OWL button, decision 49)
 fn pause(n: u8) {
     let pn: u8 = n;
     while pn != 0 {
-        wait_vblank();
+        wait_frame();
         pn -= 1;
     }
 }
 
+// each seat's name (offset and length in the strings): BOT n, YOU, or P1-P4 when two or more people play
+let nm_o: u8[4];
+let nm_l: u8[4];
+fn names_default() {
+    let nd: u8 = 0;
+    while nd < 4 {
+        nm_o[nd] = name_off[nd];
+        nm_l[nd] = name_len[nd];
+        nd += 1;
+    }
+}
+
 fn draw_mat_seat(seat: u8) {
-    if seat == 0 {
+    if seat == view {
         draw_mat_big();
     } else {
         draw_mat_mini(seat);
@@ -33,7 +46,7 @@ fn draw_mat_seat(seat: u8) {
 // name_col, name_row and pip_col are indexed by screen position (scr(seat)); name_off and name_len by seat
 fn draw_name(seat: u8) {
     let nsp: u8 = scr(seat);
-    put_text(name_col[nsp], name_row[nsp], name_off[seat], name_len[seat]);
+    put_text(name_col[nsp], name_row[nsp], nm_o[seat], nm_l[seat]);
     put_pips(pip_col[nsp], name_row[nsp], scores[seat]);
 }
 

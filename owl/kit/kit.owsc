@@ -13,6 +13,134 @@ fn wait_vblank() {
     if mu.on != 0 {
         music_tick();
     }
+    frame_jobs();
+}
+
+// ==== every frame while OWL runs (decision 66) ===========================================================================
+// The screen dims after 3 minutes with no button down and wakes on the next press; the alarm set in Time rings over
+// any app (a look at the clock every 256 frames, six chirps, os.msg = L_ALARM for the launcher); a card taken out or
+// put in is noticed (idle.chg 1 out, 2 in): the profile stops being written at once; the launcher carries on if the
+// same card comes back and mounts anything else.  Games never call this (they have their own frame wait).
+fn frame_jobs() {
+    let busy: u8 = mmio_read(R_PAD) | (mmio_read(R_PAD2) & $1F);
+    if (peek(MOUSE) & $80) != 0 {
+        busy |= mouse_tick();
+    } else if ms.on != 0 {
+        ms.on = 0;                   // unplugged: the pointer goes
+        sprite(0, 0, 240, 0, 0);
+    }
+    if busy != 0 {
+        if idle.frames == IDLE_DIM {
+            set_pal(3, idle.navy);
+        }
+        idle.frames = 0;
+    } else if idle.frames < IDLE_DIM {
+        idle.frames += 1;
+        if idle.frames == IDLE_DIM {
+            set_pal(1, idle.navy);
+        }
+    }
+    if idle.ring != 0 {
+        idle.ring -= 1;
+        if (idle.ring & 15) == 0 {
+            chirp();
+        }
+    }
+    idle.tick += 1;
+    if idle.tick == 0 {
+        alarm_check();
+    }
+    if (peek($FFE8) & $10) != 0 {
+        poke($FFE8, $10);
+        card_changed(peek($FFE8) & 1);
+    }
+}
+
+// the mouse (decision 82): the motion moves the pointer (kept on the 400 x 200 screen), a button going down is a press
+// for pressed() (left A, right B, middle Start); the pointer is drawn every frame, since a page may clear the sprites.
+// Returns non-zero when the mouse did something (it wakes a dimmed screen).
+fn mouse_tick() -> u8 {
+    ms.on = 1;
+    poke(MOUSE, 1);
+    let dx: u8 = peek(MOUSE_DATA);
+    poke(MOUSE, 2);
+    let dy: u8 = peek(MOUSE_DATA);
+    let b: u8 = peek(MOUSE) & 7;
+    let down: u8 = b & ~ms.btn;
+    ms.btn = b;
+    if (dx | dy) != 0 {
+        if dx >= 128 {
+            let l: u16 = (256 - dx as u16);
+            if ms.x > l {
+                ms.x -= l;
+            } else {
+                ms.x = 0;
+            }
+        } else {
+            ms.x += dx as u16;
+            if ms.x > 399 {
+                ms.x = 399;
+            }
+        }
+        if dy >= 128 {
+            let u: u8 = 0 - dy;
+            if ms.y > u {
+                ms.y -= u;
+            } else {
+                ms.y = 0;
+            }
+        } else if dy > 199 - ms.y {
+            ms.y = 199;
+        } else {
+            ms.y += dy;
+        }
+        ms.col = (ms.x >> 3) as u8;
+        ms.row = ms.y >> 3;
+        ms.moved = 1;
+    }
+    if (down & 1) != 0 {
+        ms.click |= P_A;
+    }
+    if (down & 2) != 0 {
+        ms.click |= P_B;
+    }
+    if (down & 4) != 0 {
+        ms.click |= P_START;
+    }
+    sprite(0, ms.x, ms.y, PTR_TILE, 0);
+    return (dx | dy) | down;
+}
+
+fn alarm_check() {
+    let m: u8 = rtc(2);
+    if (rtc(R_AL_ON) & 1) != 0 && rtc(4) == rtc(R_AL_H) && m == rtc(R_AL_M) && idle.rang != m + 1 {
+        idle.rang = m + 1;
+        idle.ring = 96;
+        if idle.frames == IDLE_DIM {
+            set_pal(3, idle.navy);
+        }
+        idle.frames = 0;
+        os.msg = L_ALARM;
+    }
+}
+
+// taken out: the profile is not written again until it is back (os.hdr keeps its serial); put in: the launcher looks
+fn card_changed(here: u8) {
+    if here == 0 {
+        ctx.ok = 0;
+        idle.chg = 1;
+    } else {
+        idle.chg = 2;
+    }
+}
+
+fn key_at(a: *u8, b: *u8) -> u8 {
+    for k in 0..4 {
+        if a[k] != b[k] {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 // ==== music (decision 54) =============================================================================================
@@ -185,12 +313,7 @@ fn score_find() -> u16 {
 }
 
 fn key_is(q: *u8) -> u8 {
-    for k in 0..4 {
-        if q[k] != ctx.key[k] {
-            return 0;
-        }
-    }
-    return 1;
+    return key_at(q, &ctx.key[0]);
 }
 
 // ==== bank calls and game saves (the gaps OWL 85 1.0 left) ============================================================
@@ -327,8 +450,9 @@ fn wait_frames(n: u8) {
 // the buttons pressed since the last look (pad 1)
 fn pressed() -> u8 {
     let pp: u8 = mmio_read(R_PAD);
-    let pn: u8 = pp & ~os.pad_prev;
+    let pn: u8 = (pp & ~os.pad_prev) | ms.click;
     os.pad_prev = pp;
+    ms.click = 0;
     return pn;
 }
 
@@ -344,6 +468,7 @@ fn pressed2() -> u8 {
 fn settle_pad() {
     os.pad_prev = mmio_read(R_PAD);
     os.pad2_prev = mmio_read(R_PAD2);
+    ms.click = 0;
 }
 
 // wait for a new press of any of `mask`; returns the buttons pressed
@@ -483,6 +608,9 @@ fn rule(row: u8) {
 // palette: fade step 0 (black) to 3 (full); navy = colour 0 the launcher's navy instead of black
 fn set_pal(k: u8, navy: u8) {
     let base: u8 = k << 4;
+    if k == 3 {
+        idle.navy = navy;
+    }
     for i in 0..16 {
         let c: u8 = pal_fade[base + i];
         if i == 0 && navy != 0 {
@@ -585,6 +713,14 @@ fn choose(col: u8, row: u8, n: u8, sel: u8) -> u8 {
     loop {
         put_tile(col, row + c, '>' - 32);
         wait_vblank();
+        if ms.moved != 0 {               // the pointer over a line picks it (decision 82)
+            ms.moved = 0;
+            if ms.row >= row && ms.row < row + n {
+                put_tile(col, row + c, 0);
+                c = ms.row - row;
+                put_tile(col, row + c, '>' - 32);
+            }
+        }
         k = pressed();
         if (pressed2() & P2_OWL) != 0 {
             return 254;
@@ -620,9 +756,17 @@ fn poppol_at(x: u16, y: u8, blink: u8) {
 }
 
 // PopPol's chirp: one short high note on pulse channel 1 (it fades by itself)
+// At the system volume (mu.vol, decision 67); at volume 0 only the alarm sounds, quietly.
 fn chirp() {
-    if mu.on == 0 {
-        mmio_write(PSG_MASTER, $F7);
+    let v: u8 = mu.vol;
+    if v == 0 {
+        if idle.ring == 0 {
+            return;
+        }
+        v = 2;
+    }
+    if mu.on == 0 || mu.vol == 0 {
+        mmio_write(PSG_MASTER, $87 | (v << 4));
     }
     mmio_write(PSG_P1_ENV, $A2);
     mmio_write(PSG_P1_SWP, 0);
@@ -768,4 +912,49 @@ fn help(line: *u8) -> u8 {
         return 1;
     }
     return 0;
+}
+
+// ==== the clipboard (decision 82) =========================================================================================
+// Text kept in the board's device RAM (bank 0: "CLIP", the length, the text from $0010), so it goes from one app to
+// another, survives a game, and is still there after the power is off.  Programs may use it too.
+
+// len bytes from RAM at `ram` become the clipboard (len 0 empties it); 1 done, 0 too long (CLIP_MAX)
+fn clip_put(ram: u16, len: u16) -> u8 {
+    if len > CLIP_MAX {
+        return 0;
+    }
+    card_xfer(1, 3, 0, $10, ram, len);
+    clh[0] = 'C';
+    clh[1] = 'L';
+    clh[2] = 'I';
+    clh[3] = 'P';
+    clh[4] = len as u8;
+    clh[5] = (len >> 8) as u8;
+    card_xfer(1, 3, 0, 0, &clh[0] as u16, 6);        // the header last: a cut power leaves the old length or the new
+    return 1;
+}
+
+// how many bytes the clipboard holds (0: empty, or no device RAM)
+fn clip_len() -> u16 {
+    card_xfer(0, 3, 0, 0, &clh[0] as u16, 6);
+    if clh[0] != 'C' || clh[1] != 'L' || clh[2] != 'I' || clh[3] != 'P' {
+        return 0;
+    }
+    let n: u16 = ((clh[5] as u16) << 8) | clh[4];
+    if n > CLIP_MAX {
+        return 0;
+    }
+    return n;
+}
+
+// the clipboard's text, at most max bytes of it, to RAM at `ram`; returns how many bytes came
+fn clip_get(ram: u16, max: u16) -> u16 {
+    let n: u16 = clip_len();
+    if n > max {
+        n = max;
+    }
+    if n != 0 {
+        card_xfer(0, 3, 0, $10, ram, n);
+    }
+    return n;
 }
