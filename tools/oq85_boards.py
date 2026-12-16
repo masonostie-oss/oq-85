@@ -62,6 +62,14 @@ def rtc_with_settings(flags: int = 0x01, good: bool = True, **time) -> bytes:
     return bytes(r)
 
 
+# Board facts the models don't simulate yet (decision 75, Mason 2026-12-12): data for the bible and the board files.
+REV_A = dict(fpga_pins_used=187, fpga_pins=197, buttons=13, button_chip="RP2040",
+             logic_analyzer_header=False,   # dropped: debug through an M.2 breakout card
+             m2_slot="2242 E-key, for OQ-GPU 85 (decision 73)")
+POCKET85_POWER = dict(cells="2 x AA NiMH", regulator="TPS63802 buck-boost", switch="push-button on/off",
+                      low_battery_warning=True)
+
+
 @dataclass
 class BoardSpec:
     brom: bytearray

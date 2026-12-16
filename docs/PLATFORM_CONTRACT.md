@@ -135,6 +135,10 @@ flags, size, first block, when, owner key), `$0800` block table (one byte per 51
 File types: 1 note, 2 song (`.owa`), 3 save (reserved, not used at 1.0). A write puts the data first and the
 directory last, so a power cut leaves the old file or the new one.
 
+**When power fails (decision 75):** the board refuses a save write while the supply is failing (a write guard below
+about 4.5 V); the old save stays whole, so a program must not take a refused write as done (OWL's write-then-switch
+order already keeps the old copy).
+
 ## 7. Starting and leaving a program (the app lifecycle)
 **Starting** is `sys_launch` (entry 6) with r4 = the source (0 board ROM, 1 side, 2 top, 3 device RAM) and r5 = the
 program's first bank there. It checks the card and program headers, then: the display, the attribute map and the
@@ -229,6 +233,9 @@ binary), 6 day of week (1-7), 7 date, 8 month, 9 year (0-99); the alarm bytes ar
 B bit 7 stops it. Battery RAM `$0E-$2D` holds the device settings (layout in `owl/sysrom/sysram.inc`: setup done,
 logo and chime off, 12-hour clock, volume, brightness, accent colour, TV scale, overscan, date format, Fletcher-16).
 `$2E-$30` hold the Time app's alarm. Read and write through kit entries 34 `rtc` and 35 `rtc_set`.
+**Programs (decision 74):** a program may write `RTC_ADDR` (`$FFEC`) and read `RTC_DATA` (`$FFED`) for the clock
+registers 0-9, battery RAM `$10` (the volume) and `$2E-$30` (the alarm); it never writes `RTC_DATA` (setting the
+clock and the settings is OWL's). The year register's 85-99 are 1985-1999 and 0-84 are 2000-2084 (decision 71).
 
 ## 10. The link port
 Station is the host (master), devices are slaves; the chip's link block in slave mode, a byte in each interrupt.
@@ -257,3 +264,16 @@ Each needs code first; this page follows the code.
 6. **Contract version numbers:** headers carry "lowest contract version" (0 everywhere so far). This page is v1, but
    no field says 1 yet; a program that needs anything above v0 has nothing to check against.
 7. **Resolution and SYS_CAPS checks** at launch: the header fields exist, `sys_launch` does not look at them.
+
+## 13. Planned: OQ-GPU 85 (decision 73; nothing built yet)
+The graphics card on Station 85's M.2 slot (a 2242 card, an ECP5 LFE5U-12F, 512 KB of 10 ns SRAM; 64 sprites on top of
+the chip's 32, a tile/rotate layer with a line table, a 256-colour palette, shadow sprites, FADE, mixed with the chip's
+picture by key colour; Pocket 85 has no slot). Every game must run without it.
+- **Mapping:** `SRC_B = 4` shows the card in slot B: its VRAM `$000000-$07FFFF` (write-only) through BASE_B and PAGE_B,
+  and its registers at BASE_B `$FF`, PAGE_B 1. SRC_A and SRC_B become 3-bit fields. MAP_ID stays `$01`.
+- **STATUS** bit 7: the card is in and ready.
+- **`$FFEE` CARD_CTRL:** write bit 0 to reset the card; reads say whether the card's ID matched and whether it is ready.
+- **Program header** `$8B` bit 7: the game is better with OQ-GPU 85 (`tools/owp.py`: `gpu85=True`).
+- A program whose own tiles live in slot B maps the card there only during VBlank.
+- **Boot:** the card's ID bytes at `$0234-$0237` in the boot info block (boot info version 1); the boot waits up to about
+  250 ms for the card; `sys_launch` and `sl_back` each write `$FFEE` once.

@@ -167,3 +167,7 @@ and power on: first-run setup, as on a new machine.
 Try stage 1 alone: `python3 tools/build_sysrom.py`, then
 `python3 emu/oq85_emu.py build/sysrom.bin --board station --frames 20 --png boot.png --scale 2` (the test board's
 board ROM is not an OWL image, so this one ends on the E4 screen with the beeps; add `--wav boot.wav` to hear them).
+
+## Planned: OQ-GPU 85 at boot (decision 73; not built)
+The boot info block gains the card's 4 ID bytes at `$0234-$0237` and its version becomes 1; the boot waits up to about
+250 ms for a card to say it is ready; `sys_launch` and `sl_back` each write `$FFEE` (CARD_CTRL) once. Contract section 13.
