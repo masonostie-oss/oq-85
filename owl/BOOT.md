@@ -124,19 +124,22 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 2 | `owl/ov/boot.owsc` | logo and chime, mounting the card, the boot decision, the boot count and diary, reopening the place |
 | 3 | `owl/ov/setup.owsc` | first-run setup, device part: PopPol's hello, the buttons, the date and time, the clock style |
 | 4 | `owl/ov/profile.owsc` | the profile part: name (keyboard), colour, PopPol on or off |
-| 5 | `owl/ov/card.owsc` | a blank card (Format) and a damaged header (Repair, Format), or Start without card |
+| 5 | `owl/ov/card.owsc` | a blank card (Format, the first choice when it is empty) and a damaged header (Repair, Format), or Start without card |
 | 6 | `owl/ov/system.owsc` | the System screen: about, the clock, the power-on options, reset settings |
 | 7 | `owl/ov/drives.owsc` | Drives: a tab per slot, by what is in it (decision 64): a drive (size, free space, its files: open, delete, card info) or a game (name, play); command 2 is card info alone |
-| 8 | `owl/ov/settings.owsc` | Settings: this OQ 85, your card (diary), PopPol |
+| 8 | `owl/ov/settings.owsc` | Settings: this OQ 85 (the system volume, set the date and time, logo, chime, clock, cart at power-on; decision 67), your card (diary), PopPol |
 | 9 | `owl/ov/tray.owsc` | the Tray (PopPol's line at the top); command 4 is the launcher's Start menu for an icon (decision 65) |
 | 10 | `owl/ov/tests.owsc` | the System screen's tests: buttons, colour bars, sound, memory card check |
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |
 | 12 | `owl/ov/notebook.owsc` | Notebook: the list of notes (new, open, delete) |
-| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the launcher rings it) |
-| 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
+| 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the kit's frame wait rings it over any app, decision 66) |
+| 14 | `owl/ov/util.owsc` | Utilities: calculator (decimals, four places, + - x / %), dice, memory monitor (looks only), the System screen |
 | 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
 | 16 | `owl/ov/listen.owsc` | Listen: the three built-in songs (a ROM page of their own, from `owl/songs/*.txt` by `tools/owa.py`) and the card's songs; they play on behind OWL's other apps |
-| 17 | `owl/ov/arcade.owsc` | Arcade: the games in the top and side slots and the games installed on the card; best scores; install and remove |
+| 17 | `owl/ov/arcade.owsc` | Arcade: the games in the top and side slots and the games installed on the card; best scores, the game's saves; install and remove |
+| 18 | `owl/ov/dtools.owsc` | Drives' tools (decision 66): file info, copy, check the card, erase all files, card info |
+| 19 | `owl/ov/dname.owsc` | Drives' naming tools: rename a file, rename the card (the keyboard) |
+| 20 | `owl/ov/howto.owsc` | How do I...? (from Ask): ten short answers |
 
 Shared code: `owl/lib/ui.owsc` (screen, text, input, card helpers; every page has its own copy, the compiler's
 `--prune` leaves out what a page does not use), `owl/lib/clock.owsc`, `owl/lib/tray.owsc`, `owl/lib/cardfmt.owsc`, `owl/lib/files.owsc` (the Files box), `owl/lib/keyboard.owsc`.
@@ -164,3 +167,7 @@ and power on: first-run setup, as on a new machine.
 Try stage 1 alone: `python3 tools/build_sysrom.py`, then
 `python3 emu/oq85_emu.py build/sysrom.bin --board station --frames 20 --png boot.png --scale 2` (the test board's
 board ROM is not an OWL image, so this one ends on the E4 screen with the beeps; add `--wav boot.wav` to hear them).
+
+## Planned: OQ-GPU 85 at boot (decision 73; not built)
+The boot info block gains the card's 4 ID bytes at `$0234-$0237` and its version becomes 1; the boot waits up to about
+250 ms for a card to say it is ready; `sys_launch` and `sl_back` each write `$FFEE` (CARD_CTRL) once. Contract section 13.

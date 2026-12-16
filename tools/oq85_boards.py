@@ -62,6 +62,14 @@ def rtc_with_settings(flags: int = 0x01, good: bool = True, **time) -> bytes:
     return bytes(r)
 
 
+# Board facts the models don't simulate yet (decision 75, Mason 2026-12-12): data for the bible and the board files.
+REV_A = dict(fpga_pins_used=187, fpga_pins=197, buttons=13, button_chip="RP2040",
+             logic_analyzer_header=False,   # dropped: debug through an M.2 breakout card
+             m2_slot="2242 E-key, for OQ-GPU 85 (decision 73)")
+POCKET85_POWER = dict(cells="2 x AA NiMH", regulator="TPS63802 buck-boost", switch="push-button on/off",
+                      low_battery_warning=True)
+
+
 @dataclass
 class BoardSpec:
     brom: bytearray
@@ -131,7 +139,10 @@ def build(kind: str, image: bytes, base: int, pages: dict[int, bytes] | None = N
                            boxes=[(1, 2, "PROFILE", 1, 0x02, 1), (3, 1, "GAMES", 1, 0x02, 2)],
                            fill=lambda i: (i * 7 + (i >> 8) * 3) & 0xFF)
     top, top_ram = top_cart()
-    has_top = kind == "station"
+    # Station 85 and Pocket 85 have the same two slots (decision 67, Mason: "the pocket should get a main cart slot and
+    # probably a mini side one"): the top slot is the main cart slot, the side slot takes the mini memory card.
+    # has_top=False stays for the old one-slot Pocket's tests only (kind "pocket1").
+    has_top = kind != "pocket1"
     if pins is None:
         pins = 0x05 if has_top else 0x01
     return BoardSpec(brom=brom, side=side, side_ram=0, top=top, top_ram=top_ram, has_top=has_top,

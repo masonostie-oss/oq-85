@@ -11,12 +11,13 @@ not: they grow by **adding**, never by moving or changing what has shipped.
 ## 1. The two machines
 | | Station 85 | Pocket 85 |
 |---|---|---|
-| Side slot | a game or a drive (memory card), at most 512 KB; your profile is on the drive here | one slot: a memory card or a game card |
-| Top slot | a game or a drive, at most 1 MB (decision 64) | none (reads `$FF`, STATUS bit 2 is 0) |
+| Side slot | a game or a drive (memory card), at most 512 KB; your profile is on the drive here | the same, a mini card slot (decision 67) |
+| Top slot | the main cart slot: a game or a drive, at most 1 MB (decision 64) | the same (decision 67: "then they both match technically") |
 | Board ROM | 256 KB, OWL 85 | the same |
 | Device RAM | 32 KB, battery backed | the same |
 | Clock chip | MC146818 style, battery RAM holds the device settings | the same |
 | Link port | host (master) | device (slave), e.g. a Pocket used as a controller |
+| Controllers | two OQ 85 controller ports; on board Rev A also two USB ports (a USB keyboard, USB gamepads) | the built-in pad |
 
 The test boards that every tool uses are `tools/oq85_boards.py` (`station`, `pocket`).
 
@@ -63,9 +64,11 @@ keeps `$3A00-$3FFF` free for the song that plays behind it (decision 54).
 | `$FFE7` | UNLOCK | write `$5A` just before a CTRL write that sets a write-enable bit; reads `$5A` while armed |
 | `$FFE8` | STATUS | [0] side present [1] side write-protect [2] top present [3] top write-protect [4] side changed [5] top changed (write 1 to clear) [6] device RAM battery low |
 | `$FFE9` | MAP_ID | `$01` |
+| `$FFEA` | KEY_STATUS | [0] a typed key is waiting [1] a keyboard is plugged in [2] Shift held [3] Ctrl held [4] **text mode** (read/write: while set, the keyboard's character keys only type and stop acting as pad buttons; arrows, Enter and Esc still do). A write sets bit 4 from the value, and 1 in bit 0 takes the waiting key so the next one shows (decision 67; board Rev A rev 16) |
+| `$FFEB` | KEY_DATA | the waiting key, 0 when none: ASCII `$20-$7E`, `$08` backspace, `$09` tab, `$0D` enter, `$1B` escape, `$7F` delete, `$11-$14` up, down, left, right. The board queues up to 16 keys; more are dropped. Reset clears the queue and text mode |
 | `$FFEC/D` | RTC_ADDR, RTC_DATA | the clock chip (section 9) |
 
-Address on a source = (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, the Pocket's missing top slot
+Address on a source = (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, an empty slot
 and any address past a source's end read `$FF` and take no writes. A write reaches a source only with the slot's
 write-enable bit set, a source that is not board ROM, the card present with its write-protect slider off, and a RAM
 byte. Reset: both slots board ROM, base 0, PAGE_A 0, PAGE_B 1, CTRL 0. A PAGE_A write takes effect for the very next
@@ -132,6 +135,10 @@ flags, size, first block, when, owner key), `$0800` block table (one byte per 51
 File types: 1 note, 2 song (`.owa`), 3 save (reserved, not used at 1.0). A write puts the data first and the
 directory last, so a power cut leaves the old file or the new one.
 
+**When power fails (decision 75):** the board refuses a save write while the supply is failing (a write guard below
+about 4.5 V); the old save stays whole, so a program must not take a refused write as done (OWL's write-then-switch
+order already keeps the old copy).
+
 ## 7. Starting and leaving a program (the app lifecycle)
 **Starting** is `sys_launch` (entry 6) with r4 = the source (0 board ROM, 1 side, 2 top, 3 device RAM) and r5 = the
 program's first bank there. It checks the card and program headers, then: the display, the attribute map and the
@@ -156,6 +163,10 @@ page or OWSC functions the interrupted code uses. The stub adds about 115 cycles
   **`sys_exit` (entry 11)** once it has been held **20 frames**. `sys_exit` turns the sound off and goes back to OWL
   from anywhere, as if the entry had returned; OWL opens the launcher where it was, no logo. The frozen chip cannot
   stop a program from outside, so this is the program's job; the reset switch is the fallback.
+- **No suspend, so save often (decision 69):** the OWL button leaves the game; it does not pause it, and nothing keeps
+  the game's RAM. Every game saves or checkpoints often enough that leaving loses little: at each natural break (a
+  round, a level, a checkpoint, a menu) and whenever something worth keeping happens, with `game_save` (entry 78) or
+  the cart's own save memory, and offers to carry on from that save next time.
 - Returning from the entry does the same.
 
 **Keeping your place:** `save_place` / `load_place` (entries 7, 8) keep one 32-byte record per program key in the
@@ -198,7 +209,23 @@ in the Tray, X removes (asking first), OWL held opens the Tray (in OWL) or leave
 
 **OQ85.exe's keys** (`app/README.md`): arrows or WASD, A/B = Z/X (J/K), Start/Select = Enter (Space)/Shift, L/R =
 Q/E (L/R), X/Y = C/V, OWL = O, Tab fast forward, M sound, **F5 the reset switch**, **F9 "where is it?"** (names the
-OWL function the chip is in and writes `debug.txt`), F12 a picture, Esc stop.
+OWL function the chip is in and writes `debug.txt`), **F11 or Alt+Enter full screen**, F12 a picture, Esc stop.
+
+**Keyboards and gamepads (decision 67).** A keyboard does two things at once, on OQ85.exe and on board Rev A (its two
+USB ports, read by a small USB host chip through the FPGA) alike: each key works as its pad button (the key map
+above; F5 is the reset switch), and the key's character goes into the board's queue (`KEY_STATUS`/`KEY_DATA`,
+section 4), so text can be typed straight into a program. A program with a text field open sets **text mode**
+(`KEY_STATUS` bit 4) so letters only type, clears it when the field closes, and, when a key came through `KEY_DATA`
+in a frame, ignores that frame's new pad presses (Enter is also Start). OWL does all three in Notebook, names and
+the on-screen keyboard, and clears text mode at every start. Gamepads: on Rev A the first USB gamepad is player 1
+and the second player 2 (`PAD_STATE`/`PAD_STATE2`, `PAD_STATE3`/`PAD_STATE4`), beside the two OQ 85 controller
+ports; on OQ85.exe any XInput pad is player 1 (D-pad or left stick, A B X Y, Start, Back = Select, LB/RB = L/R, a
+trigger or the right stick's click = OWL).
+
+**The system volume (decision 67):** the device setting at clock chip `$11` (0 silent to 7; boot info `$0213`,
+`BI_SET + 3`, kept current by OWL). OWL's sounds and its music use it as `PSG_MASTER` bits 6-4. A program that
+wants to follow it writes `PSG_MASTER = $80 | (volume << 4) | channels`; the error beeps of the system ROM stay
+loud on purpose.
 
 ## 9. The clock chip
 MC146818 style, behind the mapper (`$FFEC` register select, `$FFED` data): 0 seconds, 2 minutes, 4 hours (24 h,
@@ -206,6 +233,9 @@ binary), 6 day of week (1-7), 7 date, 8 month, 9 year (0-99); the alarm bytes ar
 B bit 7 stops it. Battery RAM `$0E-$2D` holds the device settings (layout in `owl/sysrom/sysram.inc`: setup done,
 logo and chime off, 12-hour clock, volume, brightness, accent colour, TV scale, overscan, date format, Fletcher-16).
 `$2E-$30` hold the Time app's alarm. Read and write through kit entries 34 `rtc` and 35 `rtc_set`.
+**Programs (decision 74):** a program may write `RTC_ADDR` (`$FFEC`) and read `RTC_DATA` (`$FFED`) for the clock
+registers 0-9, battery RAM `$10` (the volume) and `$2E-$30` (the alarm); it never writes `RTC_DATA` (setting the
+clock and the settings is OWL's). The year register's 85-99 are 1985-1999 and 0-84 are 2000-2084 (decision 71).
 
 ## 10. The link port
 Station is the host (master), devices are slaves; the chip's link block in slave mode, a byte in each interrupt.
@@ -225,14 +255,25 @@ Files: `asm/link/l2_proto_*.owfc`, `tools/test_link.py` (a parser written from t
 
 ## 12. Not in the contract yet (the gaps at 1.0)
 Each needs code first; this page follows the code.
-1. **Game saves in OWL** (system ROM 0.6 has the calls, section 7): Arcade does not show a game's saves yet, and
-   removing a game leaves them. Files type 3 (save) stays reserved.
-2. **Songs dropped onto OQ85.exe** land on the card so Listen plays them.
-3. **Quick actions** on the launcher's icons: built after 1.0 (Start opens the icon's menu, decision 65); OWL only,
-   nothing for programs.
-4. **Text input** (`TEXT_INPUT_85`), **link play** between two machines and the **input model for link devices**
-   (keyboard, mouse) beyond a controller: the v0 draft listed them; nothing is built.
+1. (Done in OWL 85 1.1, decision 66: Arcade shows and deletes a game's saves. Files type 3 stays reserved.)
+2. (Done, decision 58: songs dropped onto OQ85.exe land on the card.)
+3. (Done, decision 65: quick actions; OWL only, nothing for programs.)
+4. **Link play** between two machines and **link devices** beyond a controller (a mouse): the v0 draft listed them;
+   nothing is built. Typed text no longer goes over the link: it is the board's keyboard registers (decision 67).
 5. **The clipboard** (v0 draft): not built; the Tray is the nearest thing.
 6. **Contract version numbers:** headers carry "lowest contract version" (0 everywhere so far). This page is v1, but
    no field says 1 yet; a program that needs anything above v0 has nothing to check against.
 7. **Resolution and SYS_CAPS checks** at launch: the header fields exist, `sys_launch` does not look at them.
+
+## 13. Planned: OQ-GPU 85 (decision 73; nothing built yet)
+The graphics card on Station 85's M.2 slot (a 2242 card, an ECP5 LFE5U-12F, 512 KB of 10 ns SRAM; 64 sprites on top of
+the chip's 32, a tile/rotate layer with a line table, a 256-colour palette, shadow sprites, FADE, mixed with the chip's
+picture by key colour; Pocket 85 has no slot). Every game must run without it.
+- **Mapping:** `SRC_B = 4` shows the card in slot B: its VRAM `$000000-$07FFFF` (write-only) through BASE_B and PAGE_B,
+  and its registers at BASE_B `$FF`, PAGE_B 1. SRC_A and SRC_B become 3-bit fields. MAP_ID stays `$01`.
+- **STATUS** bit 7: the card is in and ready.
+- **`$FFEE` CARD_CTRL:** write bit 0 to reset the card; reads say whether the card's ID matched and whether it is ready.
+- **Program header** `$8B` bit 7: the game is better with OQ-GPU 85 (`tools/owp.py`: `gpu85=True`).
+- A program whose own tiles live in slot B maps the card there only during VBlank.
+- **Boot:** the card's ID bytes at `$0234-$0237` in the boot info block (boot info version 1); the boot waits up to about
+  250 ms for the card; `sys_launch` and `sl_back` each write `$FFEE` once.

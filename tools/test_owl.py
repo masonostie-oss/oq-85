@@ -39,6 +39,7 @@ import oq85_boards as OB  # noqa: E402
 import oq85_emu       # noqa: E402
 import owfc           # noqa: E402
 import owp            # noqa: E402
+import owcard         # noqa: E402
 
 QUICK = "--quick" in sys.argv
 OUT = ROOT / "build" / "owl_test"
@@ -58,12 +59,30 @@ OW = 0x300
 D_BACK, D_CART_NOW, D_SYSTEM, D_SETUP, D_SLOT_GAME, D_GUEST, D_CARD_BLANK, D_CARD_BAD, D_PROFILE, D_LAUNCHER = range(1, 11)
 S_LOGO, S_NOTICE, S_LAUNCHER, S_STARTING, S_SETUP, S_SYSTEM, S_DRIVES, S_SETTINGS, S_TRAY = range(1, 10)
 PG = dict(boot=2, setup=3, profile=4, card=5, system=6, drives=7, settings=8, tray=9, tests=10, ask=11, notebook=12,
-          time=13, util=14, noteedit=15, listen=16, arcade=17)
+          time=13, util=14, noteedit=15, listen=16, arcade=17, dtools=18, dname=19, howto=20)
 KEYS = dict(U=1, D=2, L=4, R=8, A=16, B=32, SEL=64, ST=128)
 K2 = dict(OWL=1, LB=2, RB=4, X=8, Y=16)
+IDLE = 0x03E5                      # the kit's frame jobs (decision 66): frames, ring, rang, navy, tick, chg
 LABELS = ["DRIVES", "NOTEBOOK", "UTILITIES", "TIME", "LISTEN", "ARCADE", "CART", "SETTINGS"]
 FRAME = 133_333
 PROFILE_BANK = 1
+
+
+# Utilities' keypad (OWL 1.3), 4 x 5; the cursor starts on 0
+CALC_PAD = "cn%/789*456-123+0.<="
+
+
+def calc_path(text: str, start: int = 16) -> str:
+    """The key presses that type `text` on the calculator's keypad (the cursor is put back on 0 at the end)."""
+    out, at = [], start
+    for ch in text + "0":
+        to = CALC_PAD.index(ch)
+        r0, c0, r1, c1 = at >> 2, at & 3, to >> 2, to & 3
+        out += ["U" if r1 < r0 else "D"] * abs(r1 - r0) + ["L" if c1 < c0 else "R"] * abs(c1 - c0)
+        out.append("A")
+        at = to
+    out.pop()            # the last "0" only walks the cursor home
+    return " ".join(out)
 
 
 def check(name, ok, detail=""):
@@ -101,7 +120,7 @@ def profile_card(name="MASON", flags=0, tray=b"", diary=(), banks=4) -> bytearra
 
 
 def top_drive() -> bytearray:
-    """A 64 KB memory card for the top slot used as a drive (decision 63): a Files box over banks 1-3 with one note,
+    """A 64 KB memory card for the top slot used as a drive (decision 64): a Files box over banks 1-3 with one note,
     SHOPPING (10 bytes in block 5)."""
     card = owp.memory_card(4, "TOP DRIVE", 0x0BADCAFE, boxes=[(1, 3, "FILES", 1, 0x02, 3)])
     d = owp.BANK
@@ -360,9 +379,9 @@ def test_card_routines():
     def kit(n, args=b""):
         a = 0xC008 + 8 * n
         e.mem[0xF0:0xF0 + len(args)] = args
-        code = owfc.assemble(f".org $0400\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x400)
-        e.mem[0x400:0x400 + len(code)] = code
-        e.pc, e.r[7], e.halted = 0x400, 0xFF, False
+        code = owfc.assemble(f".org $7F00\nldi r2, #{a >> 8}\nldi r3, #{a & 255}\ncall p1\nhlt\n", base_addr=0x7F00)
+        e.mem[0x7F00:0x7F00 + len(code)] = code     # a game's own RAM (the kit's saves use OWL's scratch)
+        e.pc, e.r[7], e.halted = 0x7F00, 0xFF, False
         e.run(max_cycles=3_000_000, max_instr=None)
         return e.r[4]
 
@@ -535,7 +554,7 @@ def test_setup():
     b.keys("B")
     check("B deletes: OW", b.text(9, 17, 16).startswith("OW_"), b.text(9))
     b.keys("ST")
-    check("Start with a name goes on to the colours", b.has("PICK A COLOUR"))
+    check("Start with a name goes on to the colours", b.has("PICK A COLOR"))
     b.keys("R R A")
     check("then PopPol on or off", b.has("KEEP POPPOL ON"))
     b.keys("A")
@@ -570,7 +589,9 @@ def test_decisions():
 
     b = Box(board(side="blank"))
     b.until(lambda b: b.page() == PG["card"] and b.has("FORMAT THE CARD"), 100)
-    b.keys("A")
+    check("an empty card: Format is the first choice, so A keeps things (decision 67)",
+          b.has("THIS MEMORY CARD IS NEW AND EMPTY") and b.text(12, 6, 1) == ">", b.text(12))
+    b.keys("D A")
     check("Start without card: the launcher as a guest, saying nothing is kept; the blank card left blank",
           b.until(lambda b: b.in_launcher(), 120) and b.has("NOTHING WILL BE KEPT") and b.text(1, 0, 20) ==
           " OWL  GUEST - CARD N" and not any(b.side()[:64]))
@@ -610,9 +631,9 @@ def test_decisions():
     check("A held with a cart: it starts at once, no logo (the top cart's marks)", b.ow(0) in (D_CART_NOW, D_BACK) and
           b.ow(5) == 0 and b.ow(4) == 3 and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
 
-    b = Box(board("pocket", side="cart"))
+    b = Box(board("pocket", side="cart", pins=0x01))
     b.until(lambda b: b.ow(1) == 0xA5, 100)
-    check("a Pocket with only a game in its slot: started after the logo", b.ow(1) == 0xA5 and b.ow(4) == 2)
+    check("a Pocket with a game in its side slot and its main slot empty: started after the logo", b.ow(1) == 0xA5 and b.ow(4) == 2)
 
 
 # ---------------------------------------------------------------- 5. the launcher and its pages
@@ -674,12 +695,35 @@ def test_launcher():
     b.keys("B")
     check("any other button puts it away", not b.has("UP AND DOWN PICK A LINE") and b.sprite(4)[0] >= 240 and
           b.page() == PG["settings"])
-    b.keys("D D A D D A")
+    check("Settings' first lines (decision 67): Volume (5, a bar of five) and Set the date and time",
+          "VOLUME" in b.text(5) and "5" in b.text(5, 44, 3)
+          and b.has("SET THE DATE AND TIME") and b.text(24).endswith("[B] SAVE, BACK"), b.text(5) + b.text(24))
+    b.keys("R R L")
+    check("right and left change the system volume at once: the music's volume follows (6)",
+          b.m[0x0320 + 3] == 6 and b.m[0x03F1] == 6 and "6" in b.text(5, 44, 3), b.text(5))
+    b.keys("D A")
+    check("Set the date and time opens the clock page (Settings saved first)",
+          b.until(lambda b: b.page() == PG["system"] and b.has("SETTINGS: DATE AND TIME"), 100)
+          and b.has("UP/DOWN: CHANGE") and b.rtc()[0x11] == 6, b.screen())
+    b.keys(" ".join(["U"] * 59))
+    check("the year goes past 2084 to 1985 (OWL 1.3: the clock chip's 85-99 are 1985-1999)",
+          b.has("1985-") and not b.has("2085"), b.screen())
+    b.keys("A")
+    r = b.rtc()
+    import datetime
+    d = datetime.date(1900 + r[9], r[8], r[7])
+    check("A sets 1985 in the clock chip (year 85) with that day's weekday",
+          r[9] == 85 and r[6] == d.isoweekday() % 7 + 1, str((r[9], r[8], r[7], r[6])))
+    check("A sets the clock and goes back to Settings, the cursor on the same line",
+          b.until(lambda b: b.page() == PG["settings"] and b.has("LOGO AT POWER-ON"), 100))
+    b.keys("D D D A D D A")
     b.keys("B")
     s = b.rtc()[0x0E:0x2E]
-    check("changing the clock style and pausing the diary: the clock chip (checksum good) and the card keep them",
+    check("changing the clock style and pausing the diary: the clock chip (checksum good) and the card keep them; "
+          "the volume is in the boot info block for programs",
           b.until(lambda b: b.in_launcher(), 60) and s[2] & 8 and struct.unpack_from("<H", s, 30)[0] ==
-          owp.fletcher16(s, 0, 30) and b.prof(5)[0] & 1 and b.has("SETTINGS SAVED"))
+          owp.fletcher16(s, 0, 30) and b.prof(5)[0] & 1 and b.has("SETTINGS SAVED") and s[3] == 6
+          and b.m[0x0213] == 6, s.hex())
     b.keys("L A")
     check("Cart plays the game cart that is in (the top cart); it returns and OWL opens the launcher again",
           b.until(lambda b: b.ow(0) == D_BACK and b.in_launcher(), 100) and list(b.m[0x70:0x73]) == [0xC8, 0xE0, 0x5E])
@@ -734,7 +778,7 @@ def test_launcher():
     check("B held at power-on: the launcher, not the place (the cursor on Cart, the cart's icon)",
           b3.in_launcher() and b3.ow(2) == 6 and b3.page() == PG["boot"])
 
-    b = Box(board("pocket", side=profile_card()))
+    b = Box(board("pocket", side=profile_card(), pins=0x01))
     check("Pocket, memory card, no cart: launcher, cursor on Drives, Start is the menu",
           b.until(lambda b: b.in_launcher(4), 100) and b.ow(2) == 0 and b.text(24).endswith("[START] MENU"))
     # the quick actions (decision 65): Start opens a menu for the icon under the cursor
@@ -743,7 +787,7 @@ def test_launcher():
           "CARD INFO" in b.text(4) and "ADD TO TRAY" in b.text(5) and not b.has("PLAY THE CART"),
           b.screen())
     b.keys("A")
-    check("Card info opens Drives' card info by itself", b.until(lambda b: b.page() == PG["drives"], 60)
+    check("Card info opens Drives' card info by itself (page 18, Drives' tools)", b.until(lambda b: b.page() == PG["dtools"], 60)
           and b.has("CARD INFO") and b.has("SERIAL"), b.screen())
     b.keys("A")
     check("A closes it: back in the launcher, the cursor still on Drives",
@@ -782,6 +826,36 @@ def test_launcher():
 
 # ---------------------------------------------------------------- 6. the apps
 def test_apps():
+    # a real keyboard (board Rev A's KEY registers, decision 67): typed text goes straight into a note
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L A")
+    b.until(lambda b: b.page() == PG["notebook"] and b.has("+ NEW NOTE"), 60)
+    b.keys("A")
+    b.until(lambda b: b.page() == PG["noteedit"], 60)
+    b.bd.set_keyboard(True)
+    b.frames(2)
+    st = b.m[0xFFEA] & 0x13
+    for ch in "Dear OWLx":
+        b.bd.key_in(ord(ch))
+        b.frames(2)
+    b.bd.key_in(0x08)                                # backspace takes the x
+    b.frames(2)
+    b.bd.key_in(0x0D)
+    b.frames(2)
+    for ch in "2!":
+        b.bd.key_in(ord(ch))
+        b.frames(2)
+    b.frames(60)                                     # the board holds 16 keys; OWL catches up a key a redraw
+    check("a keyboard plugged in (KEY_STATUS bit 1), text mode on in the editor (bit 4: letters only type); typing goes "
+          "into the note without the on-screen keyboard, backspace and enter too, and the key queue is empty after",
+          st == 0x12 and b.has("DEAR OWL") and b.has("2!")
+          and not b.has("SHIFT") and b.m[0xFFEA] == 0x12, b.screen())
+    b.bd.key_in(0x1B)                                # escape keeps the note, as B does
+    ok = b.until(lambda b: b.page() == PG["notebook"], 60)
+    check("escape keeps the note: on the card as typed; text mode is off again in the list",
+          ok and b"Dear OWL\n2!" in b.side() and b.m[0xFFEA] == 0x02, b.screen())
+
     # Notebook: a new note typed on the keyboard, kept in the Files box OWL made on a 128 KB card
     b = Box(board(side=profile_card(banks=8)))
     b.until(lambda b: b.in_launcher(4), 100)
@@ -804,6 +878,48 @@ def test_apps():
     check("Drives after a power-off: the card's size and free space, the note in the file list",
           b2.until(lambda b: b.page() == PG["drives"], 60) and b2.has("128 KB CARD") and b2.has("KB FREE")
           and b2.has("HI"))
+    # Drives' tools (decision 66): Start, then the menu
+    b2.keys("ST A")
+    check("Start, File info: the note's kind and size",
+          b2.until(lambda b: b.has("FILE INFO"), 60) and b2.has("NOTE") and b2.has("2 BYTES"))
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["drives"] and b.has("KB FREE"), 60)
+    b2.keys("ST D D A")
+    check("Copy file: a copy whose name ends in 2", b2.until(lambda b: b.has("COPIED"), 60))
+    b2.keys("A")
+    check("both are in the list", b2.until(lambda b: b.page() == PG["drives"] and b.has("HI 2"), 60))
+    b2.keys("ST D A")
+    b2.until(lambda b: b.page() == PG["dname"], 60)
+    b2.keys("X X R A ST")
+    check("Rename file: the keyboard, the old name rubbed out, a new one typed, Start keeps it",
+          b2.until(lambda b: b.page() == PG["drives"], 60) and b"w               \x01" in b2.side())
+    b2.keys("ST D D D A")
+    check("Check the card: all is well", b2.until(lambda b: b.has("ALL IS WELL"), 60))
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["drives"], 60)
+    b2.keys("ST D D D D D A")
+    b2.until(lambda b: b.page() == PG["dname"], 60)
+    b2.keys("D A ST")
+    hdr = b2.side()[:64]
+    check("Rename the card: the header's name and its checksum written",
+          b2.until(lambda b: b.page() == PG["drives"], 60) and hdr[0x10:0x1B] == b"MASON CARDa" and
+          struct.unpack("<H", hdr[0x3E:0x40])[0] == owp.fletcher16(hdr, 0, 0x3E), hdr[0x10:0x20])
+    b2.keys("ST D D D D A D A")
+    check("Erase all files (after a yes): the list is empty",
+          b2.until(lambda b: b.page() == PG["drives"] and b.has("NO FILES YET"), 60))
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+    b2.keys("L A")
+    b2.until(lambda b: b.page() == PG["notebook"], 60)
+    b2.keys("A")
+    b2.until(lambda b: b.page() == PG["noteedit"], 60)
+    b2.keys("A")
+    b2.keys("D R R R R R A U R R A ST B")
+    b2.until(lambda b: b.page() == PG["notebook"], 60)
+    b2.keys("B")
+    b2.until(lambda b: b.in_launcher(), 60)
+    b2.keys("R A")
+    b2.until(lambda b: b.page() == PG["drives"] and b.has("HI"), 60)
     b2.keys("X")
     b2.keys("D A")
     check("X deletes a file after a yes: the list no longer has it", not b2.has("HI") and b2.page() == PG["drives"])
@@ -825,11 +941,18 @@ def test_apps():
     b2.keys("B")
     b2.until(lambda b: b.in_launcher(), 60)
 
-    # Utilities: the calculator, 7 + 8 = 15, then 100 / 7 = 14 and 2 left over
+    # Utilities: the calculator with decimals (OWL 1.3)
     b2.keys("L A")
     b2.until(lambda b: b.page() == PG["util"], 60)
-    b2.keys("U U U L A D D D R R R A U U U L L A D D D R A")
+    b2.keys(calc_path("7+8="))
     check("Utilities, Calc: 7 + 8 = 15", b2.page() == PG["util"] and b2.text(8).strip() == "15")
+    for seq, want in (("c100/7=", "14.2857"), ("c2/3=", "0.6667"), ("c1.5*1.5=", "2.25"), ("c.1+.2=", "0.3"),
+                      ("c200+10%=", "220"), ("c50*10%", "5"), ("c25%", "0.25"), ("c8/50%", "16"), ("c3-7.25=", "-4.25"), ("c1.20", "1.20"),
+                      ("c12.345<<<<", "12"), ("c99999999*10=", "TOO BIG"), ("c1/0=", "CAN'T DIVIDE BY 0"),
+                      ("c99999999.9999+.0001=", "TOO BIG"), ("c12345678*.0001=", "1234.5678"),
+                      ("c5n*3=", "-15"), ("c9+-", "9"), ("c6*7=/2=", "21")):
+        b2.keys(calc_path(seq))
+        check(f"Calc: {seq[1:]} shows {want}", b2.text(8).strip() == want, b2.text(8))
     b2.keys("RB A")
     check("Dice: A rolls two dice and adds them", b2.has("YOU ROLLED"))
     b2.keys("RB")
@@ -888,6 +1011,11 @@ def test_apps():
     b.until(lambda b: b.page() == PG["listen"], 60)
     b.keys("X")
     check("X in Listen stops it", b.m[0x3F0] == 0 and b.has("NOTHING"))
+    b.keys("ST")
+    check("Start in Listen opens its menu (decision 67): loop or once", b.has("PLAY ON A LOOP") and b.has("PLAY ONCE"),
+          b.screen())
+    b.keys("D A")
+    check("Play once: the loop is off", b.m[0x3F2] == 0 and b.has("LOOP OFF"), b.text(5))
     b.keys("B")
     b.until(lambda b: b.in_launcher(), 60)
 
@@ -922,7 +1050,7 @@ def test_apps():
     check("X removes it (after a yes): the banks go back to the Files box",
           box[0x12] == 6 and box[0x20:0x30] == bytes(16) and not b.has("ON YOUR CARD"), box.hex())
 
-    # two slots (decision 63): a drive in the top slot shows in Drives with its files; X deletes there
+    # two slots (decision 64): a drive in the top slot shows in Drives with its files; X deletes there
     spec = board(side=profile_card())
     spec.top, spec.top_ram = top_drive(), 0
     b = Box(spec)
@@ -971,7 +1099,96 @@ def test_apps():
     spec.rtc = bytes(r)
     b = Box(spec)
     b.until(lambda b: b.in_launcher(4), 100)
-    check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 200))
+    check("the alarm set in Time rings on the launcher in its minute", b.until(lambda b: b.has("ALARM! IT IS"), 400))
+
+    # decision 66: the alarm rings over an app too (the kit's frame wait), the screen dims when idle
+    spec = board(side=profile_card())
+    r = bytearray(spec.rtc)
+    r[0x2E], r[0x2F], r[0x30] = r[4], r[2], 1        # this minute: the kit looks every 256 frames, Time is open by then
+    spec.rtc = bytes(r)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("R A")                                    # the cursor is on Cart: R, Settings
+    b.until(lambda b: b.page() == PG["settings"], 60)
+    check("the alarm rings while an app is open (Settings; not only on the launcher)",
+          b.until(lambda b: b.m[IDLE + 2] != 0, 400) and b.page() == PG["settings"] and b.ow(3) != S_LAUNCHER)
+    b.m[IDLE] = (10790 & 255)
+    b.m[IDLE + 1] = 10790 >> 8
+    b.frames(20)
+    dim = b.m[IDLE] | b.m[IDLE + 1] << 8
+    b.keys("U")
+    check("no button for 3 minutes: the screen dims; a press brings it back",
+          dim == 10800 and b.m[IDLE] | b.m[IDLE + 1] << 8 < 100, str(dim))
+
+    # How do I...? (Ask, then its sixth line) and a game's saves in Arcade
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    c = bytearray(b.side())
+    key = bytes(b.bd.top.data[0x90:0x94])
+    P = PROFILE_BANK * owp.BANK
+    c[P + 0x1400:P + 0x1408] = key + bytes([2, 0, 0, 0])      # a save record (decision 57): the cart's key, slot 1
+    spec = board(side=c)
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("SEL")
+    b.until(lambda b: b.page() == PG["ask"], 60)
+    b.keys("D D D D D A")
+    b.until(lambda b: b.page() == PG["howto"], 60)
+    b.keys("A")
+    check("Ask, How do I...?: twelve questions; A on the first answers how saves work",
+          b.has("HOW DO I USE THE TRAY?") and b.has("HOW DO I TURN THE SOUND DOWN?") and b.has("A GAME SAVES TO ITS CART"))
+    b.keys(" ".join(["D"] * 11) + " A")
+    check("the last one: Settings' volume (decision 67)", b.has("OPEN SETTINGS: VOLUME"), b.screen())
+    b.keys("B")
+    check("B goes back to Ask", b.until(lambda b: b.page() == PG["ask"], 60))
+    b.hold_owl(5)
+    b.press(KEYS["B"])
+    b.until(lambda b: b.in_launcher(), 60)
+    b.keys("L A")                                    # the cursor is on Cart: L, Arcade
+    check("Arcade lists the cart's saves on your card (its save records)",
+          b.until(lambda b: b.page() == PG["arcade"], 60) and b.has("SAVES       SLOT 2"), b.screen())
+    b.keys("ST D A D A")
+    check("Start, Delete its saves (after a yes): the records are freed",
+          b.until(lambda b: b.has("SAVES       NONE YET"), 60) and b.prof(0x1400, 8) == bytes(8))
+
+    # tools/owcard.py (OQ85.exe's Card menu): a .txt put on the card from the PC is a note in Notebook; notes come back
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    c = bytearray(b.side())
+    tmp = OUT / "from pc.txt"
+    tmp.write_bytes(b"hello\r\nworld")
+    i, what = owcard.put_path(c, tmp)
+    b = Box(board(side=c))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("U L A")                                  # from Cart: up to Utilities, left to Notebook
+    ok = b.until(lambda b: b.page() == PG["notebook"] and b.has("FROM PC"), 60)
+    b.keys("D A")
+    check("a .txt put on the card by owcard: a note in Notebook, its two lines in the editor",
+          ok and what == "note" and b.until(lambda b: b.page() == PG["noteedit"] and b.has("WORLD"), 60), b.screen())
+    outs = owcard.export_notes(bytearray(b.side()), OUT / "notes")
+    check("owcard exports the notes as .txt files (PC line ends)",
+          len(outs) == 1 and outs[0].read_bytes() == b"hello\r\nworld", str(outs))
+
+    # a card taken out and put back while the launcher is up
+    b = Box(board(side=profile_card(banks=8)))
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.bd.set_pins(0)
+    check("the card taken out: the launcher says so and nothing is written to it",
+          b.until(lambda b: b.has("THE MEMORY CARD WAS TAKEN OUT"), 30) and b.m[0x260] == 0)
+    b.bd.set_pins(1)
+    check("the same card back: carry on", b.until(lambda b: b.has("YOUR CARD IS BACK"), 30) and b.m[0x260] == 1)
+
+    # the Files box is checked at every mount: blocks no file holds (a write cut off) are given back
+    c = bytearray(b.side())
+    fb = None
+    for e_ in range(8):
+        if c[0x40 + 16 * e_ + 15] == 3:
+            fb = c[0x40 + 16 * e_] * owp.BANK
+    c[fb + 0x800 + 9] = 0xFF                      # block 9 taken, but no file holds it
+    spec = board(side=c)
+    b = Box(spec)
+    check("power-on with a lost block in the Files box: put right, and the launcher says so",
+          b.until(lambda b: b.has("YOUR FILES WERE CHECKED AND PUT RIGHT"), 200) and b.side()[fb + 0x800 + 9] == 0)
 
 
 def test_song_drop():

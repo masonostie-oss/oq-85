@@ -15,7 +15,7 @@ Layouts (contract sections "Card header", "Memory cards: the box table", ".owp p
     +0 start bank (2)  +2 length in banks (2)  +4 name (8)  +C owner ID (2)  +E flags ([0] WP [1] in use)  +F type
   program header (game carts and .owp files), $80-$FF
     $80 magic "OWP" + format version 0  $84 type  $85 target chip  $86 lowest contract version  $87 lowest resolution
-    $88 size in banks (2)  $8A save blocks  $8B flags  $8C needed SYS_CAPS bits (2)  $8E entry address (2)
+    $88 size in banks (2)  $8A save blocks  $8B flags ([7] better with OQ-GPU 85, decision 73)  $8C needed SYS_CAPS bits (2)  $8E entry address (2)
     $90 author ID (2)  $92 program number (2)  $94 version (3)  $97 slot B page at start  $98 name (16)
     $A8 author name (16)  $B8 icon (page, offset 2)  $BB reserved (61)  $F8 bank checksum table (page, offset 2,
     1 reserved)  $FC body checksum (2)  $FE header checksum over $80-$FD (2)
@@ -88,9 +88,14 @@ def memory_card(banks: int, name: str, serial: int, boxes: list[tuple] | None = 
     return img
 
 
+FLAG_GPU85 = 0x80          # program header $8B bit 7: better with OQ-GPU 85 (decision 73)
+
+
 def program_header(*, ptype: int, banks: int, entry: int, name: str, author: str = "OSTIE WORKS", author_id: int = 1,
                    number: int = 1, version=(0, 1, 0), save_blocks: int = 0, flags: int = 0x01, caps: int = 0,
-                   b_page: int = 1, icon=(0, 0), bank_table=(0, 0), contract: int = 0, res: int = 1) -> bytearray:
+                   b_page: int = 1, icon=(0, 0), bank_table=(0, 0), contract: int = 0, res: int = 1,
+                   gpu85: bool = False) -> bytearray:
+    """gpu85: the game is better with an OQ-GPU 85 card in (header $8B bit 7, decision 73); it must still run without."""
     h = bytearray(128)
     h[0:4] = b"OWP\x00"
     h[4] = ptype
@@ -99,7 +104,7 @@ def program_header(*, ptype: int, banks: int, entry: int, name: str, author: str
     h[7] = res
     struct.pack_into("<H", h, 8, banks)
     h[0x0A] = save_blocks
-    h[0x0B] = flags
+    h[0x0B] = flags | (FLAG_GPU85 if gpu85 else 0)
     struct.pack_into("<HHHH", h, 0x0C, caps, entry, author_id, number)
     h[0x14:0x17] = bytes(version)
     h[0x17] = b_page
