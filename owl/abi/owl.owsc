@@ -122,6 +122,9 @@ const L_NO_CART = 10;            // Cart with no game cart in
 const L_ALARM_ON = 11;           // a quick action turned the alarm on
 const L_ALARM_OFF = 12;          //   or off
 const L_MUSIC_OFF = 13;          // a quick action stopped the music
+const L_FIXED = 14;              // the Files box was put right at mount (decision 66)
+const L_CARD_OUT = 15;           // the memory card was taken out
+const L_CARD_BACK = 16;          // the same card is back
 
 // the alarm, in the clock chip's battery RAM (set in Time, rung by the launcher)
 const R_AL_H = $2E;
@@ -147,6 +150,21 @@ const PG_UTIL = 14;              // 1 Utilities
 const PG_NOTE_ED = 15;           // Notebook's editor: command = the note's file entry (255 new)
 const PG_LISTEN = 16;            // 1 Listen
 const PG_ARCADE = 17;            // 1 Arcade
+const PG_DTOOLS = 18;            // Drives' tools (decision 66): (tool << 6) | file, or 192 + tool
+const PG_HOWTO = 20;             // 1 How do I...? (from Ask)
+const PG_DNAME = 19;             // Drives' naming tools: (1 << 6) | file (rename it), 197 (rename the card)
+const PG_NOTE_TOOLS = 21;        // Notebook's tools (decision 82): 1 the Start menu, 2 copy, 3 cut, 4 paste, 5 mark all
+                                 // (the note is in app RAM, its state in ns), 6 a new note of the clipboard; it opens
+                                 // the editor again with command NE_RESUME
+const PG_LINK = 22;              // the link cable (decision 82): a file's entry (send it, or receive), 255 receive
+
+// Notebook's editor and its tools page share the note in app RAM ($1000) and this (decision 82)
+struct NoteState { magic: u8, fe: u8, changed: u8, failed: u8, after: u8, _r: u8, tlen: u16, cur: u16, top: u16,
+                   mark: u16, msg: u8[40] }
+let ns: NoteState @ $02C0;      // OS RAM $02C0-$02F3 (decision 82)
+const NS_MAGIC = $A5;            // set while the note waits in RAM for the editor to take it back
+const NO_MARK = $FFFF;
+const NE_RESUME = 254;           // the editor's command: carry on with the note in RAM
 
 // what a page answers
 const ACT_LAUNCHER = 0;          // back to the launcher
@@ -181,6 +199,16 @@ const T_ICON = 1;                // an OWL app: app = launcher icon
 const T_PROGRAM = 2;             // a program: app = source, item = first bank
 
 // buttons
+// a USB keyboard's typed text (board Rev A rev 16, decision 67): KEY_STATUS [0] a key waiting [1] a keyboard plugged in
+// [2] Shift [3] Ctrl held [4] text mode (RW); a write sets bit 4, and 1 in bit 0 takes the key; KEY_DATA the key: ASCII
+// $20-$7E, $08 backspace, $09 tab, $0D enter, $1B escape, $7F delete, $11-$14 arrows
+const KS_TEXT = $10;
+const KEY_STATUS = $FFEA;
+const KEY_DATA = $FFEB;
+const K_UP = $11;
+const K_DOWN = $12;
+const K_LEFT = $13;
+const K_RIGHT = $14;
 const R_PAD = $40;
 const R_PAD2 = $41;
 const P_UP = 1;
@@ -211,6 +239,7 @@ const ST_CARTBOOT = 10;          // [0] start a cart at power-on without holding
 // the system ROM (owl/BOOT.md, owl/sysrom/sysext.owsc)
 extern fn fletcher16(from: u16 in p0, to: u16 in p2) -> u16 in p1 @ $C010;
 extern fn font_load(page: u8 in r4) @ $C020;
+extern fn card_check(src: u8 in r4) -> u8 in r4 @ $C030;
 extern fn sys_launch(src: u8 in r4, base: u8 in r5) -> u8 @ $C038;
 extern fn save_place(rec: u16 in p0) -> u8 @ $C040;
 extern fn load_place(rec: u16 in p0) -> u8 @ $C048;

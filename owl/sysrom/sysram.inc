@@ -44,7 +44,7 @@
 
 ; ---- the clock chip's battery RAM: device settings (registers $0E-$2D, read into BI_SET at boot) ---------------------
 ; $0E 'O' ($4F)   $0F layout version 0   $10 flags: [0] setup done [1] logo off [2] chime off [3] 12-hour clock
-; $11 volume   $12 brightness (Pocket)   $13 accent colour (RGB222)   $14 TV scale   $15 overscan x   $16 overscan y
+; $11 volume (0-7, decision 67)   $12 brightness (Pocket)   $13 accent colour (RGB222)   $14 TV scale   $15 overscan x   $16 overscan y
 ; $17 date format   $18-$2B reserved, 0   $2C-$2D Fletcher-16 over $0E-$2B (sum1, sum2)
 .equ RTC_SET_FIRST $0E
 .equ RTC_SET_COUNT 32

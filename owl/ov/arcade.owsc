@@ -1,7 +1,8 @@
 // OWL page 17: Arcade, the game shelf (the Master Bible's OWL '85 Play app; decision 54).
-//   command 1  the shelf: the games in the top and side slots first (either slot takes a game, decision 63), then
+//   command 1  the shelf: the games in the top and side slots first (either slot takes a game, decision 64), then
 //              the games installed on your memory card.  The game
 //              under the cursor shows its maker and your best six scores (games report them with score_submit).
+// The game's saves on your card are listed (games keep them with game_save, decision 57); Start can delete them.
 // A plays.  Start: install a slot's game on your card (Station; its banks come from the end of the Files box, which
 // must have them free) or remove an installed one (X does too; asks first; the banks go back to the Files box).
 // Its place (the game under the cursor) is kept.
@@ -142,6 +143,7 @@ fn detail() {
         }
         r += 16;
     }
+    saves_line();
     print(4, 18, "Your best");
     if r >= 512 || (buf[r + 4] | buf[r + 5]) == 0 {
         print(16, 18, "no scores yet");
@@ -157,6 +159,44 @@ fn detail() {
             print_num(x, row, v, 1);
         }
     }
+}
+
+// a save record (profile box, decision 57) of the game under the cursor?  The records are in buf2.
+fn is_save(r: u8) -> u8 {
+    let q: u8 = r << 3;
+    return buf2[q + 4] != 0 && buf2[q] == hdr[$10] && buf2[q + 1] == hdr[$11] && buf2[q + 2] == hdr[$12] &&
+           buf2[q + 3] == hdr[$13];
+}
+
+// row 17: the game's saves on your card (game_save keeps them in the profile box), by slot
+fn saves_line() {
+    prof_read(PF_SAVES, &buf2[0] as u16, SAVE_RECS * 8);
+    print(4, 17, "Saves");
+    let c: u8 = 16;
+    for r in 0..SAVE_RECS {
+        if is_save(r) != 0 && c < 46 {
+            c = print(c, 17, "slot ");
+            c = print_num(c, 17, buf2[(r << 3) + 4] as u16, 1);
+            c += 2;
+        }
+    }
+    if c == 16 {
+        print(16, 17, "none yet");
+    }
+}
+
+// Start, Delete its saves: the game's records are freed (asks first)
+fn delete_saves() {
+    if confirm("Delete this game's saves?", "Yes, delete them") == 0 {
+        return;
+    }
+    prof_read(PF_SAVES, &buf2[0] as u16, SAVE_RECS * 8);
+    for r in 0..SAVE_RECS {
+        if is_save(r) != 0 {
+            mem_fill(&buf2[r << 3] as u16, 8, 0);
+        }
+    }
+    prof_write(PF_SAVES, &buf2[0] as u16, SAVE_RECS * 8);
 }
 
 fn run() -> u8 {
@@ -212,15 +252,24 @@ fn run() -> u8 {
         if (k & P_START) != 0 {
             let m: u8 = 255;
             if installed(sel) != 0 {
-                m = menu("Remove from card");
+                m = menu("Remove from card|Delete its saves");
                 if m == 0 {
                     remove();
                 }
-            } else {
-                m = menu("Install on card");
+            } else if g_src[sel] != 0 {
+                m = menu("Install on card|Delete its saves");
                 if m == 0 {
                     install();
                 }
+            } else {
+                m = menu("Delete its saves");
+                if m == 0 {
+                    m = 1;
+                }
+            }
+            if m == 1 && ctx.ok != 0 {
+                read_hdr(g_src[sel], g_base[sel]);
+                delete_saves();
             }
             if m == 254 {
                 return ACT_LAUNCHER;
@@ -243,16 +292,9 @@ fn files_entry() -> u8 {
     return 255;
 }
 
-fn say(s: *u8) {
-    clear_rows(15, 23);
-    print(4, 18, s);
-    hint_bar("{A} OK");
-    wait_press(P_A | P_B);
-}
-
 fn install() {
     if os.card != C_PROFILE || has_fs == 0 {
-        say("Installing needs your memory card.");
+        say("Installing needs your memory card.", "");
         return;
     }
     let src: u8 = g_src[sel];
@@ -268,7 +310,7 @@ fn install() {
         }
     }
     if fe == 255 || free_e == 255 || hdr[9] != 0 || need == 0 || buf2[fe + 2] <= need {
-        say("Not enough room on your card.");
+        say("Not enough room on your card.", "");
         return;
     }
     // the Files box gives up its last `need` banks: their blocks must be free
@@ -277,7 +319,7 @@ fn install() {
     let k: u16 = first;
     while k < 256 && k < fs_blocks as u16 {
         if fs_fat[k] != B_FREE && fs_fat[k] != B_NONE {
-            say("Not enough room: your files use it.");
+            say("Not enough room: your files use it.", "");
             return;
         }
         k += 1;
@@ -322,7 +364,7 @@ fn install() {
     buf2[free_e + 15] = 2;
     card_xfer(1, 1, 0, $40, &buf2[0] as u16, 128);
     log(V_MADE, I_ARCADE, 0);
-    say("Installed. It plays without the cart.");
+    say("Installed. It plays without the cart.", "");
 }
 
 fn remove() {

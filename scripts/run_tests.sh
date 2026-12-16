@@ -42,6 +42,8 @@ echo "--- Ten 85 watch mode (bots playing on the screen vs the host engine and t
 python3 tools/test_ten85_watch.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Ten 85 play mode (a whole match played with the pad vs the host engine and the screen model)"
 python3 tools/test_ten85_play.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- Ten 85 game cart on the board with OWL (save chip, Continue, stats, table colors, volume, OWL button mid-turn, side slot)"
+python3 tools/test_ten85_cart.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Ten 85 sound (every note and jingle rendered by the emulator PSG and measured)"
 python3 tools/test_ten85_sound.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- REV3 packages 2 and 3 in the emulator vs the spec (timer, multiplier vs MulEmulator, two-pad scan)"

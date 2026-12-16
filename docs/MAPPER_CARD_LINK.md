@@ -31,7 +31,8 @@ program runs unchanged on the board. Try it: `python3 tools/parity.py <rom> --bo
 - **Unlock:** `$5A` to UNLOCK arms; any other mapper register write disarms. A CTRL write while not armed can clear
   write-enable bits but not set them. SHADOW needs no unlock. UNLOCK reads `$5A` while armed, else `$00`.
 - **Reset:** both slots board ROM, base 0, PAGE_A 0, PAGE_B 1, CTRL 0, not armed, changed bits 0. Reserved register
-  bits (SRC 7:2, CTRL 7:3) and reserved registers read 0.
+  bits (SRC 7:2, CTRL 7:3) and reserved registers read 0.  `$FFEA` KEY_STATUS and `$FFEB` KEY_DATA (decision 67) carry
+  a keyboard's typed text: see `docs/PLATFORM_CONTRACT.md` section 4.
 - **Card detect:** a change of a present line after reset sets STATUS bit 4 or 5 (insert or remove); power-on does
   not. A set and a clear in the same clock: the set wins.
 - **Addresses:** (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, the missing top slot of a Pocket and
@@ -44,7 +45,9 @@ program runs unchanged on the board. Try it: `python3 tools/parity.py <rom> --bo
 - **Checksums:** Fletcher-16 = (sum2 << 8) | sum1, both mod 255, stored little-endian. The body checksum and the bank
   table cover the image from `$0100` (the tag holds the headers and their own checksums).
 - **Save RAM of a kind 3 cart** follows its ROM banks.
-- **System ROM entries a program may call** (decision 55): 11 `sys_exit` and 76 `score_submit` (score in `$F0-$F1`).
+- **System ROM entries a program may call** (decision 55): 11 `sys_exit` and 76 `score_submit` (score in `$F0-$F1`);
+  from system ROM 0.6 also 37 `card_xfer`, 77 `call_bank`, 78 `game_save`, 79 `game_load` (decision 57,
+  docs/PLATFORM_CONTRACT.md).
   The OWL kit entries retired by the ROM plan (owl/sysrom/kit_abi.txt, `retired`) go to error E9; no game used them.
 
 ## Measured

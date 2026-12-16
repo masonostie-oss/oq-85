@@ -38,7 +38,7 @@ fn list_draw(sel: u8) {
                 print_time(36, 5 + k, fs_dir[i].hour, fs_dir[i].min);
             }
         }
-        hint_bar("{A} Open  {X} Delete  {Select} Help  {B} Back");
+        hint_bar("{A} Open  {X} Delete  {Start} Menu  {B} Back");
     } else {
         print(4, 6, "No memory card: notes are not kept.");
         hint_bar("{A} Open  {B} Back");
@@ -62,6 +62,13 @@ fn notes() -> u8 {
         }
         put_tile(2, 4 + sel, '>' - 32);
         wait_vblank();
+        if ms.moved != 0 {               // the pointer over a line picks it (decision 82)
+            ms.moved = 0;
+            if ms.row >= 4 && ms.row <= 4 + n {
+                put_tile(2, 4 + sel, 0);
+                sel = ms.row - 4;
+            }
+        }
         let k: u8 = pressed();
         let k2: u8 = pressed2();
         if (k | k2) == 0 {
@@ -92,6 +99,24 @@ fn notes() -> u8 {
             }
             list_draw(sel);
             settle_pad();
+        }
+        if (k & P_START) != 0 {          // a new note from the clipboard (decision 82)
+            let m: u8 = menu("New note|From the clipboard");
+            if m == 254 {
+                return ACT_LAUNCHER;
+            }
+            if m == 1 {
+                os.ov_arg = PG_NOTE_TOOLS;
+                os.ov_cmd = 6;
+                return ACT_PAGE;
+            }
+            if m == 0 {
+                sel = 0;
+                k = P_A;
+            } else {
+                list_draw(sel);
+                settle_pad();
+            }
         }
         if (k & P_A) != 0 {
             os.ov_arg = PG_NOTE_ED;

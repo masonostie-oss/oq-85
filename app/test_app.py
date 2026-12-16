@@ -69,7 +69,7 @@ def main():
         brom = bytearray(owl or b"") + b"\xFF" * max(0, 0x40000 - len(owl or b""))
         side = B.Card(card.read_bytes(), ram_from=0)
         regs = A.rtc_now(None, now)
-        bd = B.Board(bytes(brom), side, None, has_top=dev == "station", dram_size=0x8000, rtc=B.Rtc(regs))
+        bd = B.Board(bytes(brom), side, None, has_top=True, dram_size=0x8000, rtc=B.Rtc(regs))
         e = E.OQ85Emulator()
         e.pad_in = e.pad_in2 = 0
         e.load_rom(sysrom, 0xC000)
@@ -103,13 +103,13 @@ def main():
           and A.classify(roms["ten85"]) == "program" and A.classify(tmp / "station.owc") == "card")
     for dev in A.DEVICES:
         m = A.Machine(dev, sysrom=sysrom, owl=owl, cart=cart, card=tmp / f"{dev}.owc", now=now, folder=tmp / dev)
-        slot = m.board.top if dev == "station" else m.board.side
+        slot = m.board.top                 # both machines: the cart in the top (main) slot (decision 67)
         check(f"{dev}: cart in its slot with save RAM", slot is not None and slot.ram_from == len(img)
               and len(slot.data) == len(img) + 0x4000)
         slot.data[len(img) + 3] = 0x5A
         m.save_batteries()
         m2 = A.Machine(dev, sysrom=sysrom, owl=owl, cart=cart, card=tmp / f"{dev}.owc", now=now, folder=tmp / dev)
-        slot2 = m2.board.top if dev == "station" else m2.board.side
+        slot2 = m2.board.top
         check(f"{dev}: cart save kept", slot2.data[len(img) + 3] == 0x5A)
 
     # first-run setup on a new memory card: the profile is written to the card and kept after a power-off
@@ -185,6 +185,148 @@ def main():
           and w.name(w.sysrom.addr[w.sysrom.name.index("unimpl")], regs) == "system ROM: unimpl"
           and w.on_error_screen(w.error_lo) and not w.on_error_screen(m2.emu.pc),
           f"{list(w.recent)[-3:]}")
+
+    # the Card menu (decision 66): the card out and back in while OWL runs, a note from the PC, another card
+    import owcard
+    m2.set_card_present(False)
+    for _ in range(30):
+        m2.frame(0)
+    out_ok = m2.emu.mem[0x260] == 0
+    m2.set_card_present(True)
+    for _ in range(30):
+        m2.frame(0)
+    check("Card menu: taking the card out stops OWL writing to it; putting it back carries on",
+          out_ok and m2.emu.mem[0x260] == 1, f"ctx.ok {m2.emu.mem[0x260]}")
+    note = tmp / "shopping list.txt"
+    note.write_text("eggs\nmilk\n")
+    m2.set_card_present(False)
+    for _ in range(20):
+        m2.frame(0)
+    img = m2.card_image()
+    i, what = owcard.put_path(img, note)
+    m2.set_card_image(img)
+    m2.set_card_present(True)
+    for _ in range(30):
+        m2.frame(0)
+    m2.save_card()
+    names = [e["name"] for e in owcard.entries(bytearray(card.read_bytes()))]
+    check("Card menu: a .txt put on the running machine's card is a note in its Files box, saved to the card file",
+          what == "note" and "shopping list" in names and m2.emu.mem[0x260] == 1, str(names))
+    blank = tmp / "blank64.owc"
+    blank.write_bytes(owcard.new_card(64))
+    m2.set_card_present(False)
+    for _ in range(20):
+        m2.frame(0)
+    m2.card_path = blank
+    m2.set_card_image(blank.read_bytes())
+    m2.set_card_present(True)
+    pages = set()
+    for _ in range(120):
+        m2.frame(0)
+        pages.add(m2.emu.mem[0x0300 + 27])
+    check("Card menu: another card (a new blank 64 KB one) goes in: OWL mounts it and starts its profile setup",
+          4 in pages and m2.card_len == 4 * owp.BANK, f"pages {sorted(pages)}")
+    check("new blank cards: 64, 128 and 256 KB, each with one PROFILE box",
+          all(len(owcard.new_card(kb)) == kb * 1024 and owcard.new_card(kb)[8] == kb // 16 for kb in (64, 128, 256)))
+
+    # game controllers (decision 67): an XInput pad's state as the OQ 85's pad
+    import gamepad
+    P2 = lambda b: b << 8
+    check("a game controller: A, B, Start, Back = A, B, Start, Select; LB/RB = L/R; X/Y = X/Y; a trigger or the right "
+          "stick's click = OWL; the left stick past a third = the D-pad",
+          gamepad.to_pad(gamepad.X_A | gamepad.X_START) == E.PAD_BIT_A | E.PAD_BIT_START and
+          gamepad.to_pad(gamepad.X_B | gamepad.X_BACK) == E.PAD_BIT_B | E.PAD_BIT_SELECT and
+          gamepad.to_pad(gamepad.X_LB | gamepad.X_Y) == P2(E.PAD2_BIT_L | E.PAD2_BIT_Y) and
+          gamepad.to_pad(0, lt=255) == P2(E.PAD2_BIT_OWL) == gamepad.to_pad(gamepad.X_RTHUMB) and
+          gamepad.to_pad(0, lx=-20000, ly=20000) == E.PAD_BIT_LEFT | E.PAD_BIT_UP and
+          gamepad.to_pad(0, lx=5000, ly=-5000) == 0)
+    check("no XInput here (not Windows): no pads, nothing pressed", gamepad.Pads().pad() == 0 or sys.platform == "win32")
+
+    class FakeXInput:                            # pads in user slots 0 (A held) and 2 (B held); slots 1 and 3 empty
+        held = {0: gamepad.X_A, 2: gamepad.X_B}
+
+        def XInputGetState(self, i, ref):
+            if i not in self.held:
+                return 1167                      # ERROR_DEVICE_NOT_CONNECTED
+            ref._obj.Gamepad.wButtons = self.held[i]
+            return 0
+    pads = gamepad.Pads()
+    pads.dll = FakeXInput()
+    p1 = pads.pad()
+    check("two controllers: the first connected is player 1, the second player 2 (decision 60's two-pad play)",
+          p1 == E.PAD_BIT_A and pads.second == E.PAD_BIT_B and pads.connected == 2, f"{p1} {pads.second}")
+    m2.frame(0, E.PAD_BIT_B | P2(E.PAD2_BIT_X))
+    check("the window's frame gives player 2's buttons to pad 2 (PAD_STATE3 and PAD_STATE4)",
+          m2.emu.pad_in3 == E.PAD_BIT_B and m2.emu.pad_in4 == E.PAD2_BIT_X and m2.emu.pad_in == 0)
+    m2.frame(0)
+
+    # the keyboard registers (decision 67, board rev 16) behave the same in the Python board and the C core
+    def kbd(bd, reg_write, mem):
+        out = []
+        bd.set_keyboard(True)
+        bd.set_mods(True, False)
+        for c in (0x41, 0x09):
+            bd.key_in(c)
+        out.append((mem(0xFFEA), mem(0xFFEB)))
+        reg_write(0xFFEA, 0x11)                      # take a key, text mode on
+        out.append((mem(0xFFEA), mem(0xFFEB)))
+        reg_write(0xFFEA, 0x01)                      # take the last, text mode off
+        bd.set_mods(False, True)
+        out.append((mem(0xFFEA), mem(0xFFEB)))
+        return out
+    pe = E.OQ85Emulator()
+    pb = B.Board(bytes(0x40000), None, None)
+    pb.attach(pe)
+    py = kbd(pb, pb.reg_write, lambda a: pe.mem[a])
+    fast = None
+    if A.fast_available():
+        fe = A.F.FastEmulator()
+        fb = fe.attach_board(B.Board(bytes(0x40000), None, None))
+        fast = kbd(fb, fb.reg_write, lambda a: fe.mem[a])
+    check("keyboard registers: status (waiting, plugged in, Shift, Ctrl, text mode) and the queue, the same in the "
+          "C core", py == [(0x07, 0x41), (0x17, 0x09), (0x0A, 0x00)] and (fast is None or fast == py), f"{py} {fast}")
+
+    # 3b. OWL 85 1.4 (decision 82): the mouse registers in both cores, the clipboard bridge, two machines linked
+    def mouse(bd, reg_write, mem):
+        out = [mem(0xFFEE)]
+        bd.set_mouse(True)
+        bd.mouse_in(100, -30, 0)
+        bd.mouse_in(100, -5, 3)                      # the counters keep to -127..127
+        out.append(mem(0xFFEE))
+        reg_write(0xFFEE, 1)
+        out.append((mem(0xFFEE), mem(0xFFEF)))
+        reg_write(0xFFEE, 2)
+        out.append((mem(0xFFEE), mem(0xFFEF)))
+        bd.set_mouse(False)
+        out.append((mem(0xFFEE), mem(0xFFEF)))
+        return out
+    pe = E.OQ85Emulator()
+    pb = B.Board(bytes(0x40000), None, None)
+    pb.attach(pe)
+    py = mouse(pb, pb.reg_write, lambda a: pe.mem[a])
+    fast = None
+    if A.fast_available():
+        fe = A.F.FastEmulator()
+        fb = fe.attach_board(B.Board(bytes(0x40000), None, None))
+        fast = mouse(fb, fb.reg_write, lambda a: fe.mem[a])
+    check("mouse registers (board rev 17): nothing without a mouse; plugged in, buttons, motion waiting; a write of 1 "
+          "takes dx, 2 shows dy; pulled out reads 0 again; the same in the C core",
+          py == [0, 0x93, (0x83, 127), (0x8B, 256 - 35), (0, 0)] and (fast is None or fast == py), f"{py} {fast}")
+    lsdir = tmp / "linked"
+    ma = A.Machine("station", sysrom=sysrom, owl=owl, card=lsdir / "a.owc", now=now, folder=lsdir / "a")
+    ma.set_clipboard("Line one\r\nLine two\u00e9")
+    check("Edit menu's bridge: Windows text onto the OQ 85 clipboard in device RAM (line ends as $0A, characters "
+          "the font lacks left out), and back", ma.clipboard() == "Line one\nLine two"
+          and bytes(ma.board.dram[:6]) == b"CLIP\x11\x00", repr(ma.clipboard()))
+    if A.fast_available():
+        mb = A.Machine("pocket", sysrom=sysrom, owl=owl, card=lsdir / "b.owc", now=now, folder=lsdir / "b")
+        ma.link, mb.link, ma.link_lead = mb, ma, True
+        for _ in range(30):
+            mb.frame(0)
+            ma.frame(0)
+        check("the link cable: the first window runs both machines frame by frame (the C core's run_linked); the "
+              "second's own frames only set its buttons", ma.emu.frames == 30 and mb.emu.frames == 30,
+              f"{ma.emu.frames} {mb.emu.frames}")
 
     # 4. hashes for the packaged program's self-test
     hashes = A.selftest_hashes(tmp / "selftest")

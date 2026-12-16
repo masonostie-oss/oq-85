@@ -1,9 +1,10 @@
 // OWL page 16: Listen, music (the Master Bible's OWL '85 Play app; decision 54).
 //   command 1  the songs: three built in, then the songs in the memory card's Files box.  A plays one, X stops,
-//              left and right set the volume, Start: loop on or off.  The song keeps playing behind OWL's other apps
+//              left and right set the volume (the system volume, the same as in Settings; decision 67), Start: the
+//              menu (play on a loop or play once).  The song keeps playing behind OWL's other apps
 //              (the system ROM's frame wait plays it) and stops when a game starts.
 // The panel on top: the song playing, its time, four level bars (melody, harmony, bass, drums).  Its place (the song
-// under the cursor, loop, volume) is kept.
+// under the cursor, loop) is kept.
 
 include "../abi/owl.owsc";
 include "../gen/owl_art.owsc";
@@ -25,19 +26,21 @@ fn ov_main() -> u8 in $A000..$BFFF {
     if load_place(&place[0] as u16) != 0 {
         sel = place[0];
         mu.loop = place[1] & 1;
-        mu.vol = place[2] & 7;
     } else if mu.on == 0 {
         mu.loop = 1;
-        mu.vol = 5;
     }
+    let v0: u8 = mu.vol;
     has_fs = fs_mount();
     let a: u8 = run();
     set_key(KEY_LISTEN);
     mem_fill(&place[0] as u16, 32, 0);
     place[0] = sel;
     place[1] = mu.loop;
-    place[2] = mu.vol;
     save_place(&place[0] as u16);
+    if mu.vol != v0 {                    // the volume is the machine's: it goes back to the clock chip
+        os.set[ST_VOLUME] = mu.vol;
+        settings_save();
+    }
     mmio_write(PPU_CTRL, 0);
     return a;
 }
@@ -87,7 +90,7 @@ fn draw() {
             print(30, row, "on your card");
         }
     }
-    hint_bar("{A} Play  {X} Stop  Left/right volume  {B} Back");
+    hint_bar("{A} Play  {X} Stop  {Start} Menu  {B} Back");
     panel(1);
 }
 
@@ -197,11 +200,18 @@ fn run() -> u8 {
             panel(1);
         }
         if (k & P_START) != 0 {
-            mu.loop ^= 1;
-            panel(1);
+            let m: u8 = menu("Play on a loop|Play once");
+            if m == 254 {
+                return ACT_LAUNCHER;
+            }
+            if m < 2 {
+                mu.loop = m ^ 1;
+            }
+            draw();
+            settle_pad();
         }
         if (k & P_SELECT) != 0 {
-            if help("Start: loop on or off. Songs play on in OWL.") != 0 {
+            if help("Left/right: volume. Start: loop. Songs play on.") != 0 {
                 os.ov_arg = PG_ASK;
                 os.ov_cmd = 1;
                 return ACT_PAGE;

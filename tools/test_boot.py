@@ -152,9 +152,9 @@ def test_image():
     check("font.inc is what tools/gen_sysfont.py writes", r.returncode == 0, r.stdout.strip())
     check("the image is 16 KB and $FFF0 holds the Fletcher-16 of $C000-$FFDF",
           len(ROM) == 0x4000 and struct.unpack_from("<H", ROM, 0x3FF0)[0] == owp.fletcher16(ROM, 0, 0x3FE0))
-    check("$C000 is a long jump to boot, $C006 the version 0.7",
+    check("$C000 is a long jump to boot, $C006 the version 0.8",
           ROM[0:6] == bytes(owfc.assemble(f".org $C000\nldi r2, #{LABELS['boot'] >> 8}\nldi r3, #{LABELS['boot'] & 255}\njmp p1"))
-          and ROM[6:8] == b"\x00\x07")
+          and ROM[6:8] == b"\x00\x08")
     want = {0: None, 1: "fletch", 2: "puts", 3: "font_load", 4: "sys_error", 5: "card_check", 6: "sys_launch",
             7: "x_save_place", 8: "x_load_place", 9: "x_diary_log", 10: "x_card_io", 11: "sys_exit",
             **{n: build_sysrom.kit_target(name) for n, name in build_sysrom.KIT.items()}}
@@ -198,8 +198,8 @@ def test_good_boot():
     check("station: flags = cold boot, board ROM good, side and top present; settings invalid (the test clock's RAM "
           "is a pattern), no option, OWL sees the same flags",
           r.bi(1) == 0x1D and r.bi(4) == 0 and r.m[0x33] == 0x1D, f"{r.bi(1):02X}")
-    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.7",
-          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x07")
+    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.8",
+          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x08")
     check("station: board ROM record: present, both headers, bank 0 checksum; kind 1, entry $8100, slot B page 1, "
           "type 2, 8 banks", card(r, 0) == [0x0F, 1, 0x00, 0x81, 1, 2, 8, 0], str(card(r, 0)))
     check("station: side card record: a memory card (kind 2, 4 banks), no program",
@@ -227,12 +227,12 @@ def test_good_boot():
 
 # ---------------------------------------------------------------- 3. every other path
 def test_paths():
-    r = Run(board("pocket"))
+    r = Run(board("pocket", pins=0x01))
     good_boot_checks(r, "pocket")
-    check("pocket: flags = cold, board ROM good, side present, no top; top record empty",
+    check("pocket, its main cart slot empty: flags = cold, board ROM good, side present, no top; top record empty",
           r.bi(1) == 0x0D and card(r, 2) == [0] * 8, f"{r.bi(1):02X}")
-    r = Run(board("pocket", side="cart"))
-    check("pocket with only a game cart in its slot: the side record holds the program (kind 3, entry $8100), "
+    r = Run(board("pocket", side="cart", pins=0x01))
+    check("pocket with only a game card in its side slot: the side record holds the program (kind 3, entry $8100), "
           "OWL still starts", card(r, 1)[:4] == [0x07, 3, 0x00, 0x81] and r.m[0x30] == 0x0B, str(card(r, 1)))
     r = Run(board("station", pins=0x04))
     check("no side card: flag clear, side record 0, OWL starts", r.bi(1) == 0x15 and card(r, 1) == [0] * 8 and
@@ -295,7 +295,7 @@ def beeps_match(got: list[int], want: list[int]) -> bool:
 def err_checks(r: Run, code: int, line1: str, beeps: list[int], label: str, stops: bool = True):
     check(f"{label}: error screen 'OQ SYSTEM', 'ERROR E{code}', '{line1}', the footer; dark red background",
           r.text(2, 2, 9) == "OQ SYSTEM" and r.text(5, 2) == f"ERROR E{code}" and r.text(7, 2) == line1 and
-          r.text(23, 2) == "OQ SYSTEM ROM V0.7" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
+          r.text(23, 2) == "OQ SYSTEM ROM V0.8" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
           f"{r.text(5, 2)!r} {r.text(7, 2)!r}")
     check(f"{label}: beep code {beeps} (frames), then the ROM " + ("stops" if stops else "waits"),
           beeps_match(r.beeps(), beeps) and r.e.halted == stops, str(r.beeps()))
@@ -326,11 +326,11 @@ def test_errors():
     check("E4, A pressed: the top cart is launched the contract's way and its code runs (marks $70-$72, its slot B "
           "page read)", r.m[0x70] == 0xC8 and r.m[0x72] == 0x5E and r.m[0x71] == OB.top_cart()[0][0x2000],
           " ".join(f"{x:02X}" for x in r.m[0x70:0x73]))
-    r = Run(board("pocket", brom=brom), cycles=20_000_000)
+    r = Run(board("pocket", brom=brom, pins=0x01), cycles=20_000_000)
     check("E4 on a Pocket with only a memory card: 'NO GAME CART FOUND.', stops after the beeps",
           r.text(11, 2) == "NO GAME CART FOUND." and r.e.halted and beeps_match(r.beeps(), [LONG, SHORT, SHORT]))
-    r = Run(board("pocket", brom=brom, side="cart"), cycles=14_000_000, pad_at=(12_500_000, 0x10))
-    check("E4 on a Pocket with a game cart in its slot: A starts the cart from the side slot",
+    r = Run(board("pocket", brom=brom, side="cart", pins=0x01), cycles=14_000_000, pad_at=(12_500_000, 0x10))
+    check("E4 on a Pocket with a game card in its side slot: A starts the cart from the side slot",
           r.m[0x70] == 0xC8 and r.m[0x72] == 0x5E)
     code = stub_page(".org $8000\n.byte 0\n.org $8100\n    ldi r2, #$C4\n    ldi r3, #$00\n    call p1\n    hlt\n")
     r = Run(board("station", brom=owl_rom(code)), cycles=20_000_000)

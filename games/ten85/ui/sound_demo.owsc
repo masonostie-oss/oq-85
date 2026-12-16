@@ -3,6 +3,8 @@
 // Each effect is followed by a rest of about a second.  Run it with:  python3 emu/oq85_emu.py build/sound_demo.bin --cycles 80000000 --wav demo.wav
 const SND = 1;
 const J_NOTE = 8;
+const OWL_EXIT = 0;               // the bare chip: the fixed master volume
+let view: u8 = 0;                 // seat 0 is the person (the higher blip)
 
 fn pause(n: u8) {
     let pn: u8 = n;

@@ -32,7 +32,7 @@ def main():
            "--name", "OQ85", "--distpath", str(DIST), "--workpath", str(ROOT / "build" / "pyinstaller"),
            "--specpath", str(ROOT / "build" / "pyinstaller"),
            "--paths", str(ROOT / "emu"), "--paths", str(ROOT / "tools"), "--paths", str(ROOT / "asm"),
-           "--hidden-import", "oq85_spec_gen", "--hidden-import", "oq85_fast", "--hidden-import", "owa",
+           "--hidden-import", "oq85_spec_gen", "--hidden-import", "oq85_fast", "--hidden-import", "owa", "--hidden-import", "gamepad",
            "--add-binary", f"{lib}{sep}.",
            "--add-data", f"{APP / 'roms'}{sep}roms"]
     icon = APP / "oq85.ico"
