@@ -11,9 +11,18 @@ fn days_in(y: u8, m: u8) -> u8 {
     return mdays[m - 1];
 }
 
+// the clock chip keeps a two-digit year (register 9): 85-99 are 1985-1999, 0-84 are 2000-2084 (OWL 1.3).
+// Every 4th year in that span is a leap year, the same rule the chip uses.
+fn full_year(y: u8) -> u16 {
+    if y >= 85 {
+        return 1900 + y as u16;
+    }
+    return 2000 + y as u16;
+}
+
 // the day of the week, 1 = Sunday (the clock chip's register 6)
 fn weekday(y: u8, m: u8, d: u8) -> u8 {
-    let yy: u16 = 2000 + y;
+    let yy: u16 = full_year(y);
     if m < 3 {
         yy -= 1;
     }
@@ -23,8 +32,7 @@ fn weekday(y: u8, m: u8, d: u8) -> u8 {
 fn ck_draw(row: u8, f: u8) {
     fill_row(row, 0);
     fill_row(row + 1, 0);
-    let c: u8 = print(14, row, "20");
-    c = print_num(c, row, ck[0] as u16, 2);
+    let c: u8 = print_num(14, row, full_year(ck[0]), 4);
     put_tile(c, row, '-' - 32);
     c = print_num(c + 1, row, ck[1] as u16, 2);
     put_tile(c, row, '-' - 32);
@@ -37,8 +45,11 @@ fn ck_draw(row: u8, f: u8) {
             print(c + 1, row, "AM");
         }
     }
-    let at: u8 = 16;
-    if f == 1 {
+    let at: u8 = 14;
+    if f == 0 {
+        put_tile(16, row + 1, '^' - 32);
+        put_tile(17, row + 1, '^' - 32);
+    } else if f == 1 {
         at = 19;
     } else if f == 2 {
         at = 22;
@@ -89,7 +100,7 @@ fn clock_picker(row: u8) -> u8 {
         if (k & P_DOWN) != 0 {
             ck[f] -= 1;
         }
-        // keep each field in range (wrapping)
+        // keep each field in range (wrapping); the year runs 1985 .. 1999, 2000 .. 2084, then back to 1985
         if ck[0] == 255 {
             ck[0] = 99;
         } else if ck[0] > 99 {

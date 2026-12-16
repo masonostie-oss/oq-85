@@ -68,6 +68,23 @@ FRAME = 133_333
 PROFILE_BANK = 1
 
 
+# Utilities' keypad (OWL 1.3), 4 x 5; the cursor starts on 0
+CALC_PAD = "cn%/789*456-123+0.<="
+
+
+def calc_path(text: str, start: int = 16) -> str:
+    """The key presses that type `text` on the calculator's keypad (the cursor is put back on 0 at the end)."""
+    out, at = [], start
+    for ch in text + "0":
+        to = CALC_PAD.index(ch)
+        r0, c0, r1, c1 = at >> 2, at & 3, to >> 2, to & 3
+        out += ["U" if r1 < r0 else "D"] * abs(r1 - r0) + ["L" if c1 < c0 else "R"] * abs(c1 - c0)
+        out.append("A")
+        at = to
+    out.pop()            # the last "0" only walks the cursor home
+    return " ".join(out)
+
+
 def check(name, ok, detail=""):
     global fails
     print(("PASS " if ok else "FAIL ") + name + (f"  ({detail})" if detail else ""))
@@ -688,7 +705,15 @@ def test_launcher():
     check("Set the date and time opens the clock page (Settings saved first)",
           b.until(lambda b: b.page() == PG["system"] and b.has("SETTINGS: DATE AND TIME"), 100)
           and b.has("UP/DOWN: CHANGE") and b.rtc()[0x11] == 6, b.screen())
+    b.keys(" ".join(["U"] * 59))
+    check("the year goes past 2084 to 1985 (OWL 1.3: the clock chip's 85-99 are 1985-1999)",
+          b.has("1985-") and not b.has("2085"), b.screen())
     b.keys("A")
+    r = b.rtc()
+    import datetime
+    d = datetime.date(1900 + r[9], r[8], r[7])
+    check("A sets 1985 in the clock chip (year 85) with that day's weekday",
+          r[9] == 85 and r[6] == d.isoweekday() % 7 + 1, str((r[9], r[8], r[7], r[6])))
     check("A sets the clock and goes back to Settings, the cursor on the same line",
           b.until(lambda b: b.page() == PG["settings"] and b.has("LOGO AT POWER-ON"), 100))
     b.keys("D D D A D D A")
@@ -916,11 +941,18 @@ def test_apps():
     b2.keys("B")
     b2.until(lambda b: b.in_launcher(), 60)
 
-    # Utilities: the calculator, 7 + 8 = 15, then 100 / 7 = 14 and 2 left over
+    # Utilities: the calculator with decimals (OWL 1.3)
     b2.keys("L A")
     b2.until(lambda b: b.page() == PG["util"], 60)
-    b2.keys("U U U L A D D D R R R A U U U L L A D D D R A")
+    b2.keys(calc_path("7+8="))
     check("Utilities, Calc: 7 + 8 = 15", b2.page() == PG["util"] and b2.text(8).strip() == "15")
+    for seq, want in (("c100/7=", "14.2857"), ("c2/3=", "0.6667"), ("c1.5*1.5=", "2.25"), ("c.1+.2=", "0.3"),
+                      ("c200+10%=", "220"), ("c50*10%", "5"), ("c25%", "0.25"), ("c8/50%", "16"), ("c3-7.25=", "-4.25"), ("c1.20", "1.20"),
+                      ("c12.345<<<<", "12"), ("c99999999*10=", "TOO BIG"), ("c1/0=", "CAN'T DIVIDE BY 0"),
+                      ("c99999999.9999+.0001=", "TOO BIG"), ("c12345678*.0001=", "1234.5678"),
+                      ("c5n*3=", "-15"), ("c9+-", "9"), ("c6*7=/2=", "21")):
+        b2.keys(calc_path(seq))
+        check(f"Calc: {seq[1:]} shows {want}", b2.text(8).strip() == want, b2.text(8))
     b2.keys("RB A")
     check("Dice: A rolls two dice and adds them", b2.has("YOU ROLLED"))
     b2.keys("RB")
