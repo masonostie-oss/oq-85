@@ -44,6 +44,8 @@ echo "--- Ten 85 play mode (a whole match played with the pad vs the host engine
 python3 tools/test_ten85_play.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Ten 85 game cart on the board with OWL (save chip, Continue, stats, table colors, volume, OWL button mid-turn, side slot)"
 python3 tools/test_ten85_cart.py | grep -E "FAIL|ALL PASS|FAILED"
+echo "--- Jumper 85 greybox cart on the board with OWL (title, saves at checkpoints, Continue, a bot plays the whole level, a death, OWL button mid-play, volume)"
+python3 tools/test_jumper85.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- Ten 85 sound (every note and jingle rendered by the emulator PSG and measured)"
 python3 tools/test_ten85_sound.py | grep -E "FAIL|ALL PASS|FAILED"
 echo "--- REV3 packages 2 and 3 in the emulator vs the spec (timer, multiplier vs MulEmulator, two-pad scan)"

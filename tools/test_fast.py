@@ -175,6 +175,16 @@ def main():
         cart = bytearray((owl_dir / "ten85.owp").read_bytes())
         spec_kw["spec"].top, spec_kw["spec"].top_ram = cart, len(cart)
         compare("cart_ten85_station", **spec_kw)
+    # the Jumper 85 greybox cart in the top slot, A held at power-on: OWL starts it; A on the title, then running and jumping
+    if flt in "cart_jumper85_station" and (ROOT / "tools" / "build_jumper85.py").exists():
+        import build_jumper85
+        jp, _, _ = build_jumper85.build(ROOT / "build" / "fast_test", name="jumper85_fast")
+        seq = [(40 * FRAME, 0), (60 * FRAME, 0x10), (64 * FRAME, 0)]
+        seq += [(f, p | 0x08 | 0x20) for f, p in padseq_random(17, nf, start=200, bits=(0x04, 0x10))]
+        spec_kw = boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01), pad=0x10, padseq=seq)
+        cart = bytearray(jp.read_bytes())
+        spec_kw["spec"].top, spec_kw["spec"].top_ram = cart, len(cart)
+        compare("cart_jumper85_station", **spec_kw)
     # Start + Select held at power-on: the System screen request
     if flt in "owl_system_screen_pocket":
         compare("owl_system_screen_pocket", **boot("pocket", brom, pad=0xC0, padseq=[(30 * FRAME, 0)], frames=min(nf, 120)))
