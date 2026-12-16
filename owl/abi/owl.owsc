@@ -153,6 +153,18 @@ const PG_ARCADE = 17;            // 1 Arcade
 const PG_DTOOLS = 18;            // Drives' tools (decision 66): (tool << 6) | file, or 192 + tool
 const PG_HOWTO = 20;             // 1 How do I...? (from Ask)
 const PG_DNAME = 19;             // Drives' naming tools: (1 << 6) | file (rename it), 197 (rename the card)
+const PG_NOTE_TOOLS = 21;        // Notebook's tools (decision 82): 1 the Start menu, 2 copy, 3 cut, 4 paste, 5 mark all
+                                 // (the note is in app RAM, its state in ns), 6 a new note of the clipboard; it opens
+                                 // the editor again with command NE_RESUME
+const PG_LINK = 22;              // the link cable (decision 82): a file's entry (send it, or receive), 255 receive
+
+// Notebook's editor and its tools page share the note in app RAM ($1000) and this (decision 82)
+struct NoteState { magic: u8, fe: u8, changed: u8, failed: u8, after: u8, _r: u8, tlen: u16, cur: u16, top: u16,
+                   mark: u16, msg: u8[40] }
+let ns: NoteState @ $02C0;      // OS RAM $02C0-$02F3 (decision 82)
+const NS_MAGIC = $A5;            // set while the note waits in RAM for the editor to take it back
+const NO_MARK = $FFFF;
+const NE_RESUME = 254;           // the editor's command: carry on with the note in RAM
 
 // what a page answers
 const ACT_LAUNCHER = 0;          // back to the launcher

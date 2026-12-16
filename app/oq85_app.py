@@ -51,11 +51,12 @@ except Exception:          # pragma: no cover
 def fast_available() -> bool:
     return F is not None and F.available()
 
-APP_VERSION = "1.1"
+APP_VERSION = "1.4"
 BANK = 0x4000
 PAGE = 0x2000
 FRAMES_PER_SECOND = 60          # the clock chip ticks once per 60 emulated frames (one emulated second)
 CHIP_FPS = 8_000_000 / 133_200  # the chip's real frame rate (60.06)
+CLIP_MAX = 8000                 # the clipboard's most (owl/kit/kit_decl.owsc)
 MAX_CARD = 16 * 0x4000          # the biggest memory card (256 KB): the card slot's buffer, so any card can go in
 CARD_BANKS = 8                  # a 128 KB memory card (the OWL 85 plan's standard); older 64 KB cards grow to it
 DRAM_SIZE = 0x8000
@@ -78,6 +79,8 @@ CONTROLS = [
     ("Where is the chip? (debug help)", "F9"),
     ("Save a picture", "F12"),
     ("Stop", "Esc or close the window"),
+    ("Copy / cut / paste in Notebook", "Ctrl+C / Ctrl+X / Ctrl+V"),
+    ("A / B / Start with the mouse (Station)", "left / right / middle click"),
 ]
 
 KEYS = {
@@ -261,6 +264,8 @@ class Machine:
             self.board_spec = self._make_board(owl)
         self.emu = self._power_on()
         self.frames_left_in_second = FRAMES_PER_SECOND
+        self.link = None                    # the other machine on the link cable (decision 82), or None
+        self.link_lead = False              # True: this machine runs both, cycle by cycle (the C core's run_linked)
 
     # ---- batteries
     def _clock_file(self) -> Path:
@@ -349,12 +354,39 @@ class Machine:
         e.pad_in2 = (pad >> 8) & 0xFF
         e.pad_in3 = pad2 & 0xFF
         e.pad_in4 = (pad2 >> 8) & 0xFF
-        e.run_frame()
+        if self.link is not None:
+            if not self.link_lead:          # both chips on one cable run together: the other window runs this one
+                return
+            e.run_linked(self.link.emu, frames=1)
+            self.link.clock_frame()
+        else:
+            e.run_frame()
+        self.clock_frame()
+
+    def clock_frame(self) -> None:
+        """The clock chip ticks once every 60 frames (one emulated second)."""
         if self.board is not None:
             self.frames_left_in_second -= 1
             if self.frames_left_in_second <= 0:
                 self.frames_left_in_second = FRAMES_PER_SECOND
                 self.board.rtc_tick()
+
+    # ---- the clipboard in device RAM (system ROM 0.8, decision 82): "CLIP", the length (2), the text from $0010
+    def clipboard(self) -> str:
+        d = bytes(self.board.dram[:0x2000]) if self.board is not None else b""
+        if d[:4] != b"CLIP":
+            return ""
+        n = min(d[4] | (d[5] << 8), CLIP_MAX)
+        return d[0x10:0x10 + n].decode("latin-1")
+
+    def set_clipboard(self, text: str) -> int:
+        """Windows text onto the OQ 85's clipboard: line ends as one $0A, characters the font has, 8,000 at most."""
+        t = text.replace("\r\n", "\n").replace("\r", "\n")
+        data = bytes(ord(c) for c in t if c == "\n" or 0x20 <= ord(c) < 0x7F)[:CLIP_MAX]
+        d = self.board.dram
+        d[0x10:0x10 + len(data)] = data
+        d[0:6] = b"CLIP" + bytes([len(data) & 255, len(data) >> 8])
+        return len(data)
 
     # ---- the memory card while the machine runs (the window's Card menu, decision 66)
     def has_card(self) -> bool:
@@ -746,8 +778,9 @@ class App:
 class Game:
     """The running machine's window."""
 
-    def __init__(self, app: App, m: Machine, title: str, scale: int):
+    def __init__(self, app: App, m: Machine, title: str, scale: int, second: bool = False):
         tk = app.tk
+        self.second = second               # the second machine on the link cable (decision 82): its own window
         self.app, self.m, self.scale = app, m, max(1, scale)
         self.win = tk.Toplevel(app.root)
         self.win.title(f"OQ 85 - {title}")
@@ -762,6 +795,11 @@ class Game:
         self.lines = []
         if getattr(m, "board", None) is not None and hasattr(m.board, "set_keyboard"):
             m.board.set_keyboard(True)           # the computer's keyboard is plugged in (KEY_STATUS bit 1)
+        self.mouse_on = False                    # the computer's mouse as the board's USB mouse (decision 82)
+        self.m_last = None                       # the PC pointer's last place on the screen, in OQ pixels
+        self.m_btn = 0
+        self.m_sync = True                       # the next motion puts OWL's pointer under the PC's
+        self.other = None                        # the other machine's window on the link cable
         self.status = tk.StringVar(value="starting...")
         self.lines.append(tk.Label(self.win, textvariable=self.status, anchor="w", padx=6, font=("Consolas", 9)))
         self.note = tk.StringVar(value="")
@@ -769,7 +807,7 @@ class Game:
         self._card_menu(tk)
         self.lines.append(tk.Label(self.win, anchor="w", padx=6, fg="#555",
                  text="Arrows/WASD  Z=A  X=B  Enter=Start  Shift=Select  Q/E=L/R  C/V=X/Y  O=OWL  Tab=fast  M=mute  "
-                      "F5=reset  F9=where  F11=full screen  F12=picture  Esc=stop  (a game controller works too)"))
+                      "F5=reset  F9=where  F11=full screen  F12=picture  Esc=stop  (a game controller and the mouse work too)"))
         for lb in self.lines:
             lb.pack(fill="x")
         self.photo = None
@@ -786,6 +824,13 @@ class Game:
         self.stopped_note = None                  # set when the error screen comes up or the chip stops
         self.win.bind("<KeyPress>", self.on_press)
         self.win.bind("<KeyRelease>", self.on_release)
+        self.canvas.bind("<Motion>", self.on_motion)
+        self.canvas.bind("<Enter>", lambda ev: setattr(self, "m_sync", True))
+        for n, bit in ((1, 1), (2, 4), (3, 2)):             # Tk: 1 left, 2 middle, 3 right
+            self.canvas.bind(f"<ButtonPress-{n}>", lambda ev, b=bit: self.on_button(b, True))
+            self.canvas.bind(f"<ButtonRelease-{n}>", lambda ev, b=bit: self.on_button(b, False))
+        if getattr(m, "board", None) is not None and hasattr(m.board, "set_mouse") and m.device == "station":
+            self.set_mouse(True)                 # Station 85's board has the USB ports (Board Rev A)
         self.win.protocol("WM_DELETE_WINDOW", self.stop)
         self.win.focus_force()
         self.win.after(1, self.tick)
@@ -797,6 +842,20 @@ class Game:
         self.cmenu = tk.Menu(bar, tearoff=0)
         bar.add_cascade(label="Card", menu=self.cmenu)
         self.win.configure(menu=bar)
+        if getattr(self.m, "board", None) is not None:
+            # the clipboard, the mouse and the link cable (OWL 85 1.4, decision 82)
+            em = tk.Menu(bar, tearoff=0)
+            bar.add_cascade(label="Edit", menu=em)
+            em.add_command(label="Copy the OQ 85 clipboard to Windows", command=self.clip_to_pc)
+            em.add_command(label="Paste Windows text onto the OQ 85 clipboard", command=self.clip_from_pc)
+            self.dmenu = tk.Menu(bar, tearoff=0)
+            bar.add_cascade(label="Devices", menu=self.dmenu)
+            self.dmenu.add_command(label="Plug in the mouse", command=lambda: self.set_mouse(not self.mouse_on),
+                                   state="normal" if self.m.device == "station" else "disabled")
+            if self.m.fast and not self.second:
+                self.dmenu.add_separator()
+                self.dmenu.add_command(label="Link cable: plug in a Station 85", command=lambda: self.plug_other("station"))
+                self.dmenu.add_command(label="Link cable: plug in a Pocket 85", command=lambda: self.plug_other("pocket"))
         if not self.m.has_card():
             self.cmenu.add_command(label="No memory card in this machine", state="disabled")
             return
@@ -898,6 +957,94 @@ class Game:
         if p:
             self._use_card(p)
 
+    # ---- the mouse (decision 82): the PC's pointer over the picture drives the board's USB mouse
+    def set_mouse(self, on: bool) -> None:
+        self.mouse_on = on
+        self.m.board.set_mouse(on)
+        self.canvas.configure(cursor="none" if on else "")
+        self.m_last, self.m_btn, self.m_sync = None, 0, True
+        if hasattr(self, "dmenu"):
+            self.dmenu.entryconfigure(0, label="Unplug the mouse" if on else "Plug in the mouse")
+
+    def _oq_xy(self, ev):
+        ox, oy = self.canvas.coords(self.item)
+        x = int((ev.x - ox) // self.scale)
+        y = int((ev.y - oy) // self.scale)
+        return max(0, min(E.VID_W - 1, x)), max(0, min(E.VID_H - 1, y))
+
+    def on_motion(self, ev) -> None:
+        if not self.mouse_on:
+            return
+        x, y = self._oq_xy(ev)
+        if self.m_sync:                     # OWL's pointer to the PC's (OWL keeps it at $02A1-$02A3 in OS RAM)
+            mem = self.m.emu.mem
+            px, py = mem[0x02A1] | (mem[0x02A2] << 8), mem[0x02A3]
+            if mem[0x02A0] == 1 and px < E.VID_W and py < E.VID_H:
+                self.m_last = (px, py)
+            self.m_sync = False
+        if self.m_last is not None:
+            dx, dy = x - self.m_last[0], y - self.m_last[1]
+            if dx or dy:
+                self.m.board.mouse_in(dx, dy, self.m_btn)
+        self.m_last = (x, y)
+
+    def on_button(self, bit: int, down: bool) -> None:
+        if not self.mouse_on:
+            return
+        self.m_btn = (self.m_btn | bit) if down else (self.m_btn & ~bit)
+        self.m.board.mouse_in(0, 0, self.m_btn)
+        self.win.focus_force()
+
+    # ---- the clipboard (decision 82): the OQ 85's lives in device RAM; these move it to and from Windows
+    def clip_to_pc(self) -> None:
+        t = self.m.clipboard()
+        if not t:
+            self._say("The OQ 85's clipboard is empty.")
+            return
+        self.win.clipboard_clear()
+        self.win.clipboard_append(t.replace("\n", "\r\n"))
+        self._say(f"Copied {len(t)} characters to the Windows clipboard.")
+
+    def clip_from_pc(self) -> None:
+        try:
+            t = self.win.clipboard_get()
+        except Exception:
+            t = ""
+        if not t:
+            self._say("The Windows clipboard has no text.")
+            return
+        n = self.m.set_clipboard(t)
+        self._say(f"The OQ 85's clipboard now holds {n} characters: paste them with Ctrl+V or Start, Paste.")
+
+    # ---- the link cable (decision 82): a second machine in its own window, both run together cycle by cycle
+    def plug_other(self, device: str) -> None:
+        if self.other is not None:
+            self._say("A machine is already on the link cable. Close its window to unplug it.")
+            return
+        folder = user_dir() / f"linked {device}"
+        try:
+            sysrom = self.m.rom
+            owl = bytes(self.m.board.rom)
+            m2 = Machine(device, sysrom=sysrom, owl=owl, card=folder / "memory_card.owc", folder=folder)
+            m2.map_path = getattr(self.m, "map_path", None)
+        except Exception as exc:
+            self._say(f"Could not start the second machine: {exc}")
+            return
+        g = Game(self.app, m2, DEVICES[device] + "  ·  on the link cable", self.scale, second=True)
+        self.other, g.other = g, self
+        self.m.link, m2.link = m2, self.m
+        self.m.link_lead, m2.link_lead = True, False
+        self._say(f"A {DEVICES[device]} is on the link cable (its card: {folder / 'memory_card.owc'}). "
+                  "In Drives: Start, Link cable... to send or receive a file.")
+
+    def unplug_other(self) -> None:
+        o = self.other
+        if o is None:
+            return
+        self.other, o.other = None, None
+        self.m.link = o.m.link = None
+        self.m.link_lead = o.m.link_lead = False
+
     def _mods(self, k: str, down: bool) -> None:
         b = getattr(self.m, "board", None)
         if b is None or not hasattr(b, "set_mods"):
@@ -915,6 +1062,11 @@ class Game:
         ch = getattr(ev, "char", "")
         self._mods(k, True)
         b = getattr(self.m, "board", None)
+        if self.ctrl and len(k) == 1 and k.isalpha() and b is not None and hasattr(b, "key_in"):
+            # Ctrl and a letter (decision 82): the board queues the letter with KEY_STATUS's Ctrl bit held (Ctrl+C,
+            # Ctrl+X, Ctrl+V, Ctrl+A in Notebook); it is not a pad button
+            b.key_in(ord(k.lower()))
+            return
         if getattr(b, "text_mode", 0) and (k in ("Escape", "Tab") or k.startswith(("Shift", "Control"))
                                             or (len(ch) == 1 and 0x20 <= ord(ch) < 0x7F)):
             # text mode (board rev 16, decision 67): a character key only types; arrows and Enter still press the pad
@@ -1086,6 +1238,7 @@ class Game:
         if not self.running and self.win is None:
             return
         self.running = False
+        self.unplug_other()
         notes = []
         try:
             self.m.stop_sound()
@@ -1106,7 +1259,8 @@ class Game:
         except Exception:
             pass
         self.win = None
-        self.app.game_closed(("Saved " + ", ".join(notes) + ".") if notes else "Stopped.")
+        if not self.second:
+            self.app.game_closed(("Saved " + ", ".join(notes) + ".") if notes else "Stopped.")
 
 
 # ------------------------------------------------------------------------------------------------ self-test

@@ -69,6 +69,9 @@ def _load():
         "oq_board_key_in": (None, [P, I]),
         "oq_board_set_keyboard": (None, [P, I]),
         "oq_board_set_mods": (None, [P, I]),
+        "oq_board_set_mouse": (None, [P, I]),
+        "oq_board_mouse_in": (None, [P, I, I, I]),
+        "oq_run_linked": (None, [P, P, LL, LL]),
         "oq_board_reg_write": (None, [P, I, I]),
         "oq_board_text_mode": (I, [P]),
         "oq_board_buf": (U8P, [P, I, C.POINTER(C.c_int)]),
@@ -188,6 +191,14 @@ class FastBoard:
     def set_keyboard(self, present: bool) -> None:
         self._e._lib.oq_board_set_keyboard(self._e._h, int(bool(present)))
 
+    def set_mouse(self, present: bool) -> None:
+        """A USB mouse plugged in or pulled out (MOUSE $FFEE bit 7, decision 82)."""
+        self._e._lib.oq_board_set_mouse(self._e._h, int(bool(present)))
+
+    def mouse_in(self, dx: int, dy: int, buttons: int) -> None:
+        """One mouse report: motion added to the board's counters, the buttons held ([0] left [1] right [2] middle)."""
+        self._e._lib.oq_board_mouse_in(self._e._h, int(dx), int(dy), int(buttons))
+
 
 class _Psg:
     decim = 80
@@ -289,6 +300,13 @@ class FastEmulator:
 
     def run_frame(self) -> None:
         self._lib.oq_run_frame(self._h)
+
+    def run_linked(self, other: "FastEmulator", frames: int = 1, max_cycles: int | None = None) -> None:
+        """This machine and `other` joined by a link cable (decision 82), cycle by cycle, until this one has made
+        `frames` more frames (tools/link2.py run_emu() is the reference)."""
+        if max_cycles is None:
+            max_cycles = (frames + 1) * 4 * 592 * 225     # a frame is 2 x 592 x 225 cycles; twice that to spare
+        self._lib.oq_run_linked(self._h, other._h, max_cycles, frames)
 
     # ---- the board
     def attach_board(self, b) -> FastBoard:

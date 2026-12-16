@@ -205,6 +205,13 @@ fn run() -> u8 {
             put_tile(2, 8 + sel, '>' - 32);
         }
         wait_vblank();
+        if ms.moved != 0 {               // the pointer over a file picks it (decision 82)
+            ms.moved = 0;
+            if ms.row >= 8 && ms.row < 8 + nfiles {
+                put_tile(2, 8 + sel, 0);
+                sel = ms.row - 8;
+            }
+        }
         let k: u8 = pressed();
         let k2: u8 = pressed2();
         if (k | k2) == 0 {
@@ -261,9 +268,17 @@ fn run() -> u8 {
             settle_pad();
         }
         if (k & P_START) != 0 && os.card == C_PROFILE && has_fs != 0 && tab == 0 {
-            let m: u8 = menu("File info|Rename file|Copy file|Check the card|Erase all files|Rename the card|Card info");
+            let m: u8 = menu("File info|Rename file|Copy file|Check the card|Erase all files|Rename the card|Card info|Link cable...");
             if m == 254 {
                 return ACT_LAUNCHER;
+            }
+            if m == 7 {                  // send the file under the cursor, or receive one (decision 82)
+                os.ov_arg = PG_LINK;
+                os.ov_cmd = 255;
+                if nfiles != 0 {
+                    os.ov_cmd = fs_nth(0, sel);
+                }
+                return ACT_PAGE;
             }
             if m < 7 && (m >= 3 || nfiles != 0) {
                 // the tools are page 18 (Drives' tools); it comes back here

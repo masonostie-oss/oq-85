@@ -37,6 +37,17 @@ The start window's **New...** button (beside Memory card) makes a blank card too
 The app remembers what you picked last time. **Station 85** and **Pocket 85** have the same two slots: the cart goes
 in the main slot on top, the memory card in the side slot (the Pocket's is a mini card slot; decision 67).
 
+## Mouse, clipboard and link cable (OQ85.exe 1.4)
+- **The mouse:** on a Station 85 your PC's mouse is the OQ 85's USB mouse. Move it over the game window and OWL shows
+  its pointer; left click = A, right click = B, the middle button = Start. **Devices, Unplug the mouse** gives you the
+  Windows pointer back (the Pocket starts without one).
+- **The clipboard:** **Edit, Copy the OQ 85 clipboard to Windows** and **Edit, Paste Windows text onto the OQ 85
+  clipboard** (up to 8,000 characters). In Notebook, Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+A work, or press Start for the menu.
+- **Link cable:** **Devices, Link cable: plug in a Station 85** (or a Pocket 85) opens a second OQ 85 in its own window,
+  joined to the first by a cable, with its own memory card in `Documents\OQ 85\linked station\` (or `linked pocket`).
+  On one: Drives, Start, Link cable..., Receive a file. On the other: pick a file, then Drives, Start, Link cable...,
+  Send. The second window's keys and mouse are its own. Closing it pulls the cable out.
+
 ## Keys
 | Pad | Keyboard |
 |---|---|
@@ -53,6 +64,7 @@ in the main slot on top, the memory card in the side slot (the Pocket's is a min
 | Where is it? (debug help: names the OWL function it is in, writes `debug.txt`) | F9 |
 | Save a picture | F12 |
 | Stop | Esc, or close the window |
+| Copy, cut, paste, mark all in Notebook | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A |
 
 **Typing:** in a text box (Notebook, names) your keyboard types straight in. While a text box is open, the letter
 keys only type (Tab, M and Esc type too, instead of fast forward, mute and stop); the arrows and Enter still work as

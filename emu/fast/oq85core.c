@@ -50,6 +50,7 @@ typedef struct {
     int shadow, armed, chg_side, chg_top, rtc_addr;
     int prev_sp, prev_tp;
     uint8_t keys[16]; int nkeys, kb, mods, text_mode;   /* typed keys waiting, a keyboard plugged in, Shift/Ctrl, text mode (decision 67) */
+    int mouse, mbtn, mcnt[2], mlat[2], msel;             /* a USB mouse (decision 82): plugged in, buttons, motion counters, taken, MOUSE_DATA shows dy */
 } Board;
 
 typedef struct {
@@ -180,6 +181,8 @@ static int reg_read(Board *b, int a) {
     case 0xB: return b->nkeys > 0 ? b->keys[0] : 0x00;
     case 0xC: return b->rtc_addr;
     case 0xD: return rtc_read(b, b->rtc_addr);
+    case 0xE: return b->mouse ? ((b->mbtn & 7) | (b->msel << 3) | ((b->mcnt[0] || b->mcnt[1]) << 4) | 0x80) : 0x00;
+    case 0xF: return b->mouse ? (b->mlat[b->msel] & 0xFF) : 0x00;
     }
     return 0;
 }
@@ -261,6 +264,10 @@ static void reg_write(Emu *e, int a, int v) {
     }
     else if (k == 0xC) b->rtc_addr = v & 63;
     else if (k == 0xD) b->rtc[b->rtc_addr & 63] = (uint8_t)v;
+    else if (k == 0xE) {
+        if (v & 1) { b->mlat[0] = b->mcnt[0]; b->mlat[1] = b->mcnt[1]; b->mcnt[0] = b->mcnt[1] = 0; b->msel = 0; }
+        else if (v & 2) b->msel = 1;
+    }
     if (remap) board_refresh(e); else mirror_regs(e);
 }
 
@@ -294,6 +301,7 @@ static void board_reset_regs(Emu *e) {
     Board *b = &e->board;
     b->src[0] = b->src[1] = 0; b->base[0] = b->base[1] = 0; b->page[0] = 0; b->page[1] = 1;
     b->we[0] = b->we[1] = 0; b->shadow = 0; b->armed = 0; b->chg_side = 0; b->chg_top = 0; b->rtc_addr = 0; b->nkeys = 0; b->text_mode = 0;
+    b->mcnt[0] = b->mcnt[1] = 0; b->mlat[0] = b->mlat[1] = 0; b->msel = 0;
     present_bits(b, &b->prev_sp, &b->prev_tp);
     board_refresh(e);
 }
@@ -1081,6 +1089,31 @@ API void oq_run(Emu *e, long long max_cycles, long long max_instr, long long fra
     }
 }
 
+/* Two machines on one link cable (decision 82: Drives sends a file): before every cycle each chip sees the other's
+   pins as they were after the last edge, then both run one cycle (tools/link2.py wire() and run_emu(), the
+   reference).  link_tx idles high; link_clk is the master's, or low when neither drives it (the board pulls it down).
+   Runs until machine a has made `frames` more frames, or max_cycles. */
+static void link_pins(Emu *e, int *tx, int *clk) {
+    *tx = e->link_busy ? ((e->link_tx_reg >> 7) & 1) : 1;
+    *clk = (e->link_busy && (e->link_cfg & 0x40)) ? e->link_clk_int : -1;
+}
+
+API void oq_run_linked(Emu *a, Emu *b, long long max_cycles, long long frames) {
+    uint64_t end = a->cyc + (uint64_t)max_cycles;
+    uint64_t f_end = frames >= 0 ? a->frames + (uint64_t)frames : 0;
+    while (a->cyc < end) {
+        int ta, ca, tb, cb;
+        link_pins(a, &ta, &ca);
+        link_pins(b, &tb, &cb);
+        int clk = ca >= 0 ? ca : (cb >= 0 ? cb : 0);
+        a->link_rx_in = tb; b->link_rx_in = ta;
+        a->link_clk_in = b->link_clk_in = clk;
+        cycle(a);
+        cycle(b);
+        if (frames >= 0 && a->frames >= f_end) break;
+    }
+}
+
 API void oq_run_frame(Emu *e) { oq_run(e, 2LL * e->vid_ht * e->v_total * 2, -1, 1, 0); }
 
 /* values: cyc instr frames pc halted state ppu_ly h_cnt pad_state pad_state2 flags r0..r7 has_frame (18 entries) */
@@ -1214,6 +1247,24 @@ API void oq_board_set_keyboard(Emu *e, int on) {
     if (!b->on) return;
     b->kb = on != 0;
     if (!on) b->nkeys = 0;
+    mirror_regs(e);
+}
+
+static int clamp127(int v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
+
+API void oq_board_set_mouse(Emu *e, int on) {
+    Board *b = &e->board;
+    if (!b->on) return;
+    b->mouse = on != 0;
+    if (!on) { b->mbtn = 0; b->mcnt[0] = b->mcnt[1] = 0; b->mlat[0] = b->mlat[1] = 0; b->msel = 0; }
+    mirror_regs(e);
+}
+
+API void oq_board_mouse_in(Emu *e, int dx, int dy, int buttons) {
+    Board *b = &e->board;
+    if (!b->on || !b->mouse) return;
+    b->mcnt[0] = clamp127(b->mcnt[0] + dx); b->mcnt[1] = clamp127(b->mcnt[1] + dy);
+    b->mbtn = buttons & 7;
     mirror_regs(e);
 }
 

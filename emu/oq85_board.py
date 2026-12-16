@@ -20,7 +20,11 @@ The mapper is a board chip, not part of the SoC.  It splits the cart window into
                     (the next one in the queue shows).   (decision 67, board Rev A rev 16: a USB keyboard's typed text)
   $FFEB KEY_DATA    RO the waiting key (0 when none): ASCII $20-$7E, $08 backspace, $0D enter, $1B escape, $7F delete,
                     $11-$14 up, down, left, right, $09 tab.  The board keeps up to 16 keys; more are dropped.
-  $FFEE-F reserved: read $00, writes ignored
+  $FFEE MOUSE       [0] left [1] right [2] middle button down  [3] MOUSE_DATA shows dy (else dx)  [4] motion waiting
+                    [7] a mouse is plugged in (RO).  A write of 1 takes the motion: the counters go to dx and dy and
+                    start again from 0, and MOUSE_DATA shows dx; a write of 2 shows dy.  (decision 82, board Rev A rev 17:
+                    a USB mouse; the USB host chip adds each report's motion to two counters kept in -127..127)
+  $FFEF MOUSE_DATA  RO the motion taken, signed: dx (right is +) or dy (down is +)
 
 Slot A is $8100-$9FFF and shows bytes $0100-$1FFF of its page (SHADOW: $8100-$81FF shows the page tag, bytes
 $0000-$00FF).  Slot B is $A000-$BFFF and shows the whole page.  Address on the source =
@@ -154,6 +158,11 @@ class Board:
         self.keys = []                  # typed keys waiting (KEY_DATA shows the first)
         self.text_mode = 0
         self.mods = getattr(self, "mods", 0)  # [0] Shift [1] Ctrl held
+        self.mouse = getattr(self, "mouse", False)   # a mouse is plugged in (stays through the reset switch)
+        self.mbtn = getattr(self, "mbtn", 0)         # its buttons held: [0] left [1] right [2] middle
+        self.mcnt = [0, 0]              # motion not yet taken (x, y), each kept in -127..127
+        self.mlat = [0, 0]              # the motion taken: MOUSE_DATA shows one of these
+        self.msel = 0                   # 1: MOUSE_DATA shows dy
         self.kb = getattr(self, "kb", False)
         self._prev_present = self._present_bits()
         self.refresh()
@@ -184,6 +193,10 @@ class Board:
         if k == 0xB: return self.keys[0] if self.keys else 0x00
         if k == 0xC: return self.rtc_addr
         if k == 0xD: return self.rtc.read(self.rtc_addr)
+        if k == 0xE:
+            return ((self.mbtn & 7) | (self.msel << 3) | (int(self.mcnt != [0, 0]) << 4) | (int(self.mouse) << 7)
+                    if self.mouse else 0x00)
+        if k == 0xF: return self.mlat[self.msel] & 0xFF if self.mouse else 0x00
         return 0x00
 
     def reg_write(self, a: int, v: int) -> None:
@@ -217,6 +230,11 @@ class Board:
             self.rtc_addr = v & 63
         elif k == 0xD:
             self.rtc.write(self.rtc_addr, v)
+        elif k == 0xE:
+            if v & 1:
+                self.mlat, self.mcnt, self.msel = self.mcnt, [0, 0], 0
+            elif v & 2:
+                self.msel = 1
         if remap:
             self.refresh()
         else:
@@ -252,6 +270,21 @@ class Board:
         self.kb = bool(present)
         if not present:
             self.keys = []
+        self._mirror_regs()
+
+    def set_mouse(self, present: bool) -> None:
+        """A USB mouse plugged in or pulled out (MOUSE bit 7, decision 82)."""
+        self.mouse = bool(present)
+        if not present:
+            self.mbtn, self.mcnt, self.mlat, self.msel = 0, [0, 0], [0, 0], 0
+        self._mirror_regs()
+
+    def mouse_in(self, dx: int, dy: int, buttons: int) -> None:
+        """One report from the mouse: its motion is added to the counters (kept in -127..127), its buttons held."""
+        if not self.mouse:
+            return
+        self.mcnt = [max(-127, min(127, self.mcnt[0] + dx)), max(-127, min(127, self.mcnt[1] + dy))]
+        self.mbtn = buttons & 7
         self._mirror_regs()
 
     def rtc_tick(self) -> None:

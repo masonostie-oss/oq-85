@@ -159,10 +159,27 @@ const PP_Y = 150;
 fn place_cursor(c: u8) {
     let qc: u8 = c & 3;
     let qr: u8 = c >> 2;
-    sprite(0, cur_lx[qc], cur_ty[qr], CORNER_TL, 0);
-    sprite(1, cur_rx[qc], cur_ty[qr], CORNER_TR, 0);
-    sprite(2, cur_lx[qc], cur_by[qr], CORNER_BL, 0);
-    sprite(3, cur_rx[qc], cur_by[qr], CORNER_BR, 0);
+    sprite(8, cur_lx[qc], cur_ty[qr], CORNER_TL, 0);      // 8-11: sprite 0 is the mouse pointer (decision 82)
+    sprite(9, cur_rx[qc], cur_ty[qr], CORNER_TR, 0);
+    sprite(10, cur_lx[qc], cur_by[qr], CORNER_BL, 0);
+    sprite(11, cur_rx[qc], cur_by[qr], CORNER_BR, 0);
+}
+
+// the icon under the mouse pointer, or 255 (decision 82): each icon's cell is 8 columns by 7 rows around it
+fn icon_at() -> u8 {
+    let c: u8 = ms.col;
+    let r: u8 = ms.row;
+    if c < 3 || c >= 47 || ((c - 3) % 12) >= 8 {
+        return 255;
+    }
+    let q: u8 = (c - 3) / 12;
+    if r >= 4 && r < 11 {
+        return q;
+    }
+    if r >= 12 && r < 19 {
+        return q + 4;
+    }
+    return 255;
 }
 
 // PopPol: four sprites; it bobs and now and then blinks
@@ -403,6 +420,13 @@ fn launcher() {
             lp = pressed();
             l2 = pressed2();
             lm = os.cursor;
+            if ms.moved != 0 {           // the pointer over an icon moves the cursor there; a click opens it
+                ms.moved = 0;
+                let hc: u8 = icon_at();
+                if hc != 255 {
+                    os.cursor = hc;
+                }
+            }
             if (lp & P_RIGHT) != 0 {
                 if (lm & 3) == 3 {
                     os.cursor -= 3;
@@ -482,6 +506,16 @@ fn main() {
     find_cart();
     let rang: u8 = idle.rang;
     mem_fill(&idle as u16, 11, 0);   // the kit's frame jobs start afresh (OS RAM is not cleared at power-on)
+    if os.mark != MARK {
+        mem_fill(&ms as u16, 16, 0);     // the mouse pointer starts in the middle of the screen (decision 82)
+        ms.x = 200;
+        ms.y = 100;
+        ms.col = 25;
+        ms.row = 12;
+    }
+    ms.on = 0;
+    ms.click = 0;
+    ms.moved = 0;
     if os.mark == MARK {
         idle.rang = rang;            // back from a program: the alarm that rang stays rung
     }
