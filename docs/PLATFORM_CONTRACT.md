@@ -67,6 +67,8 @@ keeps `$3A00-$3FFF` free for the song that plays behind it (decision 54).
 | `$FFEA` | KEY_STATUS | [0] a typed key is waiting [1] a keyboard is plugged in [2] Shift held [3] Ctrl held [4] **text mode** (read/write: while set, the keyboard's character keys only type and stop acting as pad buttons; arrows, Enter and Esc still do). A write sets bit 4 from the value, and 1 in bit 0 takes the waiting key so the next one shows (decision 67; board Rev A rev 16) |
 | `$FFEB` | KEY_DATA | the waiting key, 0 when none: ASCII `$20-$7E`, `$08` backspace, `$09` tab, `$0D` enter, `$1B` escape, `$7F` delete, `$11-$14` up, down, left, right. The board queues up to 16 keys; more are dropped. Reset clears the queue and text mode |
 | `$FFEC/D` | RTC_ADDR, RTC_DATA | the clock chip (section 9) |
+| `$FFEE` | MOUSE | read: [0] left [1] right [2] middle button held [3] `MOUSE_DATA` shows dy (else dx) [4] motion waiting [7] a mouse is plugged in; 0 with no mouse. Write 1: latch the motion counted since the last latch (dx and dy, each clamped to -127..127) and show dx; write 2: show dy (decision 82; board Rev A rev 17) |
+| `$FFEF` | MOUSE_DATA | the latched dx or dy, signed (right and down are positive) |
 
 Address on a source = (BASE x 16 KB + PAGE x 8 KB + offset) mod 4 MB. A missing card, an empty slot
 and any address past a source's end read `$FF` and take no writes. A write reaches a source only with the slot's
@@ -83,17 +85,17 @@ register. **A shipped entry never moves, goes or changes**: `owl/sysrom/kit_abi.
 - **0-11, hand-written** (registers in, registers out; table in `owl/BOOT.md`): 0 sys_info, 1 fletcher16, 2 puts,
   3 font_load, 4 sys_error, 5 card_check, 6 sys_launch, 7 save_place, 8 load_place, 9 diary_log, 10 card_io,
   11 sys_exit.
-- **12-80, the OWL kit** (OWSC in the system ROM, `owl/kit/kit.owsc`): arguments go in the **block at `$F0-$FF`**,
+- **12-83, the OWL kit** (OWSC in the system ROM, `owl/kit/kit.owsc`): arguments go in the **block at `$F0-$FF`**,
   written by the caller in the order `kit_abi.txt` gives; a result comes back in r4 (r4:r5 for a u16), as for any OWSC function. OWSC programs declare them
   as `extern fn name(a: u8 at $F0, ...)`; `owl/gen/kit.owsc` (made by the build) declares them all. A kit call uses
   `$0C-$2F` and `$C0-$EF` as its own working space (section 2).
 - **24 entries are retired** (decision 55): 27-29, 31, 33, 40-42, 44, 45, 50, 52, 53, 56-66 moved into OWL
-  (`owl/lib/local.owsc`). Their numbers stay reserved and **go to error E9** ("missing system routine"), as do 81-127
+  (`owl/lib/local.owsc`). Their numbers stay reserved and **go to error E9** ("missing system routine"), as do 84-127
   until something is added there.
 - **What a program may call:** **11 `sys_exit`**, **37 `card_xfer`** (to copy from its own banks: source `SRC_A`,
   bank `BASE_A` + page / 2), **76 `score_submit`** (score in `$F0-$F1`), **77 `call_bank`**, **78 `game_save`** and
-  **79 `game_load`** (system ROM 0.6 on, decision 57), **80 `irq_set`** (0.7 on, decision 62); check the version at
-  `$C006` first. The rest of the kit is
+  **79 `game_load`** (system ROM 0.6 on, decision 57), **80 `irq_set`** (0.7 on, decision 62), **81 `clip_put`**, **82 `clip_get`** and **83 `clip_len`** (0.8 on, decision 82: the
+  clipboard); check the version at `$C006` first. The rest of the kit is
   OWL's and may change shape inside OWL; a program that uses more is on its own.
 
 ## 6. Cards and program files
@@ -134,6 +136,10 @@ the saves (16 x 512), system ROM 0.6 on (decision 57). `$3600-$3FFF` is not used
 flags, size, first block, when, owner key), `$0800` block table (one byte per 512-byte block), blocks from `$0A00`.
 File types: 1 note, 2 song (`.owa`), 3 save (reserved, not used at 1.0). A write puts the data first and the
 directory last, so a power cut leaves the old file or the new one.
+
+**When power fails (decision 75):** the board refuses a save write while the supply is failing (a write guard below
+about 4.5 V); the old save stays whole, so a program must not take a refused write as done (OWL's write-then-switch
+order already keeps the old copy).
 
 ## 7. Starting and leaving a program (the app lifecycle)
 **Starting** is `sys_launch` (entry 6) with r4 = the source (0 board ROM, 1 side, 2 top, 3 device RAM) and r5 = the
@@ -205,7 +211,7 @@ in the Tray, X removes (asking first), OWL held opens the Tray (in OWL) or leave
 
 **OQ85.exe's keys** (`app/README.md`): arrows or WASD, A/B = Z/X (J/K), Start/Select = Enter (Space)/Shift, L/R =
 Q/E (L/R), X/Y = C/V, OWL = O, Tab fast forward, M sound, **F5 the reset switch**, **F9 "where is it?"** (names the
-OWL function the chip is in and writes `debug.txt`), **F11 or Alt+Enter full screen**, F12 a picture, Esc stop.
+OWL function the chip is in and writes `debug.txt`), **F11 or Alt+Enter full screen**, F12 a picture, Esc stop. The PC's mouse is a Station's USB mouse (`$FFEE`), the Edit menu bridges the clipboard with Windows, and Devices joins a second machine by a link cable (decision 82).
 
 **Keyboards and gamepads (decision 67).** A keyboard does two things at once, on OQ85.exe and on board Rev A (its two
 USB ports, read by a small USB host chip through the FPGA) alike: each key works as its pad button (the key map
@@ -229,6 +235,9 @@ binary), 6 day of week (1-7), 7 date, 8 month, 9 year (0-99); the alarm bytes ar
 B bit 7 stops it. Battery RAM `$0E-$2D` holds the device settings (layout in `owl/sysrom/sysram.inc`: setup done,
 logo and chime off, 12-hour clock, volume, brightness, accent colour, TV scale, overscan, date format, Fletcher-16).
 `$2E-$30` hold the Time app's alarm. Read and write through kit entries 34 `rtc` and 35 `rtc_set`.
+**Programs (decision 74):** a program may write `RTC_ADDR` (`$FFEC`) and read `RTC_DATA` (`$FFED`) for the clock
+registers 0-9, battery RAM `$10` (the volume) and `$2E-$30` (the alarm); it never writes `RTC_DATA` (setting the
+clock and the settings is OWL's). The year register's 85-99 are 1985-1999 and 0-84 are 2000-2084 (decision 71).
 
 ## 10. The link port
 Station is the host (master), devices are slaves; the chip's link block in slave mode, a byte in each interrupt.
@@ -238,6 +247,14 @@ PAD_STATE2), `$01` identify (answered by `$02` descriptor, 22 bytes: class, make
 length, flags, parts, name 12), `$03` assign (payload: the new address; taken by a device without one, answered by
 `$07` ack), `$08` reset (forget the address). Frames to another address are ignored; a bad check byte is ignored.
 Files: `asm/link/l2_proto_*.owfc`, `tools/test_link.py` (a parser written from these rules checks every frame).
+
+**File send (decision 82, OWL 85 1.4).** Two machines joined by a cable, no host: the sender is master, the
+receiver arms its link block as a slave (Drives, Start, Link cable...). Both use address 0. Types: `$10` offer
+(payload: name 16, type 1, key 2, size 2; at most 8 KB), `$11` data (sequence number, then up to 31 bytes), `$12`
+end (two running sums of the data mod 256), `$13` stop. The receiver answers each frame in the next exchange with
+one byte: `$06` ACK, `$15` NAK (bad check or sequence: send again), `$18` NO (no room, or cancelled). The sender
+tries a frame 8 times before giving up. The receiver keeps the file in its Files box only after the end frame's
+sums match. OQ85.exe joins two windows with a cable (Devices menu) and steps both machines in lockstep.
 
 ## 11. Measured numbers (decision 36)
 - A bank call round trip (save PAGE_A, map, call, restore, return): **47 cycles** (5.9 µs).
@@ -251,9 +268,27 @@ Each needs code first; this page follows the code.
 1. (Done in OWL 85 1.1, decision 66: Arcade shows and deletes a game's saves. Files type 3 stays reserved.)
 2. (Done, decision 58: songs dropped onto OQ85.exe land on the card.)
 3. (Done, decision 65: quick actions; OWL only, nothing for programs.)
-4. **Link play** between two machines and **link devices** beyond a controller (a mouse): the v0 draft listed them;
-   nothing is built. Typed text no longer goes over the link: it is the board's keyboard registers (decision 67).
-5. **The clipboard** (v0 draft): not built; the Tray is the nearest thing.
+4. **Link play** between two machines: not built (with Royale 85). Sending a file between two machines is built
+   (decision 82, section 10). The mouse is a board device, not a link device (`$FFEE`, decision 82). Typed text is
+   the board's keyboard registers (decision 67).
+5. (Done, decision 82: the clipboard, kit entries 81-83. It lives in device RAM bank 0: "CLIP", length u16, the
+   text from offset `$10`, at most 8,000 bytes, so it survives power-off and is the same in every app.)
 6. **Contract version numbers:** headers carry "lowest contract version" (0 everywhere so far). This page is v1, but
    no field says 1 yet; a program that needs anything above v0 has nothing to check against.
 7. **Resolution and SYS_CAPS checks** at launch: the header fields exist, `sys_launch` does not look at them.
+
+## 13. Shelved: OQ-GPU 85 (decision 73, dropped by decision 83; nothing was built)
+**Dropped on 2026-12-16 (decision 83):** the GPU line starts at OQ-GPU 90 (M.2 on Station 90 only). `$FFEE` is
+now the mouse (section 4). The picks are kept below as history only.
+
+The graphics card on Station 85's M.2 slot (a 2242 card, an ECP5 LFE5U-12F, 512 KB of 10 ns SRAM; 64 sprites on top of
+the chip's 32, a tile/rotate layer with a line table, a 256-colour palette, shadow sprites, FADE, mixed with the chip's
+picture by key colour; Pocket 85 has no slot). Every game must run without it.
+- **Mapping:** `SRC_B = 4` shows the card in slot B: its VRAM `$000000-$07FFFF` (write-only) through BASE_B and PAGE_B,
+  and its registers at BASE_B `$FF`, PAGE_B 1. SRC_A and SRC_B become 3-bit fields. MAP_ID stays `$01`.
+- **STATUS** bit 7: the card is in and ready.
+- **`$FFEE` CARD_CTRL:** write bit 0 to reset the card; reads say whether the card's ID matched and whether it is ready.
+- **Program header** `$8B` bit 7: the game is better with OQ-GPU 85 (`tools/owp.py`: `gpu85=True`).
+- A program whose own tiles live in slot B maps the card there only during VBlank.
+- **Boot:** the card's ID bytes at `$0234-$0237` in the boot info block (boot info version 1); the boot waits up to about
+  250 ms for the card; `sys_launch` and `sl_back` each write `$FFEE` once.

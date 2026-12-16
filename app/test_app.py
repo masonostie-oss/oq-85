@@ -286,6 +286,48 @@ def main():
     check("keyboard registers: status (waiting, plugged in, Shift, Ctrl, text mode) and the queue, the same in the "
           "C core", py == [(0x07, 0x41), (0x17, 0x09), (0x0A, 0x00)] and (fast is None or fast == py), f"{py} {fast}")
 
+    # 3b. OWL 85 1.4 (decision 82): the mouse registers in both cores, the clipboard bridge, two machines linked
+    def mouse(bd, reg_write, mem):
+        out = [mem(0xFFEE)]
+        bd.set_mouse(True)
+        bd.mouse_in(100, -30, 0)
+        bd.mouse_in(100, -5, 3)                      # the counters keep to -127..127
+        out.append(mem(0xFFEE))
+        reg_write(0xFFEE, 1)
+        out.append((mem(0xFFEE), mem(0xFFEF)))
+        reg_write(0xFFEE, 2)
+        out.append((mem(0xFFEE), mem(0xFFEF)))
+        bd.set_mouse(False)
+        out.append((mem(0xFFEE), mem(0xFFEF)))
+        return out
+    pe = E.OQ85Emulator()
+    pb = B.Board(bytes(0x40000), None, None)
+    pb.attach(pe)
+    py = mouse(pb, pb.reg_write, lambda a: pe.mem[a])
+    fast = None
+    if A.fast_available():
+        fe = A.F.FastEmulator()
+        fb = fe.attach_board(B.Board(bytes(0x40000), None, None))
+        fast = mouse(fb, fb.reg_write, lambda a: fe.mem[a])
+    check("mouse registers (board rev 17): nothing without a mouse; plugged in, buttons, motion waiting; a write of 1 "
+          "takes dx, 2 shows dy; pulled out reads 0 again; the same in the C core",
+          py == [0, 0x93, (0x83, 127), (0x8B, 256 - 35), (0, 0)] and (fast is None or fast == py), f"{py} {fast}")
+    lsdir = tmp / "linked"
+    ma = A.Machine("station", sysrom=sysrom, owl=owl, card=lsdir / "a.owc", now=now, folder=lsdir / "a")
+    ma.set_clipboard("Line one\r\nLine two\u00e9")
+    check("Edit menu's bridge: Windows text onto the OQ 85 clipboard in device RAM (line ends as $0A, characters "
+          "the font lacks left out), and back", ma.clipboard() == "Line one\nLine two"
+          and bytes(ma.board.dram[:6]) == b"CLIP\x11\x00", repr(ma.clipboard()))
+    if A.fast_available():
+        mb = A.Machine("pocket", sysrom=sysrom, owl=owl, card=lsdir / "b.owc", now=now, folder=lsdir / "b")
+        ma.link, mb.link, ma.link_lead = mb, ma, True
+        for _ in range(30):
+            mb.frame(0)
+            ma.frame(0)
+        check("the link cable: the first window runs both machines frame by frame (the C core's run_linked); the "
+              "second's own frames only set its buttons", ma.emu.frames == 30 and mb.emu.frames == 30,
+              f"{ma.emu.frames} {mb.emu.frames}")
+
     # 4. hashes for the packaged program's self-test
     hashes = A.selftest_hashes(tmp / "selftest")
     (ROOT / "app" / "roms" / "selftest.json").write_text(json.dumps(hashes, indent=1))

@@ -2,7 +2,7 @@
 """OWL 85 apps on the chip RTL: drives two apps through the emulator, then replays the same pad presses on the
 Verilator model of the chip and compares the two cycle by cycle (CPU trace and RAM).
   * Notebook: make a note, type HI, save it to the card (about 40 M cycles)
-  * Calc: 7 + 8 = 15 in Utilities (about 54 M cycles)
+  * Calc: 7 + 8 = 15, x 1.5 = 22.5 in Utilities (about 54 M cycles)
 The boot-to-launcher check in test_owl.py covers the first frames; this one covers real app use.
 Takes several minutes, so scripts/run_tests.sh does not run it.
 Usage: python3 tools/test_owl_apps_rtl.py [notebook|calc|both]"""
@@ -73,8 +73,8 @@ def calc(b):
     b.keys("U A")                # the launcher starts on Cart: up is Utilities
     ok = b.until(lambda b: b.page() == T.PG["util"], 60)
     r.append(("Utilities opens", ok))
-    b.keys("U U U L A D D D R R R A U U U L L A D D D R A")
-    r.append(("Calc: 7 + 8 = 15", b.page() == T.PG["util"] and b.text(8).strip() == "15"))
+    b.keys(T.calc_path("7+8=*1.5="))
+    r.append(("Calc: 7 + 8 = 15, x 1.5 = 22.5", b.page() == T.PG["util"] and b.text(8).strip() == "22.5"))
     return r
 
 failed = False

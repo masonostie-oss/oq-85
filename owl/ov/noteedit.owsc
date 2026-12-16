@@ -1,8 +1,10 @@
-// OWL page 15: Notebook's editor.  Command: the note's directory entry in the Files box (255: a new note).
+// OWL page 15: Notebook's editor.  Command: the note's directory entry in the Files box (255: a new note; NE_RESUME:
+// carry on with the note in RAM, from the tools page, which also makes a new note of the clipboard's text).
 // Editor: 48 columns, the lines wrap; D-pad moves the
-// cursor, A opens the keyboard (owl/lib/keyboard.owsc), B leaves and keeps the note.  Start: the menu (word count,
-// delete).  Notes are plain text up to 8 KB, kept when you leave them.  With no card it still works, but nothing is
-// kept (the hint bar says so).
+// cursor, A opens the keyboard (owl/lib/keyboard.owsc), B leaves and keeps the note.  Start: the tools page's menu
+// (mark, copy, cut, paste, word count, delete, undo; owl/ov/notetools.owsc), and Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A on a
+// keyboard (decision 82).  A mouse click in the text puts the cursor there.  Notes are plain text up to 8 KB, kept
+// when you leave them.  With no card it still works, but nothing is kept (the hint bar says so).
 
 include "../abi/owl.owsc";
 include "../gen/owl_art.owsc";
@@ -24,6 +26,7 @@ let changed: u8;
 let has_fs: u8;
 let lr_row: u16;
 let lr_col: u8;
+let tool: u8;                    // the tools page's command (decision 82)
 
 fn ov_main() -> u8 in $A000..$BFFF {
     os.screen = S_NOTEBOOK;
@@ -31,17 +34,55 @@ fn ov_main() -> u8 in $A000..$BFFF {
     fe = os.ov_cmd;
     failed = 0;
     tlen = 0;
-    if fe != 255 && has_fs != 0 && fs_used(fe) != 0 {
-        tlen = fs_read(fe, $1000, MAXLEN);
+    cur = 0;
+    top = 0;
+    changed = 0;
+    let a: u8 = 0;
+    if fe == NE_RESUME && ns.magic == NS_MAGIC {
+        fe = ns.fe;                      // back from the tools page: the note is still in RAM (decision 82)
+        failed = ns.failed;
+        changed = ns.changed;
+        tlen = ns.tlen;
+        cur = ns.cur;
+        top = ns.top;
+        a = ns.after;
     } else {
-        fe = 255;
+        ns.mark = NO_MARK;
+        ns.msg[0] = 0;
+        if fe != 255 && has_fs != 0 && fs_used(fe) != 0 {
+            tlen = fs_read(fe, $1000, MAXLEN);
+        } else {
+            fe = 255;
+        }
+        cur = tlen;
     }
+    ns.magic = 0;
     text_mode(1);                        // a keyboard's letters only type here (decision 67)
-    let a: u8 = edit();
-    text_mode(0);
-    for n in 0..4 {
-        sprite(n, 0, 240, 0, 0);
+    if a != 0 {                          // the OWL button in the tools' menu: keep the note, then the launcher
+        a = 254;
+        if keep() == 0 {
+            a = 0;
+        }
     }
+    if a == 0 {
+        a = edit();
+    }
+    text_mode(0);
+    if a == 253 {                        // the tools page: the note waits in RAM
+        ns.magic = NS_MAGIC;
+        ns.fe = fe;
+        ns.failed = failed;
+        ns.changed = changed;
+        ns.tlen = tlen;
+        ns.cur = cur;
+        ns.top = top;
+        ns.after = 0;
+        os.ov_arg = PG_NOTE_TOOLS;
+        os.ov_cmd = tool;
+        return ACT_PAGE;
+    }
+    sprite(8, 0, 240, 0, 0);
+    sprite(9, 0, 240, 0, 0);
     mmio_write(PPU_CTRL, 0);
     if a == 254 {
         return ACT_LAUNCHER;
@@ -134,7 +175,19 @@ fn show_cursor() {
         top = lr_row - rows + 1;
         draw_text();
     }
-    sprite(0, ((1 + lr_col) as u16) << 3, ((3 + (lr_row - top) as u8) << 3) + 1, '_' - 32, 0);
+    sprite(8, ((1 + lr_col) as u16) << 3, ((3 + (lr_row - top) as u8) << 3) + 1, '_' - 32, 0);
+    if ns.mark != NO_MARK {              // the mark: a line over the character (decision 82)
+        let r: u16 = lr_row;
+        let c: u8 = lr_col;
+        locate(ns.mark);
+        if lr_row >= top && lr_row < top + rows {
+            sprite(9, ((1 + lr_col) as u16) << 3, ((3 + (lr_row - top) as u8) << 3) - 6, '_' - 32, 0);
+        } else {
+            sprite(9, 0, 240, 0, 0);
+        }
+        lr_row = r;
+        lr_col = c;
+    }
 }
 
 fn ed_frame() {
@@ -144,6 +197,8 @@ fn ed_frame() {
     }
     rows = 20;
     draw_text();
+    print(1, 23, &ns.msg[0]);            // what the tools did (decision 82)
+    ns.msg[0] = 0;
     if has_fs != 0 {
         hint_bar("{A} Keyboard  {Start} Menu  {B} Keep, back");
     } else {
@@ -187,19 +242,6 @@ fn move_v(down: u8) {
     } else if lr_row > 0 {
         cur = index_at(lr_row - 1, lr_col);
     }
-}
-
-fn words() -> u16 {
-    let n: u16 = 0;
-    let inw: u8 = 0;
-    for i in 0..tlen {
-        let sp: u8 = text[i] == ' ' || text[i] == 10;
-        if sp == 0 && inw == 0 {
-            n += 1;
-        }
-        inw = sp ^ 1;
-    }
-    return n;
 }
 
 // keeps the note on the card when it changed: its name is the start of its first line
@@ -255,10 +297,23 @@ fn key(c: u8) {
     }
 }
 
+// Ctrl and a letter on a keyboard (decision 82): the tools page's command for it, or 0 (Ctrl+A is 5: the whole note)
+fn ctrl_key(t: u8) -> u8 {
+    let c: u8 = t | 32;
+    tool = 0;
+    if c == 'c' {
+        tool = 2;
+    } else if c == 'x' {
+        tool = 3;
+    } else if c == 'v' {
+        tool = 4;
+    } else if c == 'a' {
+        tool = 5;
+    }
+    return tool;
+}
+
 fn edit() -> u8 {
-    cur = tlen;
-    top = 0;
-    changed = 0;
     let kb: u8 = 0;
     ed_frame();
     settle_pad();
@@ -268,6 +323,12 @@ fn edit() -> u8 {
             let c: u8 = kb_poll();
             if c == KB_NONE {
                 continue;
+            }
+            if c >= 'A' && (peek(KEY_STATUS) & 8) != 0 {
+                if ctrl_key(c) != 0 {
+                    return 253;
+                }
+                continue;                // a Ctrl key that does nothing here
             }
             if c == KB_DONE || c == KB_CLOSE {
                 kb = 0;
@@ -292,10 +353,21 @@ fn edit() -> u8 {
         if t != KB_NONE {
             pressed();                   // the same key pressed the pad too (the board's key map): not twice
             pressed2();
+            if t >= 'A' && (peek(KEY_STATUS) & 8) != 0 {
+                if ctrl_key(t) != 0 {
+                    return 253;
+                }
+                continue;
+            }
             key(t);
             continue;
         }
+        let mc: u8 = ms.click & P_A;     // a mouse click in the text puts the cursor there (decision 82)
         let k: u8 = pressed();
+        if mc != 0 && ms.row >= 3 && ms.row < 3 + rows && ms.col >= 1 && ms.col <= W {
+            cur = index_at(top + (ms.row - 3) as u16, ms.col - 1);
+            k &= ~P_A;
+        }
         let k2: u8 = pressed2();
         if (k2 & P2_OWL) != 0 || (k & P_B) != 0 {
             if keep() != 0 {
@@ -333,31 +405,9 @@ fn edit() -> u8 {
             ed_frame();
             settle_pad();
         }
-        if (k & P_START) != 0 && has_fs != 0 {
-            let m: u8 = menu("Word count|Delete this note|Undo my changes");
-            if m == 0 {
-                fill_row(23, 0);
-                let wc: u8 = print(1, 23, "Words: ");
-                print_num(wc, 23, words(), 1);
-                wait_press(P_A | P_B);
-            } else if m == 1 && confirm("Delete this note?", "Yes, delete it") != 0 {
-                if fe != 255 {
-                    fs_delete(fe);
-                }
-                return 0;
-            } else if m == 2 && changed != 0 {
-                tlen = 0;                // back to the note as it is on the card
-                if fe != 255 {
-                    tlen = fs_read(fe, $1000, MAXLEN);
-                }
-                cur = tlen;
-                top = 0;
-                changed = 0;
-            } else if m == 254 && keep() != 0 {
-                return 254;
-            }
-            ed_frame();
-            settle_pad();
+        if (k & P_START) != 0 {
+            tool = 1;                    // the tools page's menu (decision 82)
+            return 253;
         }
     }
     return 0;

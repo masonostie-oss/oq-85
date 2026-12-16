@@ -131,8 +131,7 @@ fn show() {
         big_pair(h, rtc(2));
         fill_row(18, 0);
         let c: u8 = print(10, 18, day_t[(rtc(6) + 6) % 7]);
-        c = print(c + 2, 18, "20");
-        c = print_num(c, 18, rtc(9), 2);
+        c = print_num(c + 2, 18, full_year(rtc(9)), 4);
         put_char(c, 18, '-');
         c = print_num(c + 1, 18, rtc(8), 2);
         put_char(c, 18, '-');

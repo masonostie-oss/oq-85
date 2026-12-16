@@ -1,7 +1,7 @@
 // OWL page 14: Utilities (the Master Bible's OWL '85 Work app: small tools).
 //   command 1  four tabs, L and R switch:
-//     Calc     a keypad calculator: whole numbers from -65535 to 65535, + - x /, division shows the remainder;
-//              X takes back a digit, Y changes the sign
+//     Calc     a keypad calculator with decimals: up to 99,999,999.9999 either side of 0, four places after
+//              the point (x and / round the last one); + - x / and %; X takes back a digit, Y changes the sign
 //     Dice     A rolls two dice, up and down pick one or two
 //     Monitor  looks at memory (never writes): 16 rows of 8 bytes; up and down a row, left and right a page,
 //              X jumps between RAM, the cart window and the system ROM.  The MMIO page $80xx reads as --.
@@ -16,22 +16,30 @@ include "../lib/ui.owsc";
 let tab: u8;
 let seed: u16;
 
-// calculator: the shown number (sign + size), the number kept, the operation waiting
+// calculator (decimal, 1.3): numbers are 12 decimal digits, low digit first: 4 after the point, 8 before it
+// (to 99,999,999.9999), in app RAM at $3800-$385F.  Each array has a 13th digit that is always 0, for the long division.
+const ND = 12;
+let cv: u8[13] @ $3800;          // the shown number
 let c_neg: u8;
-let c_val: u16;
+let kv: u8[13] @ $3810;          // the number kept
 let k_neg: u8;
-let k_val: u16;
+let tv: u8[13] @ $3820;          // scratch: the long division's remainder, the right side
+let pv: u8[24] @ $3830;          // scratch: a product, a quotient
 let c_op: u8;            // 0 none, else '+', '-', '*', '/'
 let c_new: u8;           // the next digit starts a new number
+let c_pt: u8;            // the point was typed
+let c_fd: u8;            // digits typed after the point (0-4)
 let c_err: u8;           // 1 too big, 2 divide by 0
-let c_rem: u16;          // the last division's remainder (shown when not 0)
-let c_sel: u8;           // keypad cursor, 0..15
+let c_sel: u8;           // keypad cursor, 0..19
+let sbuf: u8[16] @ $3850;        // the number as text
 
-// keypad, 4 x 4
-data pad_t = ['7', '8', '9', '/',
-              '4', '5', '6', '*',
-              '1', '2', '3', '-',
-              'c', '0', '=', '+'];
+// keypad, 4 x 5
+data pad_t = ['c', 'n', '%', '/',
+              '7', '8', '9', '*',
+              '4', '5', '6', '-',
+              '1', '2', '3', '+',
+              '0', '.', '<', '='];
+data lab_t = " C +/- % / 7  8  9  x  4  5  6  -  1  2  3  +  0  . DEL = ";
 
 let dice_n: u8;
 let d1: u8;
@@ -50,7 +58,7 @@ fn ov_main() -> u8 in $A000..$BFFF {
     }
     seed = (os.frames as u16) * 251 + 1;
     calc_clear();
-    c_sel = 13;
+    c_sel = 16;
     dice_n = 2;
     d1 = 0;
     d2 = 0;
@@ -110,6 +118,14 @@ fn run() -> u8 {
     loop {
         wait_vblank();
         seed += 1;
+        if ms.moved != 0 {               // the pointer over a calculator key picks it (decision 82)
+            ms.moved = 0;
+            if tab == 0 && ms.col >= 13 && ms.col < 37 && ms.row >= 12 && ms.row < 22 && ((ms.col - 13) % 6) < 5 {
+                calc_cursor(c_sel, 0);
+                c_sel = (((ms.row - 12) >> 1) << 2) + (ms.col - 13) / 6;
+                calc_cursor(c_sel, 1);
+            }
+        }
         let k: u8 = pressed();
         let k2: u8 = pressed2();
         if (k | k2) == 0 {
@@ -128,11 +144,17 @@ fn run() -> u8 {
             continue;
         }
         if (k & P_SELECT) != 0 {
-            if help("L and R switch tabs. Calc: Y changes the sign.") != 0 {
+            if help("L and R switch tabs. Calc: X takes back a digit, Y changes the sign.") != 0 {
                 os.ov_arg = PG_ASK;
                 os.ov_cmd = 1;
                 return ACT_PAGE;
             }
+            draw();
+            settle_pad();
+            continue;
+        }
+        if tab == 0 && (k & P_START) != 0 {
+            calc_clip();
             draw();
             settle_pad();
             continue;
@@ -187,33 +209,30 @@ fn run() -> u8 {
 // ---- calculator -------------------------------------------------------------
 
 fn calc_clear() {
+    mem_fill(&cv[0] as u16, 13, 0);
+    mem_fill(&kv[0] as u16, 13, 0);
     c_neg = 0;
-    c_val = 0;
     k_neg = 0;
-    k_val = 0;
     c_op = 0;
     c_new = 1;
+    c_pt = 0;
+    c_fd = 0;
     c_err = 0;
-    c_rem = 0;
 }
 
 fn key_col(i: u8) -> u8 {
-    return 15 + (i & 3) * 6;
+    return 13 + (i & 3) * 6;
 }
 
 fn key_row(i: u8) -> u8 {
-    return 13 + (i >> 2) * 2;
+    return 12 + (i >> 2) * 2;
 }
 
 fn calc_keys() {
-    for i in 0..16 {
-        let ch: u8 = pad_t[i];
-        if ch == 'c' {
-            ch = 'C';
-        } else if ch == '*' {
-            ch = 'x';
+    for i in 0..20 {
+        for j in 0..3 {
+            put_char(key_col(i) + 1 + j, key_row(i), lab_t[i * 3 + j]);
         }
-        put_char(key_col(i) + 1, key_row(i), ch);
     }
     calc_cursor(c_sel, 1);
 }
@@ -226,61 +245,150 @@ fn calc_cursor(i: u8, on: u8) {
         r = ']';
     }
     put_char(key_col(i), key_row(i), l);
-    put_char(key_col(i) + 2, key_row(i), r);
+    put_char(key_col(i) + 4, key_row(i), r);
 }
 
-fn calc_show() {
-    fill_row(7, 0);
-    fill_row(9, 0);
-    box(10, 6, 30, 5);
-    if c_err == 1 {
-        print(12, 8, "too big");
-    } else if c_err == 2 {
-        print(12, 8, "can't divide by 0");
-    } else {
-        // right-aligned number in a 10-column field
-        let w: u8 = 1;
-        let v: u16 = c_val;
-        while v >= 10 {
-            v /= 10;
-            w += 1;
+// ---- digit arrays (low digit first) ----
+
+fn n_zero(a: *u8) -> u8 {
+    for i in 0..ND {
+        if a[i] != 0 {
+            return 0;
         }
-        let at: u8 = 37 - w;
-        fill_row(8, 0);
-        box(10, 6, 30, 5);
-        if c_neg != 0 && c_val != 0 {
-            put_char(at - 1, 8, '-');
+    }
+    return 1;
+}
+
+// compare n digits: 0 the same, 1 a is bigger, 2 b is bigger
+fn n_cmp(a: *u8, b: *u8, n: u8) -> u8 {
+    let i: u8 = n;
+    while i > 0 {
+        i -= 1;
+        if a[i] != b[i] {
+            if a[i] > b[i] {
+                return 1;
+            }
+            return 2;
         }
-        print_num(at, 8, c_val, 1);
     }
-    if c_op == '*' {
-        put_char(12, 7, 'x');
-    } else if c_op != 0 {
-        put_char(12, 7, c_op);
+    return 0;
+}
+
+// d = a + b over 12 digits; returns the carry out
+fn n_add(d: *u8, a: *u8, b: *u8) -> u8 {
+    let c: u8 = 0;
+    for i in 0..ND {
+        let s: u8 = a[i] + b[i] + c;
+        c = 0;
+        if s >= 10 {
+            s -= 10;
+            c = 1;
+        }
+        d[i] = s;
     }
-    if c_rem != 0 && c_err == 0 {
-        let x: u8 = print(12, 9, "and ");
-        x = print_num(x, 9, c_rem, 1);
-        print(x, 9, " left over");
+    return c;
+}
+
+// d = a - b over n digits (a >= b)
+fn n_sub(d: *u8, a: *u8, b: *u8, n: u8) {
+    let c: u8 = 0;
+    for i in 0..n {
+        let s: u8 = a[i] + 10 - b[i] - c;
+        c = 1;
+        if s >= 10 {
+            s -= 10;
+            c = 0;
+        }
+        d[i] = s;
     }
 }
 
-// a + b with signs; c_err = 1 past 65535
-fn add_signed(an: u8, a: u16, bn: u8, b: u16) {
+// cv = 12 digits of src from digit `from` up, rounded by the digit below it; too big if anything is left above
+fn n_take(src: *u8, from: u8, top: u8) {
+    let i: u8 = from + ND;
+    while i < top {
+        if src[i] != 0 {
+            c_err = 1;
+        }
+        i += 1;
+    }
+    for j in 0..ND {
+        cv[j] = src[from + j];
+    }
+    if src[from - 1] >= 5 {
+        mem_fill(&tv[0] as u16, 13, 0);
+        tv[0] = 1;
+        if n_add(&cv[0], &cv[0], &tv[0]) != 0 {
+            c_err = 1;
+        }
+    }
+}
+
+// cv = sign(an) a + sign(bn) b
+fn calc_addsub(an: u8, bn: u8) {
     if an == bn {
-        let s: u16 = a + b;
-        if s < a {
+        if n_add(&cv[0], &kv[0], &cv[0]) != 0 {
             c_err = 1;
         }
         c_neg = an;
-        c_val = s;
-    } else if a >= b {
+    } else if n_cmp(&kv[0], &cv[0], ND) != 2 {
+        n_sub(&cv[0], &kv[0], &cv[0], ND);
         c_neg = an;
-        c_val = a - b;
     } else {
+        n_sub(&cv[0], &cv[0], &kv[0], ND);
         c_neg = bn;
-        c_val = b - a;
     }
+}
+
+// cv = kv x cv, rounded to four places
+fn calc_mul() {
+    let carry: u16 = 0;
+    for k in 0..24 {
+        let s: u16 = carry;
+        for i in 0..ND {
+            if k >= i && k - i < ND {
+                s += (kv[i] * cv[k - i]) as u16;
+            }
+        }
+        pv[k] = (s % 10) as u8;
+        carry = s / 10;
+    }
+    n_take(&pv[0], 4, 24);
+}
+
+// cv = kv / cv, rounded to four places: long division of kv x 100000 (17 digits) by cv
+fn calc_div() {
+    mem_fill(&tv[0] as u16, 13, 0);
+    let s: u8 = 0;
+    while s < 17 {
+        let p: u8 = 16 - s;
+        let i: u8 = 12;
+        while i > 0 {
+            tv[i] = tv[i - 1];
+            i -= 1;
+        }
+        tv[0] = 0;
+        if p >= 5 {
+            tv[0] = kv[p - 5];
+        }
+        let q: u8 = 0;
+        while n_cmp(&tv[0], &cv[0], 13) != 2 {
+            n_sub(&tv[0], &tv[0], &cv[0], 13);
+            q += 1;
+        }
+        pv[p] = q;
+        s += 1;
+    }
+    n_take(&pv[0], 1, 17);
+}
+
+// cv / 100 (the point moves two places; the dropped digits round)
+fn calc_pct() {
+    mem_fill(&pv[0] as u16, 24, 0);
+    for i in 0..ND {
+        pv[i + 1] = cv[i];
+    }
+    n_take(&pv[0], 3, 15);
 }
 
 fn calc_do() {
@@ -288,33 +396,52 @@ fn calc_do() {
         return;
     }
     let an: u8 = k_neg;
-    let a: u16 = k_val;
     let bn: u8 = c_neg;
-    let b: u16 = c_val;
-    c_rem = 0;
     if c_op == '+' {
-        add_signed(an, a, bn, b);
+        calc_addsub(an, bn);
     } else if c_op == '-' {
-        add_signed(an, a, bn ^ 1, b);
+        calc_addsub(an, bn ^ 1);
     } else if c_op == '*' {
-        if a != 0 && b > 65535 / a {
-            c_err = 1;
-        }
-        c_val = a * b;
+        calc_mul();
         c_neg = an ^ bn;
     } else {
-        if b == 0 {
+        if n_zero(&cv[0]) != 0 {
             c_err = 2;
             return;
         }
-        c_val = a / b;
-        c_rem = a % b;
+        calc_div();
         c_neg = an ^ bn;
     }
-    if c_val == 0 {
+    if n_zero(&cv[0]) != 0 {
         c_neg = 0;
     }
     c_op = 0;
+}
+
+fn calc_digit(d: u8) {
+    if c_new != 0 {
+        mem_fill(&cv[0] as u16, 13, 0);
+        c_neg = 0;
+        c_new = 0;
+        c_pt = 0;
+        c_fd = 0;
+    }
+    if c_pt != 0 {
+        if c_fd < 4 {
+            cv[3 - c_fd] = d;
+            c_fd += 1;
+        }
+        return;
+    }
+    if cv[ND - 1] != 0 {
+        return;
+    }
+    let i: u8 = ND - 1;
+    while i > 4 {
+        cv[i] = cv[i - 1];
+        i -= 1;
+    }
+    cv[4] = d;
 }
 
 fn calc_press(ch: u8) {
@@ -322,36 +449,150 @@ fn calc_press(ch: u8) {
         return;
     }
     if ch >= '0' && ch <= '9' {
-        let d: u16 = (ch - '0') as u16;
+        calc_digit(ch - '0');
+    } else if ch == '.' {
         if c_new != 0 {
-            c_val = 0;
-            c_neg = 0;
-            c_rem = 0;
-            c_new = 0;
+            calc_digit(0);
         }
-        if c_val > 6553 || (c_val == 6553 && d > 5) {
-            return;
-        }
-        c_val = c_val * 10 + d;
+        c_pt = 1;
     } else if ch == 'c' {
         calc_clear();
     } else if ch == '<' {
-        c_val /= 10;
-        c_new = 0;
+        if c_new == 0 {
+            if c_fd != 0 {
+                c_fd -= 1;
+                cv[3 - c_fd] = 0;
+            } else if c_pt != 0 {
+                c_pt = 0;
+            } else {
+                for i in 4..ND - 1 {
+                    cv[i] = cv[i + 1];
+                }
+                cv[ND - 1] = 0;
+            }
+        }
     } else if ch == 'n' {
         c_neg ^= 1;
+    } else if ch == '%' {
+        // with + or -, that percent of the kept number, then = adds it (200 + 10% = 220); with x or /, the
+        // hundredths, worked out at once (50 x 10% = 5); alone, hundredths (25% = 0.25)
+        calc_pct();
+        if c_op == '+' || c_op == '-' {
+            calc_mul();
+            c_neg ^= k_neg;
+        } else {
+            calc_do();
+        }
+        c_new = 1;
+        c_pt = 0;
     } else if ch == '=' {
         calc_do();
         c_new = 1;
+        c_pt = 0;
     } else {
-        calc_do();
+        if c_new == 0 || c_op == 0 {
+            calc_do();
+        }
         if c_err != 0 {
             return;
         }
+        for i in 0..13 {
+            kv[i] = cv[i];
+        }
         k_neg = c_neg;
-        k_val = c_val;
         c_op = ch;
         c_new = 1;
+        c_pt = 0;
+    }
+}
+
+// the shown number as text in sbuf; returns its length.  While a number is typed its point and places show as
+// typed; a result shows only the places it needs.
+fn calc_text() -> u8 {
+    let fd: u8 = 0;
+    let pt: u8 = 0;
+    if c_new == 0 {
+        fd = c_fd;
+        pt = c_pt;
+    } else {
+        fd = 4;
+        while fd > 0 && cv[4 - fd] == 0 {
+            fd -= 1;
+        }
+        pt = fd != 0;
+    }
+    let n: u8 = 0;
+    if c_neg != 0 && (n_zero(&cv[0]) == 0 || c_new == 0) {
+        sbuf[0] = '-';
+        n = 1;
+    }
+    let i: u8 = ND - 1;
+    while i > 4 && cv[i] == 0 {
+        i -= 1;
+    }
+    loop {
+        sbuf[n] = '0' + cv[i];
+        n += 1;
+        if i == 4 {
+            break;
+        }
+        i -= 1;
+    }
+    if pt != 0 {
+        sbuf[n] = '.';
+        n += 1;
+        for j in 0..fd {
+            sbuf[n] = '0' + cv[3 - j];
+            n += 1;
+        }
+    }
+    sbuf[n] = 0;
+    return n;
+}
+
+fn calc_show() {
+    fill_row(7, 0);
+    fill_row(8, 0);
+    fill_row(9, 0);
+    box(10, 6, 30, 5);
+    if c_err == 1 {
+        print(12, 8, "too big");
+    } else if c_err == 2 {
+        print(12, 8, "can't divide by 0");
+    } else {
+        let w: u8 = calc_text();
+        print(38 - w, 8, &sbuf[0]);
+    }
+    if c_op == '*' {
+        put_char(12, 7, 'x');
+    } else if c_op != 0 {
+        put_char(12, 7, c_op);
+    }
+}
+
+// Start: the clipboard (decision 82).  Copy puts the number shown there; Paste types the clipboard's number in
+// (its digits, one point, a minus at the front; anything else ends it)
+fn calc_clip() {
+    let m: u8 = menu("Copy the number|Paste a number");
+    if m == 0 && c_err == 0 {
+        clip_put(&sbuf[0] as u16, calc_text() as u16);
+    } else if m == 1 {
+        let n: u8 = clip_get(&pv[0] as u16, 20) as u8;
+        if n != 0 && c_err == 0 {
+            c_new = 1;
+            let neg: u8 = 0;
+            for i in 0..n {
+                let ch: u8 = pv[i];
+                if ch == '-' && i == 0 {
+                    neg = 1;
+                } else if (ch >= '0' && ch <= '9') || (ch == '.' && c_pt == 0) {
+                    calc_press(ch);
+                } else if ch != ',' && ch != ' ' {
+                    break;
+                }
+            }
+            c_neg = neg;
+        }
     }
 }
 
@@ -366,7 +607,7 @@ fn calc_input(k: u8, k2: u8) {
     if (k & P_UP) != 0 && s >= 4 {
         s -= 4;
     }
-    if (k & P_DOWN) != 0 && s < 12 {
+    if (k & P_DOWN) != 0 && s < 16 {
         s += 4;
     }
     if s != c_sel {

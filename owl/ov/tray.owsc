@@ -51,6 +51,18 @@ fn draw() {
         print_event(c + 2, 4);
         print(6, 5, "Select: ask me more.");
     }
+    let cl: u16 = clip_get(&buf2[0] as u16, 32);   // the clipboard's first words (decision 82)
+    let c2: u8 = print(6, 6, "Clipboard: ");
+    if cl == 0 {
+        print(c2, 6, "empty");
+    }
+    for i in 0..cl as u8 {
+        let ch: u8 = buf2[i];
+        if ch < ' ' || ch >= $7F {
+            ch = ' ';
+        }
+        put_char(c2 + i, 6, ch);
+    }
     let cnt: u8 = tray_count();
     if cnt == 0 {
         print(8, 8, "The Tray is empty. Press Y on an icon");
@@ -77,6 +89,13 @@ fn tray() -> u8 {
             put_tile(6, 8 + sel, '>' - 32);
         }
         wait_vblank();
+        if ms.moved != 0 {               // the pointer over an entry picks it (decision 82)
+            ms.moved = 0;
+            if ms.row >= 8 && ms.row < 8 + n {
+                put_tile(6, 8 + sel, 0);
+                sel = ms.row - 8;
+            }
+        }
         k = pressed();
         k2 = pressed2();
         if (k | k2) == 0 {
@@ -106,12 +125,20 @@ fn tray() -> u8 {
             tray_remove(sel);
             draw();
         }
-        if (k & P_START) != 0 && n != 0 {
-            let m: u8 = menu("Empty the Tray");
+        if (k & P_START) != 0 {
+            let m: u8 = menu("Empty the Tray|Clipboard as note|Empty clipboard");
             if m == 254 {
                 return ACT_LAUNCHER;
             }
-            if m == 0 && confirm("Take everything out of the Tray?", "Yes, empty it") != 0 {
+            if m == 1 {
+                os.ov_arg = PG_NOTE_TOOLS;
+                os.ov_cmd = 6;
+                return ACT_PAGE;
+            }
+            if m == 2 {
+                clip_put(0, 0);
+            }
+            if m == 0 && n != 0 && confirm("Take everything out of the Tray?", "Yes, empty it") != 0 {
                 for i in 0..64 {
                     os.tray[i] = 0;
                 }

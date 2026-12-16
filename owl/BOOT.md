@@ -78,7 +78,10 @@ offers Repair, Format or Start without card.
 | 78 | game_save (v0.6) | `$F0` slot, `$F1-$F2` RAM address, `$F3-$F4` length (at most 512) | r4 1 saved, 0 no profile mounted, 2 no room, 3 too long; a kind 3 cart with save memory: save n at n x 512 there; any other program: the profile box (`$1400` on), under its key |
 | 79 | game_load (v0.6) | the same | r4 1 found (a cart's save memory always), 0 none (RAM untouched), 2 past a cart's save memory, 3 too long |
 | 80 | irq_set (v0.7) | `$F0-$F1` the handler's address, 0 = none | the system ROM's interrupt vector calls it with every register saved and r4 = `SYS_IRQ_CAUSE`, then clears those cause bits; the handler clears its own block's flags and ends with `ret`; `sys_launch` and a program's return clear it and turn interrupts off |
-| 81-127 | not in this ROM yet | | E9 |
+| 81 | clip_put (v0.8) | `$F0-$F1` RAM address, `$F2-$F3` length (at most 8,000) | r4 1 kept, 0 too long; the text goes to the clipboard in device RAM bank 0 ("CLIP", length, text from `$10`), so every app and a power-off share it (decision 82); length 0 empties it |
+| 82 | clip_get (v0.8) | `$F0-$F1` RAM address, `$F2-$F3` the most to copy | r4:r5 the bytes copied (0 when empty) |
+| 83 | clip_len (v0.8) | none | r4:r5 the clipboard's length |
+| 84-127 | not in this ROM yet | | E9 |
 
 Retired by decision 55 (the ROM plan): 24 entries of the kit moved into OWL (`owl/lib/local.owsc`, in the core and in
 each page that uses them). Their numbers stay reserved and go to E9: see the `retired` lines in
@@ -92,6 +95,14 @@ the profile box OWL mounted: the card context at `$0260` (ok, source, bank, flag
 
 What a program may call, and the rest of the rules a program lives by, are in `docs/PLATFORM_CONTRACT.md` (v1). Its
 list of what is still missing (text input, link play) fills the rest as OWL needs them. Entry numbers never move once v1 ships; the build checks it against `owl/sysrom/kit_abi.txt`.
+
+## The mouse and the clipboard (OWL 85 1.4, decision 82)
+A USB mouse on board Rev A (rev 17) or the PC's mouse in OQ85.exe: `$FFEE`/`$FFEF` (contract section 4). The kit's
+frame jobs read it every frame into `Mouse` at `$02A0` (on, x, y, col, row, buttons, clicks, moved) and draw the
+pointer as sprite 0, in front of everything (OWL's own sprites moved to 8 and up). A left click is A, right B, middle
+Start for `pressed()`; menus and lists follow the pointer's row, the launcher, calculator and keyboard its cell. The
+clipboard is kit entries 81-83 (above), in device RAM, at most 8,000 bytes; OQ85.exe's Edit menu copies it to and
+from Windows.
 
 ## Space
 The system ROM (v0.7: OWL 85 1.0, game saves (decision 57) and the interrupt hook (decision 62)) has about 3.4 KB free (`python3 tools/build_sysrom.py` prints the budget). The kit
@@ -133,13 +144,15 @@ core saves its zero page while a page runs; core and pages share only OS RAM (`o
 | 11 | `owl/ov/ask.owsc` | Ask PopPol |
 | 12 | `owl/ov/notebook.owsc` | Notebook: the list of notes (new, open, delete) |
 | 13 | `owl/ov/time.owsc` | Time: clock, timer, stopwatch, alarm (the alarm in the clock chip, `$2E-$30`; the kit's frame wait rings it over any app, decision 66) |
-| 14 | `owl/ov/util.owsc` | Utilities: calculator, dice, memory monitor (looks only), the System screen |
+| 14 | `owl/ov/util.owsc` | Utilities: calculator (decimals, four places, + - x / %), dice, memory monitor (looks only), the System screen |
 | 15 | `owl/ov/noteedit.owsc` | Notebook's editor and the on-screen keyboard (`owl/lib/keyboard.owsc`) |
 | 16 | `owl/ov/listen.owsc` | Listen: the three built-in songs (a ROM page of their own, from `owl/songs/*.txt` by `tools/owa.py`) and the card's songs; they play on behind OWL's other apps |
 | 17 | `owl/ov/arcade.owsc` | Arcade: the games in the top and side slots and the games installed on the card; best scores, the game's saves; install and remove |
 | 18 | `owl/ov/dtools.owsc` | Drives' tools (decision 66): file info, copy, check the card, erase all files, card info |
 | 19 | `owl/ov/dname.owsc` | Drives' naming tools: rename a file, rename the card (the keyboard) |
 | 20 | `owl/ov/howto.owsc` | How do I...? (from Ask): ten short answers |
+| 21 | `owl/ov/notetools.owsc` | Notebook's tools (decision 82): the editor's Start menu (mark, copy, cut, paste, copy the note, word count, delete, undo), Ctrl+C/X/V/A, a new note from the clipboard; the editor's state waits in `NoteState` at `$02C0` while this page runs |
+| 22 | `owl/ov/link.owsc` | Drives' link cable (decision 82): send a file to another OQ 85, or receive one (contract section 10) |
 
 Shared code: `owl/lib/ui.owsc` (screen, text, input, card helpers; every page has its own copy, the compiler's
 `--prune` leaves out what a page does not use), `owl/lib/clock.owsc`, `owl/lib/tray.owsc`, `owl/lib/cardfmt.owsc`, `owl/lib/files.owsc` (the Files box), `owl/lib/keyboard.owsc`.
@@ -167,3 +180,8 @@ and power on: first-run setup, as on a new machine.
 Try stage 1 alone: `python3 tools/build_sysrom.py`, then
 `python3 emu/oq85_emu.py build/sysrom.bin --board station --frames 20 --png boot.png --scale 2` (the test board's
 board ROM is not an OWL image, so this one ends on the E4 screen with the beeps; add `--wav boot.wav` to hear them).
+
+## Shelved: OQ-GPU 85 at boot (decision 73, dropped by decision 83; never built)
+Kept as history: `$FFEE` is now the board's mouse register (decision 82).
+The boot info block gains the card's 4 ID bytes at `$0234-$0237` and its version becomes 1; the boot waits up to about
+250 ms for a card to say it is ready; `sys_launch` and `sl_back` each write `$FFEE` (CARD_CTRL) once. Contract section 13.

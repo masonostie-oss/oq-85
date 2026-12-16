@@ -114,6 +114,22 @@ fn kb_poll() -> u8 {
         pressed2();
         return t;
     }
+    if ms.moved != 0 {                   // the pointer over a key picks it; a click types it (decision 82)
+        ms.moved = 0;
+        if ms.row >= KB_TOP && ms.row < KB_TOP + 5 && ms.col >= 5 {
+            let r: u8 = ms.row - KB_TOP;
+            let c: u8 = (ms.col - 5) / 3;
+            if r == 4 {
+                c = c / 3;
+            }
+            if (r < 4 && c < KB_COLS) || (r == 4 && c < 4) {
+                kb_mark(0);
+                kb_r = r;
+                kb_c = c;
+                kb_mark(1);
+            }
+        }
+    }
     let k: u8 = pressed();
     let k2: u8 = pressed2();
     if (k | k2) == 0 {
@@ -236,7 +252,15 @@ fn kb_name_loop(row: u8, name: *u8, n0: u8) -> u8 {
         if c == KB_CLOSE {
             return 0;
         }
-        if c == KB_BACK && n > 0 {
+        if (c == 'v' || c == 'V') && (peek(KEY_STATUS) & 8) != 0 {
+            let got: u8 = clip_get(&buf2[0] as u16, 16 - n as u16) as u8;   // Ctrl+V: the clipboard (decision 82)
+            for j in 0..got {
+                if buf2[j] >= ' ' && buf2[j] < $7F && n < 16 {
+                    name[n] = buf2[j];
+                    n += 1;
+                }
+            }
+        } else if c == KB_BACK && n > 0 {
             n -= 1;
             name[n] = ' ';
         } else if c >= ' ' && n < 16 {

@@ -246,6 +246,24 @@ def corners() -> list[Canvas]:
 
 
 # ---- palette fade: four steps, 0 = black, 3 = full; each RGB222 component scaled ----------------------------------
+def pointer() -> Canvas:
+    """The mouse pointer (decision 82): an arrow, white with a navy edge, its tip at the tile's top left pixel."""
+    rows = ["X.......",
+            "XX......",
+            "XWX.....",
+            "XWWX....",
+            "XWWWX...",
+            "XWWWWX..",
+            "XWXXX...",
+            "XX......"]
+    c = Canvas(8, 8)
+    for y, r in enumerate(rows):
+        for x, ch in enumerate(r):
+            if ch != ".":
+                c.put(x, y, WHITE if ch == "W" else NAVY)
+    return c
+
+
 def fade(v, k):
     return rgb(*(((v >> s) & 3) * k // 3 for s in (4, 2, 0)))
 
@@ -352,6 +370,7 @@ def build():
     co = [t.cut(c)[0] for c in corners()]
     pp = t.cut(poppol()) + t.cut(poppol(True))
     sw = [t.cut(swatch(c))[0] for c in PROFILE_COLOURS]
+    sw.append(t.cut(pointer())[0])          # the pointer rides at the end of sw (one return value fewer to thread)
     n = len(t.t)
     assert FIRST + n <= 256, f"{FIRST + n} tiles: over 256"
     return t, logo, word, ic, co, pp, sw
@@ -391,7 +410,9 @@ def owsc_text(t, logo, word, ic, co, pp, sw) -> str:
              "// PopPol: 2 x 2 sprite tiles (top left, top right, bottom left, bottom right), then the same with eyes shut",
              data("poppol_t", pp),
              "// the eight profile colours: a swatch tile each",
-             data("swatch_t", sw)]
+             data("swatch_t", sw[:-1]),
+             "// the mouse pointer (decision 82): a sprite tile, its tip at the top left",
+             f"const PTR_TILE = {sw[-1]};"]
     return "\n".join(lines) + "\n"
 
 
