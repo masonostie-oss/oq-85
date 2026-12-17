@@ -16,7 +16,24 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 | A4 (part) | Ten 85 rules v1 frozen, reference engine, test vectors | `games/ten85/` |
 | Repo | All of the above committed and pushed (`de1697e`); `.gitignore` fixed so hand-written ROM sources are kept | |
 
-**We are here (2026-12-16, decisions 82-83):** Mason's OQ 85 finish plan, one thing at a time, games paused. Step 1 done: **OWL 85 1.4, the home computer pass** (decision 82): a clipboard between apps (system ROM 0.8), a USB mouse pointer (board Rev A rev 17, `$FFEE`/`$FFEF`), Notebook's tools menu and Ctrl+C/X/V/A, and sending a file over the link cable; OQ85.exe gets the mouse, a Windows clipboard bridge and a second machine on a cable. The Dec 16 alignment is filed (decision 83): OQ 85 is a 1985 home computer at a console price that beats Windows 1.0 at home jobs; OQ 90 is the windowed desktop; the OQ-GPU 85 card and the Studio 85 cart are dropped. Next: Ten 85 1.1's test run and zip, records tidy, Platform Contract v2, chip timing, board FPGA logic and the Rev A update, Studio 85.exe, Jumper 85 to M3.
+**We are here (2026-12-16, decisions 82-83): the OQ 85 finish plan.** Mason approved it on 2026-12-16 (https://claude.ai/artifact/84TBUbLfjnXRjsSwu23usa): one step at a time, games paused, no hardware purchase, OQ85.exe stays unsigned, and Mason says yes before each merge or push.
+
+| Step | What | State |
+|---|---|---|
+| 1 | **OWL 85 1.4, the home computer pass** (decision 82): a clipboard between apps (system ROM 0.8), a USB mouse pointer (board Rev A rev 17, `$FFEE`/`$FFEF`), Notebook's tools menu and Ctrl+C/X/V/A, sending a file over the link cable; OQ85.exe 1.4 (mouse, Windows clipboard bridge, a second machine on a cable). The Dec 16 alignment filed (decision 83) | **done** |
+| 2 | **Ten 85 1.1:** the final test run and the zip (decision 80) | in progress |
+| 3 | **Records tidy:** contract section 13 (OQ-GPU 85) shelved and what it claimed freed (`$FFEE` to the mouse; STATUS bit 7, header `$8B` bit 7, boot info `$0234-$0237` reserved), this roadmap and `DECISIONS.md` section 6 in the plan's order, `app/README.md`, the rest of the bible pass | **done** |
+| 4 | **Platform Contract v2:** written from the code after OWL 85 1.4 (keyboard, mouse, clipboard, link file send, game saves) | next |
+| 5 | **Chip timing:** fix the colour path (0.6 ns short), which reopens the freeze as decision 56 did; OpenSTA, then GF180 place and route | |
+| 6 | **Board FPGA logic** (mapper, keyboard and mouse registers, cards) and the Rev A FPGA pin file | |
+| 7 | **Board Rev A update:** M.2 slot out; a logic analyzer header and FPGA JTAG back in (decision 83) | |
+| 8 | **Studio 85.exe part 1** | |
+| 9 | **Jumper 85** greybox to M3 | |
+| 10 | **Studio 85.exe part 2:** Engine 85 and the platformer kit | |
+| 11 | **The OQ 85 manual and a quick-start card** | |
+| 12 | **Release check and a GitHub release** | |
+
+After the plan: Royale 85 (and Bitnoids 85), then Combat 85 and Monster 85 (row 4b below). KiCad and any purchase wait.
 
 **Earlier (2026-12-11):** **OWL 85 1.0 is on `main`** (decisions 49-55): the launcher and every app (Drives, Notebook, Utilities, Time / Listen, Arcade, Cart, Settings), first-run setup, profiles, the Tray, scores, music behind apps, Ten 85 as a game cart, 128 KB memory cards, and a system ROM with about 4.4 KB free after the ROM plan (24 kit entries retired to E9). **OQ85.exe** (the fast C core) is the one emulator to play on, and its source and the fast-core check join the test suite and CI. **The Platform Contract is v1**, written from the code (`docs/PLATFORM_CONTRACT.md`). Next: the three gaps 1.0 left (game saves on the card, songs dropped onto OQ85.exe, the launcher's quick actions), then **Jumper 85** to greybox and the Ten 85 finish (decisions 60-61), then Studio85.exe (decision 59). Phase 5 has started: a first synthesis run, whose fixes wait on draft PR #1.
 
