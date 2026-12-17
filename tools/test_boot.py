@@ -152,9 +152,9 @@ def test_image():
     check("font.inc is what tools/gen_sysfont.py writes", r.returncode == 0, r.stdout.strip())
     check("the image is 16 KB and $FFF0 holds the Fletcher-16 of $C000-$FFDF",
           len(ROM) == 0x4000 and struct.unpack_from("<H", ROM, 0x3FF0)[0] == owp.fletcher16(ROM, 0, 0x3FE0))
-    check("$C000 is a long jump to boot, $C006 the version 0.8",
+    check("$C000 is a long jump to boot, $C006 the version 0.9",
           ROM[0:6] == bytes(owfc.assemble(f".org $C000\nldi r2, #{LABELS['boot'] >> 8}\nldi r3, #{LABELS['boot'] & 255}\njmp p1"))
-          and ROM[6:8] == b"\x00\x08")
+          and ROM[6:8] == b"\x00\x09")
     want = {0: None, 1: "fletch", 2: "puts", 3: "font_load", 4: "sys_error", 5: "card_check", 6: "sys_launch",
             7: "x_save_place", 8: "x_load_place", 9: "x_diary_log", 10: "x_card_io", 11: "sys_exit",
             **{n: build_sysrom.kit_target(name) for n, name in build_sysrom.KIT.items()}}
@@ -198,8 +198,9 @@ def test_good_boot():
     check("station: flags = cold boot, board ROM good, side and top present; settings invalid (the test clock's RAM "
           "is a pattern), no option, OWL sees the same flags",
           r.bi(1) == 0x1D and r.bi(4) == 0 and r.m[0x33] == 0x1D, f"{r.bi(1):02X}")
-    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.8",
-          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x08")
+    check("station: chip ID $85 rev $03 caps $2F, MAP_ID $01, STATUS $05, ROM version 0.9, contract v2 ($020D)",
+          r.bi(5, 4) == b"\x85\x03\x2f\x00" and r.bi(9) == 1 and r.bi(10) == 5 and r.bi(11, 2) == b"\x00\x09"
+          and r.bi(13) == 2)
     check("station: board ROM record: present, both headers, bank 0 checksum; kind 1, entry $8100, slot B page 1, "
           "type 2, 8 banks", card(r, 0) == [0x0F, 1, 0x00, 0x81, 1, 2, 8, 0], str(card(r, 0)))
     check("station: side card record: a memory card (kind 2, 4 banks), no program",
@@ -263,6 +264,54 @@ def test_paths():
     check("a one-bank board ROM is refused (OWL is at least 2 banks): E4", r.m[0x00] == 4)
 
 
+# ---------------------------------------------------------------- 5. does the program fit (contract v2, ROM 0.9)
+def fit_cart(contract=0, res=1, caps=0) -> bytearray:
+    """The top test cart with its program header asking for a contract version, a screen code and SYS_CAPS bits
+    (low byte SYS_CAPS, high byte SYS_CAPS2); the header checksum written again."""
+    img, _ = OB.top_cart()
+    img = bytearray(img)
+    img[0x86], img[0x87] = contract, res
+    struct.pack_into("<H", img, 0x8C, caps)
+    struct.pack_into("<H", img, 0xFE, owp.fletcher16(img, 0x80, 0xFE))
+    return img
+
+
+# a stand-in OWL that calls sys_launch(2, 0) for the top cart and keeps what it returned at $60; once the cart has run
+# and returned (sys_launch goes back to OWL's entry), it stops
+LAUNCH_STUB = (".org $8000\n.byte 0\n.org $8100\n    ldi r0, #$00\n    ldi r1, #$72\n    ld r6, [p0 + 0]\n"
+               "    cmpi r6, #$5E\n    beq done\n    ldi r4, #2\n    ldi r5, #0\n    ldi r2, #$C0\n    ldi r3, #$38\n"
+               "    call p1\n    ldi r0, #$00\n    ldi r1, #$60\n    st r4, [p0 + 0]\ndone:\n    hlt\n")
+
+
+def test_fit():
+    brom = owl_rom(stub_page(LAUNCH_STUB))
+    for kw, bits, name in ((dict(), None, "contract 0 (every cart so far), screen 1, no caps"),
+                           (dict(contract=2, caps=0x2F), None, "contract 2, every caps bit the chip has ($2F)"),
+                           (dict(res=0), None, "screen code 0 (read as 400 x 200)"),
+                           (dict(contract=3), 0x10, "contract 3 (newer than this ROM)"),
+                           (dict(res=2), 0x20, "screen code 2 (bigger than 400 x 200)"),
+                           (dict(caps=0x10), 0x40, "SYS_CAPS bit 4 (reserved: the chip lacks it)"),
+                           (dict(caps=0x0100), 0x40, "SYS_CAPS2 bit 0 (the chip has none)"),
+                           (dict(contract=9, res=3, caps=0x8000), 0x70, "all three")):
+        spec = board("station", brom=brom)
+        spec.top = fit_cart(**kw)
+        r = Run(spec, cycles=3_000_000)
+        if bits is None:
+            check(f"sys_launch starts a cart asking for {name}: its code runs (marks $70, $72)",
+                  r.m[0x70] == 0xC8 and r.m[0x72] == 0x5E, " ".join(f"{x:02X}" for x in r.m[0x70:0x73]))
+        else:
+            check(f"sys_launch refuses a cart asking for {name}: r4 = headers good + ${bits:02X}, record 3 the same, "
+                  f"the cart never ran", r.m[0x60] == 0x07 | bits and card(r, 3)[0] == 0x07 | bits and
+                  r.m[0x70] != 0xC8, f"r4 {r.m[0x60]:02X} rec {card(r, 3)[0]:02X}")
+    bad = owl_rom()
+    bad[0x3000] ^= 0x80
+    spec = board("station", brom=bad)
+    spec.top = fit_cart(contract=3)
+    r = Run(spec, cycles=14_000_000)
+    check("E4 with only a cart that needs a newer contract: not offered ('NO GAME CART FOUND.'); its record says why",
+          r.text(11, 2) == "NO GAME CART FOUND." and card(r, 2)[0] & 0x76 == 0x16, str(card(r, 2)))
+
+
 # ---------------------------------------------------------------- 4. errors
 class StuckBit(bytearray):
     """RAM with bit 3 of $5A5A stuck at 0."""
@@ -295,7 +344,7 @@ def beeps_match(got: list[int], want: list[int]) -> bool:
 def err_checks(r: Run, code: int, line1: str, beeps: list[int], label: str, stops: bool = True):
     check(f"{label}: error screen 'OQ SYSTEM', 'ERROR E{code}', '{line1}', the footer; dark red background",
           r.text(2, 2, 9) == "OQ SYSTEM" and r.text(5, 2) == f"ERROR E{code}" and r.text(7, 2) == line1 and
-          r.text(23, 2) == "OQ SYSTEM ROM V0.8" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
+          r.text(23, 2) == "OQ SYSTEM ROM V0.9" and r.e.pals[0][0] == 0x10 and r.e.ppu_ctrl == 0x84,
           f"{r.text(5, 2)!r} {r.text(7, 2)!r}")
     check(f"{label}: beep code {beeps} (frames), then the ROM " + ("stops" if stops else "waits"),
           beeps_match(r.beeps(), beeps) and r.e.halted == stops, str(r.beeps()))
@@ -367,6 +416,8 @@ def main():
     test_paths()
     print("--- 4. the errors and their beep codes")
     test_errors()
+    print("--- 5. does the program fit: contract version, screen, SYS_CAPS (contract v2, system ROM 0.9)")
+    test_fit()
     print("ALL PASS" if not fails else f"FAILED: {fails}")
     sys.exit(1 if fails else 0)
 

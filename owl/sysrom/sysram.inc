@@ -29,7 +29,7 @@
 .equ BI_MAPID   $0209   ; mapper MAP_ID
 .equ BI_STATUS  $020A   ; mapper STATUS at boot
 .equ BI_ROMVER  $020B   ; system ROM version: major, minor ($020B-$020C)
-.equ BI_CYC     $020D   ; reserved
+.equ BI_CONTRACT $020D  ; the Platform Contract version this system ROM keeps (2 from v0.9; 0 before)
 .equ BI_IRQ     $020E   ; 2 bytes: the running program's interrupt handler (irq_set, kit entry 80, v0.7), low then
                         ; high; a high byte of 0 means none.  sys_launch and a program's return clear it.
 .equ BI_SET     $0210   ; 32 bytes: copy of the clock chip's settings (registers $0E-$2D), valid when BI_FLAGS bit 1
@@ -38,6 +38,7 @@
                         ; 3 the program sys_launch checked last ($0258)
                         ;   +0 result: [0] present [1] card header good (OWCD, chip $85, checksum)
                         ;              [2] program header good (OWP, chip $85, checksum)  [3] bank 0 checksum good
+                        ;              v0.9: [4] needs a newer contract [5] a bigger screen [6] hardware this chip lacks
                         ;   +1 kind (card header $05)  +2 entry low  +3 entry high  +4 slot B page at start
                         ;   +5 program type  +6 size in banks (low, high)
 .equ BI_TEXT    $0280   ; 16 bytes of scratch text for the error screen

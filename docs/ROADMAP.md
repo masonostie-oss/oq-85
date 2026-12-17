@@ -16,15 +16,15 @@ The hardware list only has to be **frozen before fab** (Phase 5). Until then the
 | A4 (part) | Ten 85 rules v1 frozen, reference engine, test vectors | `games/ten85/` |
 | Repo | All of the above committed and pushed (`de1697e`); `.gitignore` fixed so hand-written ROM sources are kept | |
 
-**We are here (2026-12-16, decisions 82-83): the OQ 85 finish plan.** Mason approved it on 2026-12-16 (https://claude.ai/artifact/84TBUbLfjnXRjsSwu23usa): one step at a time, games paused, no hardware purchase, OQ85.exe stays unsigned, and Mason says yes before each merge or push.
+**We are here (2026-12-17, decisions 82-84): the OQ 85 finish plan.** Mason approved it on 2026-12-16 (https://claude.ai/artifact/84TBUbLfjnXRjsSwu23usa): one step at a time, games paused, no hardware purchase, OQ85.exe stays unsigned, and Mason says yes before each merge or push.
 
 | Step | What | State |
 |---|---|---|
 | 1 | **OWL 85 1.4, the home computer pass** (decision 82): a clipboard between apps (system ROM 0.8), a USB mouse pointer (board Rev A rev 17, `$FFEE`/`$FFEF`), Notebook's tools menu and Ctrl+C/X/V/A, sending a file over the link cable; OQ85.exe 1.4 (mouse, Windows clipboard bridge, a second machine on a cable). The Dec 16 alignment filed (decision 83) | **done** |
-| 2 | **Ten 85 1.1:** the final test run and the zip (decision 80) | in progress |
+| 2 | **Ten 85 1.1:** the final test run and the zip (decision 80) | **zip delivered** |
 | 3 | **Records tidy:** contract section 13 (OQ-GPU 85) shelved and what it claimed freed (`$FFEE` to the mouse; STATUS bit 7, header `$8B` bit 7, boot info `$0234-$0237` reserved), this roadmap and `DECISIONS.md` section 6 in the plan's order, `app/README.md`, the rest of the bible pass | **done** |
-| 4 | **Platform Contract v2:** written from the code after OWL 85 1.4 (keyboard, mouse, clipboard, link file send, game saves) | next |
-| 5 | **Chip timing:** fix the colour path (0.6 ns short), which reopens the freeze as decision 56 did; OpenSTA, then GF180 place and route | |
+| 4 | **Platform Contract v2** (decision 84): written from the code after OWL 85 1.4 (keyboard, mouse, clipboard, link file send, game saves); system ROM 0.9 keeps contract 2 and `sys_launch` checks the header's contract version, screen and SYS_CAPS | **done** |
+| 5 | **Chip timing:** fix the colour path (0.6 ns short), which reopens the freeze as decision 56 did; OpenSTA, then GF180 place and route | next |
 | 6 | **Board FPGA logic** (mapper, keyboard and mouse registers, cards) and the Rev A FPGA pin file | |
 | 7 | **Board Rev A update:** M.2 slot out; a logic analyzer header and FPGA JTAG back in (decision 83) | |
 | 8 | **Studio 85.exe part 1** | |
