@@ -112,8 +112,8 @@ ID (2), flags ([0] write-protect [1] in use), type (1 profile box, 2 program box
 
 **Program header** (`$80-$FF` of a game cart or `.owp`): `$80` "OWP" + format 0, `$84` type (1 game, 2 OWL app),
 `$85` chip `$85`, `$86` lowest contract version, `$87` lowest resolution, `$88` size in banks (2), `$8A` save blocks,
-`$8B` flags, `$8C` SYS_CAPS bits it needs (2), `$8E` entry address (2), `$90` author ID (2), `$92` program number
-(2), `$94` version (3), `$97` slot B page at start, `$98` name (16), `$A8` author name (16), `$B8` icon (page,
+`$8B` flags (bit 7 reserved, write 0; section 13), `$8C` SYS_CAPS bits it needs (2), `$8E` entry address (2),
+`$90` author ID (2), `$92` program number (2), `$94` version (3), `$97` slot B page at start, `$98` name (16), `$A8` author name (16), `$B8` icon (page,
 offset), `$F8` bank checksum table (page, offset), `$FC` body checksum (from `$0100` to the end), `$FE` header
 checksum over `$80-$FD`. **A program's key** is its author ID and program number (4 bytes); places and scores are
 filed under it.
@@ -278,8 +278,10 @@ Each needs code first; this page follows the code.
 7. **Resolution and SYS_CAPS checks** at launch: the header fields exist, `sys_launch` does not look at them.
 
 ## 13. Shelved: OQ-GPU 85 (decision 73, dropped by decision 83; nothing was built)
-**Dropped on 2026-12-16 (decision 83):** the GPU line starts at OQ-GPU 90 (M.2 on Station 90 only). `$FFEE` is
-now the mouse (section 4). The picks are kept below as history only.
+**Dropped on 2026-12-16 (decision 83):** the GPU line starts at OQ-GPU 90 (M.2 on Station 90 only). Nothing below is
+part of the contract. What it had claimed is free again: `$FFEE` is now the mouse (section 4); mapper STATUS bit 7,
+program header `$8B` bit 7 and boot info bytes `$0234-$0237` are reserved (read 0, write 0), and slot sources stay
+2-bit (0-3). `tools/owp.py` no longer has a `gpu85` option. The picks are kept below as history only.
 
 The graphics card on Station 85's M.2 slot (a 2242 card, an ECP5 LFE5U-12F, 512 KB of 10 ns SRAM; 64 sprites on top of
 the chip's 32, a tile/rotate layer with a line table, a 256-colour palette, shadow sprites, FADE, mixed with the chip's
