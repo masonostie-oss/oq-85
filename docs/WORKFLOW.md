@@ -11,7 +11,7 @@ pushes one or opens a pull request.
    made by GitHub: keep it, and never merge it.
 
 A new decision goes in `docs/DECISIONS.md` with the next free number, in the same pull request as the change. Finishing a step
-updates `docs/ROADMAP.md` too.
+updates `docs/ROADMAP.md` too. A new version gets its row in [VERSIONS.md](VERSIONS.md), under "When a new version ships".
 
 ## On Mason's computer
 Work from WSL in `/mnt/c/Users/Mason/Documents/OQ-85`.
