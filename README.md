@@ -23,7 +23,8 @@ so Windows asks before the first run. Keys, memory cards and the rest are in the
 | Ten 85 | 1.1, the first full game |
 | Board | Rev A designed on paper; nothing bought or built |
 
-What comes next is in the [roadmap](docs/ROADMAP.md).
+What comes next is in the [roadmap](docs/ROADMAP.md). Every version so far, with how to get an old one back, is in the
+[version log](docs/VERSIONS.md).
 
 ## The machine
 | | |
@@ -57,7 +58,7 @@ emulator constants (`tools/gen_spec.py`). The [SoC map](docs/SOC_MAP.md) has eve
 | `tests/` | the checks, listed in the [tests page](tests/README.md) |
 | `scripts/` | `run_tests.sh` runs every check; `synth/` measures the chip's size and speed |
 | `docs/` | the documents, listed in the [docs page](docs/README.md) |
-| `ARCHIVE/` | old update zips and notes, kept for history |
+| `ARCHIVE/` | the ROMs of every OWL 85 version, and old update zips and notes, kept for history |
 
 ## Run the checks
 You need Python 3, a C compiler and Verilator 5. From this folder:

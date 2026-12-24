@@ -11,6 +11,7 @@ If two documents disagree, `DECISIONS.md` wins on what was decided, and the code
 | [OWSC_REFERENCE.md](OWSC_REFERENCE.md) | the exact rules of the OWSC language |
 | [MAPPER_CARD_LINK.md](MAPPER_CARD_LINK.md) | how the board parts and the link port were built and measured |
 | [DECISIONS.md](DECISIONS.md) | each decision, numbered and dated |
+| [VERSIONS.md](VERSIONS.md) | each version there has been, and how to open an old one |
 | [WORKFLOW.md](WORKFLOW.md) | how a change gets into `main` |
 
 Other parts keep their notes beside the code: [OWL 85 and booting](../owl/BOOT.md), [OQ85.exe](../app/README.md),
