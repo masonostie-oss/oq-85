@@ -1,90 +1,65 @@
-# OQ 85 roadmap v3 (2026-12-04; REV3 frozen 2026-12-06; OWL 85 1.0 2026-12-10)
+# OQ 85 roadmap
 
-Status words: LOCKED / PAPER-OK / MEASURED / VERIFIED (see `DECISIONS.md`).
+Updated 2026-12-24. The goal is to finish everything on OQ 85 that needs no hardware bought, with the games mostly after.
 
-## Principle
-The hardware list only has to be **frozen before fab** (Phase 5). Until then the RTL can change. Real programs are the only thing that can show the hardware is wrong, so they run **before** the REV3 packages 2 and 3 are built, not after.
+Mason approved the [finish plan](https://claude.ai/artifact/84TBUbLfjnXRjsSwu23usa) on 2026-12-16. It goes one step at a time,
+and he says yes before each merge or push.
 
-## Done
-| Phase | What | Evidence |
-|---|---|---|
-| 0 | Spec lock (`spec/oq85_spec.json` is the single source of numbers) | generates RTL headers, assembler tables, emulator constants |
-| 1A / 1B | PPU, CPU, PSG, DMA, link and pad, top level | 184 CPU checks (x2), peripheral checks, full-chip tests, strict lint |
-| 2 | Emulator, assembler, compiler; trace parity | MEASURED |
-| 2.5a | REV3 package 1: one 400x200 screen, SYS block | 25 of 25 parity runs identical (re-checked 2026-12-04 from a fresh clone of GitHub), 41 of 41 mutations caught (recorded earlier), golden frame 0 of 80,000 pixels differ |
-| B2 (part) | Spec audit from the RTL: DMA copy timing, 62.5 ns memory budget, PPU fetch slots and window fetch, register read-back, pins, sprite capacity | `DECISIONS.md` section 4 |
-| A4 (part) | Ten 85 rules v1 frozen, reference engine, test vectors | `games/ten85/` |
-| Repo | All of the above committed and pushed (`de1697e`); `.gitignore` fixed so hand-written ROM sources are kept | |
-
-**We are here (2026-12-17, decisions 82-84): the OQ 85 finish plan.** Mason approved it on 2026-12-16 (https://claude.ai/artifact/84TBUbLfjnXRjsSwu23usa): one step at a time, games paused, no hardware purchase, OQ85.exe stays unsigned, and Mason says yes before each merge or push.
-
+## The finish plan
 | Step | What | State |
 |---|---|---|
-| 1 | **OWL 85 1.4, the home computer pass** (decision 82): a clipboard between apps (system ROM 0.8), a USB mouse pointer (board Rev A rev 17, `$FFEE`/`$FFEF`), Notebook's tools menu and Ctrl+C/X/V/A, sending a file over the link cable; OQ85.exe 1.4 (mouse, Windows clipboard bridge, a second machine on a cable). The Dec 16 alignment filed (decision 83) | **done** |
-| 2 | **Ten 85 1.1:** the final test run and the zip (decision 80) | **zip delivered** |
-| 3 | **Records tidy:** contract section 13 (OQ-GPU 85) shelved and what it claimed freed (`$FFEE` to the mouse; STATUS bit 7, header `$8B` bit 7, boot info `$0234-$0237` reserved), this roadmap and `DECISIONS.md` section 6 in the plan's order, `app/README.md`, the rest of the bible pass | **done** |
-| 4 | **Platform Contract v2** (decision 84): written from the code after OWL 85 1.4 (keyboard, mouse, clipboard, link file send, game saves); system ROM 0.9 keeps contract 2 and `sys_launch` checks the header's contract version, screen and SYS_CAPS | **done** |
-| 5 | **Chip timing:** fix the colour path (0.6 ns short), which reopens the freeze as decision 56 did; OpenSTA, then GF180 place and route | next |
-| 6 | **Board FPGA logic** (mapper, keyboard and mouse registers, cards) and the Rev A FPGA pin file | |
-| 7 | **Board Rev A update:** M.2 slot out; a logic analyzer header and FPGA JTAG back in (decision 83) | |
-| 8 | **Studio 85.exe part 1** | |
-| 9 | **Jumper 85** greybox to M3 | |
-| 10 | **Studio 85.exe part 2:** Engine 85 and the platformer kit | |
-| 11 | **The OQ 85 manual and a quick-start card** | |
+| 1 | **OWL 85 1.4, the home computer pass:** a clipboard between apps, a USB mouse pointer, file send over the link cable, OQ85.exe 1.4 (decisions 82, 83) | done |
+| 2 | **Ten 85 1.1:** safer saves, a real Easy bot, rules pages, hints (decision 80) | done |
+| 3 | **Records and repo tidy:** OQ-GPU 85's claims freed, then folders, README and docs put in order (2026-12-24) | done |
+| 4 | **Platform Contract v2:** system ROM 0.9 checks at launch that a program fits the machine (decision 84) | done |
+| 5 | **Chip timing:** fix the colour path, which is 0.6 ns too slow at 3.0 V. This reopens the freeze, as decision 56 did. Then a full timing run (OpenSTA) and place and route on GF180 | **next** |
+| 6 | **Board FPGA logic:** the keyboard and mouse registers in `rtl/board/` (only the emulators have them today), and the Rev A pin file | |
+| 7 | **Board Rev A update:** the M.2 slot out, a logic analyzer header and FPGA JTAG back in (decision 83) | |
+| 8 | **Studio 85.exe, part 1** | |
+| 9 | **Jumper 85** greybox to M3. A start is on the `jumper85-greybox` branch (decision 81) | |
+| 10 | **Studio 85.exe, part 2:** Engine 85 and the platformer kit | |
+| 11 | **Owner's manual and quick-start card** | |
 | 12 | **Release check and a GitHub release** | |
 
-After the plan: Royale 85 (and Bitnoids 85), then Combat 85 and Monster 85 (row 4b below). KiCad and any purchase wait.
+## Waiting for the next OWL 85 release (decision 85)
+- The 8x8 ROM font gets a plain zero in place of the center-dot zero, to match the brand fonts (`tools/gen_sysfont.py`,
+  `owl/sysrom/font.inc`). The angled-flag 1 stays.
+- The **Cart** icon is renamed **Carts**.
+- The hand-written part of the system ROM has 16 bytes left, so new code goes in its OWSC part (1,405 bytes free). When it
+  gets tight, optimize the code. Features aren't cut to make room.
 
-**Waiting for the next OWL 85 release (Mason, 2026-12-24):** the 8x8 ROM font drops its center-dot zero for a plain zero, to match the brand fonts (`tools/gen_sysfont.py`, `owl/sysrom/font.inc`). The angled-flag 1 stays.
+## After the plan
+1. **Royale 85**, with link play in 1.1 and OWL's link options (decisions 68, 75)
+2. **Bitnoids 85**, after Royale 85 1.0 (decision 74)
+3. **Combat 85** (the shooter line) and **Monster 85** (the monster line), on Royale's top-down engine (decisions 63, 72)
+4. **PopPol's trained Quick brain** in board ROM banks 13-15 (decision 51)
+5. **Hardware, much later:** buying an FPGA board or building Rev A, booting OWL on it, the Pocket 85 board, then the chip
+   itself (wafer.space, chip-on-board). KiCad waits for this too.
 
-**Branches not merged to `main` yet (2026-12-24):** `contract-v2` (step 4), `ten85-1-1-owl14` (step 2) and `jumper85-greybox` (step 9's start).
+**Dropped for OQ 85:** the OQ-GPU 85 card and the Studio 85 cart (decision 83). Graphics cards start at OQ-GPU 90. Studio 85
+is a PC program.
 
-**Earlier (2026-12-11):** **OWL 85 1.0 is on `main`** (decisions 49-55): the launcher and every app (Drives, Notebook, Utilities, Time / Listen, Arcade, Cart, Settings), first-run setup, profiles, the Tray, scores, music behind apps, Ten 85 as a game cart, 128 KB memory cards, and a system ROM with about 4.4 KB free after the ROM plan (24 kit entries retired to E9). **OQ85.exe** (the fast C core) is the one emulator to play on, and its source and the fast-core check join the test suite and CI. **The Platform Contract is v1**, written from the code (`docs/PLATFORM_CONTRACT.md`). Next: the three gaps 1.0 left (game saves on the card, songs dropped onto OQ85.exe, the launcher's quick actions), then **Jumper 85** to greybox and the Ten 85 finish (decisions 60-61), then Studio85.exe (decision 59). Phase 5 has started: a first synthesis run, whose fixes wait on draft PR #1.
-
-**Earlier (2026-12-06):** Ten 85 build path steps 3 and 4 are being done in the other order: **the static table screen is done** (first picture, `docs/images/ten85_table_first_picture.png`; drawn by an OWSC program on the emulator, tiles read from the cart window, checked pixel for pixel against an independent Python drawing). **The rules engine in OWSC is done and matches the host engine** (see `games/ten85/ENGINE.md`): all frozen vectors, 300 fresh random rounds and 15 matches, and 18 of 18 deliberate breakages caught. **The compiler's zero-page locals overlay is done**, and **watch mode runs: four bots play a whole match on the table screen** (`games/ten85/SCREEN.md`, `tests/test_ten85_watch.py`; the screen and the engine state match the host engine and an independent screen model pixel for pixel). **Play mode runs: you against three bots with the pad** (a ring cursor, choose the card and the slot, Queens and Kings placed where you choose; `games/ten85/SCREEN.md`, `tests/test_ten85_play.py` plays a whole match against the host engine and the screen model). **OWSC parameter slots are shared by call chain (2026-12-05; play mode uses 12 of 64 bytes), and the repo housekeeping (the `spi` entries, the REV2 headers, the DMA comment) is applied.** **The pacing pass is done** (three beats for each placement, a blinking landing slot, bots 30% quicker, `tools/ten85_play_gif.py` records a true-speed GIF). **The title, setup (2 to 4 players, a level per bot), end screen and rematch are done** (`games/ten85/SCREEN.md`). **Emulator audio, the audio hash in the parity trace, `--wav` and `--png` are done (2026-12-05), and Ten 85 has sound** (a blip when a card goes down, higher for you; a noise tick when a card is turned over; jingles for round over, you win, a bot wins; `games/ten85/ui/sound.owsc`, `tests/test_ten85_sound.py` measures every note). **Ten 85 runs on the RTL (2026-12-06):** `sim/tb_trace.sv` loads a cart image (`+cart`) and writes the frame it put out (`+frame`); `tools/parity.py` sends whatever lands in `$8100-$BFFF` to the cart window; `tests/test_ten85_rtl.py` runs the table picture and 20 turns of watch mode on the RTL and on the emulator: traces identical, frames equal pixel for pixel to the emulator and to the independent screen model, the PPU fetching its tiles from the cart window (`docs/images/ten85_table_rtl.png`, `docs/images/ten85_watch_rtl.png`). `scripts/run_tests.sh` ran end to end in the cloud for the first time (Verilator 5.020, about 9 minutes, all green). **The hardware demo runs (2026-12-06, A3):** `demos/hwdemo/hwdemo.owsc` uses all 32 sprites (nine on one line, the ninth dropped and the overflow flag read back; sixteen bouncing over the full width; flips; priority), a raster split (status bar unscrolled, playfield scrolled in both directions round the 512 x 256 map), DMA every frame (shadow sprite table to OAM, palette, and seven palette entries inside the blank of line 151), palette cycling, all four sound channels and the pad. `sim/tb_trace.sv` takes a scripted pad (`+padseq`) and saves every frame (`+framedir`); `tests/test_hwdemo.py` runs 48 frames with pad presses: RTL and emulator traces identical, every frame equal to the emulator's and to an independent model, raster writes inside the blanks, PSG writes equal to the tune. The starter kit is rewritten for the 4bpp screen (`lang/oq85_kit.owsc`, `lang/kit_demo.owsc`). Six findings are listed in `demos/hwdemo/README.md` for the REV3 decision (sprite wrap at the left and top edges, an hblank-timed LYC, sprite-limit data, shared sprite palette, RAM layout for the Platform Contract, 16-bit OWSC arithmetic). Mason decided findings 1-3 (decisions 33, 34). **REV3 packages 2 and 3 are built (2026-12-06, A5)**: see `docs/history/REV3_PACKAGE23_NOTES.md`. **The mapper, card and link models are built (2026-12-06, A6 and A7)**: see `docs/MAPPER_CARD_LINK.md`; the pre-freeze audit is `docs/history/REV3_FREEZE_AUDIT.md`. The audit's two chip fixes are applied (decisions 37 and 38) and **REV3 is frozen (2026-12-06, decision 39)**; the SoC map page shows REV3 and is generated from the spec. Next: Jumper 85, Ten 85 v1.
-
-## Track A: build
-| Step | What | Notes |
-|---|---|---|
-| A1 | ~~Phase 3 minimum, driven by Ten 85~~ **done 2026-12-04**, plus `include`, the symbol map and the zero-page locals overlay | `docs/OWSC_REFERENCE.md` |
-| A1b | ~~Share OWSC parameter slots~~ **done 2026-12-05** (frame overlay like locals) | play mode 63 -> 12 of 64 bytes |
-| A2 | **Tools to see and hear:** frame PNG dump; emulator audio and an audio hash in the parity trace; WAV render **(done 2026-12-05)** | the waveform is compared tick for tick, 26 parity ROMs |
-| A3 | ~~**Hardware demo:** scrolling, 8 sprites on a line plus overflow, sound, palette change, tiles drawn from the cart bank~~ **done 2026-12-06** (`demos/hwdemo/`, `tests/test_hwdemo.py`) | findings for REV3 in `demos/hwdemo/README.md` |
-| A4 | **Ten 85 v0:** single bank, solo vs bots, no card. Rules and reference engine (done) -> OWSC random numbers (done) -> **static UI (done)** -> **OWSC engine and headless comparison with vectors (done, bots included)** -> **engine + screen together: watch mode (done)** -> **interaction: play mode (done)** -> **pacing and animation (done)** -> **title, setup, rematch (done)** -> **emulator audio (done)** -> **sound (done)** | first real program |
-| A5 | ~~**REV3 packages 2 and 3**~~ **done 2026-12-06:** `PAD_STATE2/3/4`, timer, multiplier with MAC accumulate and ACC_SAT, sprite edge wrap, palette banks, attribute map, opt-in hblank LYC, overflow line; 67 of 67 emulator mutations caught. Still to do: the SoC map page | `docs/history/REV3_PACKAGE23_NOTES.md` |
-| A6 | ~~**Mapper and card model** in the emulator and testbench~~ **done 2026-12-06** (W6): mapper, side/top cards, device RAM, clock chip, `.owp` and the launch sequence; parity ROMs 23-25, `tests/test_board.py` | `docs/MAPPER_CARD_LINK.md` |
-| A7 | ~~**Link harness** (two emulators) and slave-mode parity~~ **done 2026-12-06** (W6): two chips on the RTL against two emulators in lockstep, the contract's link protocol; `tests/test_link.py` | found the dropped link interrupt (`docs/history/REV3_FREEZE_AUDIT.md`) |
-| A8 | **Ten 85 v1:** palette-banked suits, card saves, second pad, link, party variant, unlocks | needs A5, A6, A7 |
-| A9 | ~~**Freeze the OWSC grammar**~~ **done 2026-12-09: OWSC 1.0** (decision 44, gate B); the beginner's guide done 2026-12-10 (`docs/OWSC_GUIDE.md`, `tools/owsc_run.py`); next the code checker | `docs/OWSC_REFERENCE.md` |
-| A10 | **PopPol kernel experiment:** ternary and int8 kernels in the emulator | any time after A1 |
-
-## Track B: paper and decisions
-| Step | What |
-|---|---|
-| B1 | ~~**Platform Contract v0, memory model first**~~ **v1 written from the code 2026-12-11** (`docs/PLATFORM_CONTRACT.md`): address map and RAM owners, system ROM / board ROM split, mapper, jump table, cards and headers, launch and leaving, controls, clock chip, link, measured numbers. Still open there: bank-call and copy-from-bank routines in the system ROM (with game saves), text input, link play and link devices beyond a controller, the clipboard, contract version numbers |
-| B2 | ~~**Spec audit, remaining:** sprite per-line decision, second tile base register, `DMA_CTRL` bit 0~~ **settled at the freeze 2026-12-06:** 8 per line, one tile base, bit 0 reserved (decisions 22, 39) |
-| B3 | ~~**Pin plan and freeze**~~ **frozen 2026-12-06 at 53 of 56** on the chip-on-board ring (decision 39); the pin order on the ring is Phase 5 work |
-
-## Later
-| Phase | What |
-|---|---|
-| 4 | OWL Nano-8 (OWOS 85) in stages: boot, launcher, Drives, Arcade, Settings first. **Boot flow approved 2026-12-06 (decision 40); stage 1, the boot ROM (self-test, errors E1-E4 and E9, hand-off to OWL), built and on the RTL (`owl/BOOT.md`). 2026-12-09: the thin OWL slice in board ROM (master plan S1, gate A): logo and chime, the boot decision, a bare launcher in the settled order that starts Ten 85 and the cart (decisions 41-43, `tests/test_owl.py`); what hurt in OWSC is in `docs/history/OWSC_1_0_NOTES.md`.** OWSC 1.0 (S2, gate B) done 2026-12-09 (decision 44). **2026-12-10: OWL 85 v1 (S3, gate C, decisions 45-47): setup with PopPol, card format and repair, profiles, the System screen, the Tray, Spaces, Settings, Ask, places across a power-off; a resident core plus pages.** **2026-12-10: OWL 85 1.0 (decisions 48-55):** the apps behind every launcher icon (Drives, Notebook, Utilities, Time, Listen, Arcade, Cart, Settings), Spaces dropped for Cart, the kit in the system ROM, Ten 85 as a cart, scores, music behind apps, 128 KB cards. Next: game saves on the card, songs dropped onto OQ85.exe, the launcher's quick actions, then PopPol's trained brain |
-| 4b | **Order (decisions 59-61, 2026-12-11; changed by decision 68, 2026-12-12):** ~~OWL's calculator decimals and clock years~~ **done 2026-12-12 (OWL 85 1.3, decision 71)**; ~~the Ten 85 finish~~ **done 2026-12-12 (decision 70):** v1 rules, save chip on the cart, two-pad play, the match saved every round with Continue on the title (decision 69), table colors to unlock; Jumper 85 by hand to greybox (M3; 256 KB cart, Jumper:One's story, Phase Shift, checkpoints that save, no lives; decision 69); Studio85.exe beside OQ85.exe on the same core, blocks compiled to real code, platformer kit only in 1.0; **Royale 85** (decision 68; its link play; Drives already sends files over the cable since OWL 85 1.4, decision 82); **Bitnoids 85 1.0** after Royale 85 1.0, its 1.1 visitor cards after Royale's link release (decision 74); then Combat 85 (the shooter line) and Monster 85 (the monster line; it and Bitnoids 85 save their full state to the cart before the OWL button closes them, decision 72) on Royale's top-down engine (Monster 85 carries the creature system on its cart, decision 63; they used to come before Royale); no Studio cart (decision 83: Studio 85.exe only) |
-| 5 | **No OQ-GPU 85 card** (decision 83; the GPU line starts at OQ-GPU 90, M.2 on Station 90 only), so Board Rev A drops its M.2 slot and gets its debug path back (logic analyzer header and FPGA JTAG, finish plan step 7) and the mouse register (rev 17, decision 82); Rev A is designed (187 of 197 FPGA pins, 13 buttons on an RP2040), the purchase is on hold, post-route timing and the FPGA pin file are left (decision 75). FPGA with real SRAM and cards; real synthesis and timing; address-hold check; shuttle (wafer.space, chip-on-board); the board (PCBWay) |
-| After | **The bring-up order (Mason, 2026-12-10):** OQ 85, then OQ 90, then OQ 95, then his own devices: DS Lite, DSi, old 3DS XL, S1 Fascinate, PS4, Switch 1, iPhone 7. This replaces the bible's four stages (OQ 85, S3C2440A, Fascinate, iPhone 7) and its longer dev-kit ladder. OQ 90 and OQ 95 have specs with Mason's picks locked (Dec 12 and 13; the bible's Appendix B), and nothing of either is built (corrected 2026-12-24; this line used to say they had no specs). Kept as possible real-world chips: S3C2440A (O 2), S5PV210 (O 10), RK3568 / RK3399 boards (O 16). Kept as possible targets: GBA, PS3 Slim. |
-
-## Decisions recorded
-No second tile layer and no extra sprites in REV3 (the PPU fetch budget is full with the attribute map; revisit at OQ 90). Sprite per-line limit is 8 (frozen with REV3; area, not time, is the cost).
+**The machines after this one:** OQ 90, then OQ 95, then Mason's own devices: DS Lite, DSi, old 3DS XL, S1 Fascinate, PS4,
+Switch 1, iPhone 7. OQ 90 and OQ 95 have locked specs, and nothing of either is built.
 
 ## Known gaps
-- ~~The Ten 85 table picture has only been drawn by the emulator~~ closed 2026-12-06: the testbench loads a cart image and the table picture and watch mode run on the RTL (`tests/test_ten85_rtl.py`). The testbench cart is a flat read-only 16 KB image unless `+board` (2026-12-06, A6): then the mapper, the cards and device RAM sit behind the window, with banking and saves; card timing (the 62.5 ns budget through a real mapper) waits for Phase 5. The testbench now takes a scripted pad (`+padseq`, 2026-12-06): Ten 85 play mode runs on the RTL too (nine presses over 40 frames, a whole round, traces and frames identical to the emulator; `tests/test_ten85_rtl.py`), and so does the hardware demo.
-- Parity proves emulator = RTL, not that the RTL is right: A3 and A4 address this.
-- ~~Gate count (about 7,200 gates, 880 flops) is a rough estimate~~ measured 2026-12-11: about 12,300 gates, 1,843 flops and 0.31 mm² on GF180 (Yosys, `scripts/synth/`). Timing after place and route is step 5.
-- ~~Link slave mode is not covered by parity~~ covered 2026-12-06 by the two-chip bench (`tests/test_link.py`). The golden frame is a test card, not a game picture.
-- Address hold after the write strobe depends on clock-to-output skew; settle in Phase 5.
-- ~~`lang/oq85_kit.owsc` still draws 2-bit tiles~~ rewritten 2026-12-06 as a 4bpp library (`lang/kit_demo.owsc` shows it; checked on the RTL by `tests/test_hwdemo.py`).
-- ~~Sprites cannot hang off the left or top edge~~ fixed by R3-8 (decision 33), built 2026-12-06.
-- ~~An overflow on line 0 is never reported~~ fixed by decision 38 (2026-12-06).
-- `scripts/run_tests.sh` ran end to end in the cloud on 2026-12-06 (Verilator 5.020 from Ubuntu, all green, about 9 minutes). It now also builds the fast C core and checks it against the reference emulator on every ROM the repo makes, checks the app layer, stops at the first failure, and runs in GitHub Actions on every push (`.github/workflows/tests.yml`).
-- OWL 85 1.0 leaves three gaps: game saves on the memory card for games without save RAM, songs dropped onto OQ85.exe, and quick actions on the launcher's icons (decision 54).
-- RTL housekeeping (the `spi` entries in the spec, the REV2 headers, the DMA comment) was applied 2026-12-05; the SoC map page was rewritten for REV3 at the freeze (2026-12-06, `tools/gen_soc_map.py`).
+- Parity proves that the emulator matches the RTL. It doesn't prove that the RTL works on real hardware. Nothing has run on an
+  FPGA or silicon yet.
+- Chip size and speed are synthesis estimates: 1,843 flops, about 12,300 gates, about 0.31 mm² on GF180. Wires, pads and the
+  clock tree aren't in them until step 5.
+- Address hold after the write strobe depends on clock-to-output skew. Step 5 settles it.
+- Card timing through a real mapper (62.5 ns) needs the board.
+- Link play between two games isn't in the Platform Contract yet. It comes with Royale 85 1.1.
+
+## Done before the finish plan
+| When | What |
+|---|---|
+| Dec 4 | Spec, chip REV3 package 1, emulator, assembler, compiler, cycle-by-cycle parity |
+| Dec 5 | Ten 85 playable with sound on the emulator |
+| Dec 6 | REV3 packages 2 and 3, the board mapper, cards and link, the hardware demo; **REV3 frozen** (decision 39); the boot ROM |
+| Dec 9 | OWL boots from board ROM; **OWSC 1.0** (decision 44) |
+| Dec 10 | **OWL 85 1.0** (decisions 45-55); OQ85.exe becomes the one emulator to play on |
+| Dec 11 | First synthesis and its pin fixes (decision 56); Platform Contract v1; game saves, bank calls and the interrupt hook |
+| Dec 12-16 | OWL 85 1.1 to 1.3, Ten 85's finish (decisions 66-75) |
+
+The long version, with how each step was checked, is in [history/ROADMAP_V3.md](history/ROADMAP_V3.md).

@@ -10,7 +10,7 @@ against the chip design, so what you see is what the real chip would do.
      **Run anyway**. It only asks the first time.
 3. Pick **Station 85** or **Pocket 85**, then click **Power on**. You get the OQ System self-test, the OWL logo
    and chime, then OWL. The first time, PopPol walks you through setup (date, time, your
-   name and colour, and formatting a blank memory card).
+   name and color, and formatting a blank memory card).
 
 ## Put in what we send you
 | We send you | What to do |
@@ -31,11 +31,11 @@ The game window has a **Card** menu, and the start window stays open beside it:
   also drop a `.txt` or `.owa` file onto OQ85.exe: it goes on your memory card.
 - **Save my notes as .txt files**: every note on the card goes to `Documents\OQ 85\notes\`.
 - **Use another card file...** and **New blank card...** (64, 128 or 256 KB): swap cards while the machine runs.
-  A new card asks for your name and colour the first time, like a new card in a real OQ 85.
+  A new card asks for your name and color the first time, like a new card in a real OQ 85.
 The start window's **New...** button (beside Memory card) makes a blank card too.
 
 The app remembers what you picked last time. **Station 85** and **Pocket 85** are the same machine: the same chip and the
-same colour screen (400x200, 64 colours on screen at once), and the same two slots: the cart goes in the main slot on
+same color screen (400x200, 64 colors on screen at once), and the same two slots: the cart goes in the main slot on
 top, the memory card in the side slot (the Pocket's is a mini card slot; decision 67).
 
 ## Mouse, clipboard and link cable (OQ85.exe 1.4)
@@ -71,7 +71,7 @@ top, the memory card in the side slot (the Pocket's is a mini card slot; decisio
 keys only type (Tab, M and Esc type too, instead of fast forward, mute and stop); the arrows and Enter still work as
 the pad.
 
-A **game controller** works too (any Xbox-style XInput pad; up to four, all as player 1 for now): D-pad or left stick,
+A **game controller** works too (any Xbox-style XInput pad). The first one is player 1, beside the keyboard, and the second is player 2. On each: D-pad or left stick,
 A, B, X, Y, Start, Back = Select, LB/RB = L/R, and either trigger or a click of the right stick = the OWL button.
 
 ## Where your things go

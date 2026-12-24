@@ -83,4 +83,4 @@ Face-down slots show the slot's rank on a cream label (slot k is rank k). Wild r
 - The emulator ran 6 frames of this program in about 1.5 s, much faster than I expected, so the interactive window should be usable once the program has an input loop.
 - A tile ring is a better cursor than an arrow sprite: it is visible at a glance and costs no sprite slots. The sprite `x_hi` bit (x past 255) works in the emulator; the first version used it for the arrow.
 - The sprite hardware (32 sprites, 8 per line) is free for what really moves: a flying card, a glow, a pointer on menus.
-- Not yet proven on the RTL: the testbench loads only system ROM (see `docs/ROADMAP.md`, known gaps).
+- Proven on the RTL since 2026-12-06: `tests/test_ten85_rtl.py` runs the picture, watch mode and play mode on the chip model.

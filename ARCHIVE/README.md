@@ -1,0 +1,13 @@
+# Archive
+
+Old material, kept so nothing is lost. Nothing in the build or the tests uses this folder.
+
+| Folder | What |
+|---|---|
+| `overlays/` | the update zips delivered from 2026-12-04 to 2026-12-06, before work moved to branches |
+| `notes/` | Phase 1B and Phase 2 build notes; `PHASE1B_NOTES_v2.md` is the later edit of the two |
+| `records/` | the text of decisions 66-75, 80 and 82-84 as delivered, and the one-time scripts that added them to `docs/DECISIONS.md`. Each is in there word for word (file paths aside) |
+| `media/` | early Ten 85 pictures and sounds |
+| `reference/` | outside reading: a 2023 student design document for an NES emulator. It isn't Ostie Works material |
+
+Finished notes that still explain today's design are in `docs/history/`.

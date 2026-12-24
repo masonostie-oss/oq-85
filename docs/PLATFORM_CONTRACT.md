@@ -265,7 +265,7 @@ section 4), so text can be typed straight into a program. A program with a text 
 in a frame, ignores that frame's new pad presses (Enter is also Start). OWL does all three in Notebook, names and
 the on-screen keyboard, and clears text mode at every start. Gamepads: on Rev A the first USB gamepad is player 1
 and the second player 2 (`PAD_STATE`/`PAD_STATE2`, `PAD_STATE3`/`PAD_STATE4`), beside the two OQ 85 controller
-ports; on OQ85.exe any XInput pad is player 1 (D-pad or left stick, A B X Y, Start, Back = Select, LB/RB = L/R, a
+ports; OQ85.exe does the same with XInput pads, player 1 beside the keyboard (D-pad or left stick, A B X Y, Start, Back = Select, LB/RB = L/R, a
 trigger or the right stick's click = OWL).
 
 **The mouse (decision 82).** On board Rev A a USB mouse reads through the mapper (section 4): `$FFEE` bit 7 says one
