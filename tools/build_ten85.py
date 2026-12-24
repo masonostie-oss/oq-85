@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 T = ROOT / "games" / "ten85"
-LEVEL = {"hard": 0, "medium": 38, "easy": 102}      # error chance out of 256 (same as the engine and host)
+LEVEL = {"hard": 0, "medium": 38, "easy": 255}      # error chance out of 256 (same as the engine and host); 255 = just draws
 KIND = {"easy": 0, "medium": 1, "hard": 2, "pad1": 3, "pad2": 4}   # what plays a seat in play mode (decision 60)
 
 
@@ -111,6 +111,8 @@ def play_config(seed, timed, pace, levels, players=4, setup=None, sound=True, ow
             elif not (pre == "H" and k == "THINK"):
                 lines.append(f"const {pre}_{k} = {beat(v, pct)};")
     lines += [f"const SND = {1 if (pace > 0 and sound) else 0};", f"const J_NOTE = {beat(8, pace)};"]
+    fly = 0 if pace <= 0 else 8 if pace >= 50 else 4          # the flying card's frames (a power of 2; 0 = no flight)
+    lines += [f"const F_FLY = {fly};", f"const F_SHIFT = {fly.bit_length() - 1 if fly else 0};"]
     lines += [f"const LK{i + 1} = {lk[i]};" for i in range(3)]
     lines.append(f"const TILE_AT = {'$40' if owl else '$A0'};")
     lines.append(f"const OWL_EXIT = {1 if owl else 0};      // hold the OWL button 20 frames: back to OWL (sys_exit)")
@@ -135,7 +137,7 @@ def build(what, out, name=None, seed=279, pause=24, stop_turns=0, stop_rounds=0,
     name = name or what
     prog = out / f"{name}_prog.bin"
     mp = out / f"{name}.map.json"
-    run(ROOT / "lang" / "owsc.py", src, "--bin", "-o", prog, "--map", mp)
+    run(ROOT / "lang" / "owsc.py", src, "--bin", "-o", prog, "--map", mp, *(["--opt", "--prune"] if what == "play" else []))
     tiles = (T / "art" / "tiles.bin").read_bytes()
     rom = prog.read_bytes()
     assert len(tiles) == 0x2000
@@ -157,9 +159,14 @@ def build_owl(out, seed=279, timed=True, pace=100, levels=("easy", "medium", "ha
     text, comp = owsc.compile_program_ex(src.read_text(), base_addr=OWL_BASE, path=src, ram_base=OWL_RAM_BASE, opt=True, prune=True)
     labels = {}
     img = owfc.assemble(text, base_addr=OWL_BASE, base_dir=src.parent, labels_out=labels)
+    import json
+    sm = owsc.symbol_map(comp)
+    sm["addr"] = {f: labels[f] for f in sm["funcs"] if f in labels}     # where each function starts (the cart test stops there)
+    (out / f"{name}.map.json").write_text(json.dumps(sm, indent=1))   # for tools/test_ten85_cart.py
     code = img[:0xC000 - OWL_BASE]
     rest = img[0xC000 - OWL_BASE:]
-    assert not any(rest[:-2]), "the OWL build of Ten 85 is larger than the window ($8100-$BFFF)"
+    over = max((i + 1 for i, b in enumerate(rest[:-2]) if b), default=0)
+    assert not over, f"the OWL build of Ten 85 is larger than the window ($8100-$BFFF) by about {over} bytes"
     assert labels["ten85_tiles_in_ram"] < 0xA000, "the tile copy must run from slot A (page 0)"
     window = bytes(0x100) + bytes(code)                 # pages 0 and 1 as the window shows them ($8000-$BFFF)
     tiles = (T / "art" / "tiles.bin").read_bytes()
@@ -198,7 +205,7 @@ def main():
         path, lb = build_owl(a.outdir, a.seed, not a.fixed_seed, a.pace, levels, a.players, True if a.setup else None,
                              not a.mute)
         print(f"{path.name}: code $8100-${lb['_code_end'] - 1:04X}, arrays $0E00-${lb['_arrays_end'] - 1:04X} (and two small ones after the sprite table), tiles in page 2 "
-              f"(copied to $4000 at start)")
+              f"(copied to $4000 at start); {0xC000 - lb['_code_end']} bytes free in the window")
         return
     if len(levels) != (3 if a.what == "play" else 4) or any(x not in LEVEL for x in levels):
         raise SystemExit("--levels needs %s of: hard, medium, easy" % ("three" if a.what == "play" else "four"))

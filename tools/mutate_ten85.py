@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import ten85_harness as T
 
 MUTATIONS = [
+    ("easy bot reads the piles like the others", "rules.owsc", "    if th == 255 {", "    if th == 254 {"),
     ("bot prefers the discard on a tie", "rules.owsc", "    if vd >= vc {\n        return SRC_DRAW;", "    if vd > vc {\n        return SRC_DRAW;"),
     ("shuffle stops one swap early", "rules.owsc", "    while si > 1 {\n        si -= 1;", "    while si > 2 {\n        si -= 1;"),
     ("error check uses <=", "rules.owsc", "if rng_byte() < th {", "if rng_byte() <= th {"),

@@ -19,7 +19,7 @@ import owfc, owsc, oq85_emu  # noqa: E402
 
 ENGINE = ROOT / "games" / "ten85" / "engine"
 VECTORS = ROOT / "games" / "ten85" / "vectors"
-THR = {"hard": 0, "medium": 38, "easy": 102}
+THR = {"hard": 0, "medium": 38, "easy": 255}
 NONE = 255
 QUIET = False
 
@@ -204,7 +204,7 @@ def special_cases():
     sys.path.insert(0, str(ROOT / "games" / "ten85"))
     import ten85_host as H
     units = []
-    for level, thr in (("medium", 38), ("easy", 102)):
+    for level, thr in (("medium", 38),):                 # easy (255) draws without a random number
         for target in (thr - 1, thr, thr + 1):
             g = H.Game(2, [level, "hard"], 4242)
             g.disc = [g.draw.pop(), g.draw.pop()]            # three legal sources

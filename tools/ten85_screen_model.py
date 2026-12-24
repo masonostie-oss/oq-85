@@ -169,10 +169,12 @@ def play_map(f, c, scores, rnd, draw, disc, mover, panel, ring=None, caption=Non
     s.big(7, 13, FACE if disc else EMPTY, disc[-1] if disc else 0); s.text(7, 19, "DISC"); s.num(8, 20, len(disc))
     if panel[0] == "turn":
         s.text(41, 12, "YOUR TURN")
+        s.text(1, 22, "A TAKE"); s.text(1, 23, "START MENU")          # the button hints (Ten 85 1.1)
     elif panel[0] == "hand":
         s.text(41, 12, "IN HAND"); s.big(41, 13, FACE, panel[1])
         if panel[2]:
             s.text(41, 22, "A PLACE")
+            s.text(1, 22, "A PLACE"); s.text(1, 23, "START MENU")
     else:
         _, first, src, won = panel
         s.text(41, 12, "LAST"); s.big(41, 13, FACE, first); s.text(41, 19, ["DRAW", "DISC", "FLIP"][src])
@@ -195,7 +197,7 @@ def play_map(f, c, scores, rnd, draw, disc, mover, panel, ring=None, caption=Non
 
 
 def title_map(cont=None, won=None):
-    """The title screen: three cards (10, 8, 5), TEN 85 and PRESS A.  cont: a saved match, so CONTINUE and NEW MATCH with
+    """The title screen: three cards (10, 8, 5), TEN 85, PRESS A and SELECT RULES (the book).  cont: a saved match, so CONTINUE and NEW MATCH with
     the > on CONTINUE (True) or NEW MATCH (False).  won: (won, played) from the save, shown as WON n OF m."""
     s = Screen()
     for col, rank in ((18, 10), (23, 8), (28, 5)):
@@ -208,6 +210,37 @@ def title_map(cont=None, won=None):
         s.m[13 if cont else 15][19] = ord(">") - 32
     if won:
         s.text(19, 19, "WON " + str(won[0]) + " OF " + str(won[1]))
+    s.text(19, 22, "SELECT RULES")
+    return s.m
+
+
+TROPHIES = gen_art.TROPHIES
+
+
+def summary_map(rnd, names, scores, f, wins, np, banner=None, new_table=False, trophy=None):
+    """The page after a round that scored (Ten 85 1.1): ROUND n, then each player's name, points, and FINISHED or how many
+    of their ten slots are not face up yet.  banner None: PRESS A (the next round); else the match is over: the banner
+    (YOU WIN / name WINS), A REMATCH  B SETUP, and for a win against bots NEW TROPHY: name (trophy = its number) and
+    NEW TABLE IN SETUP when a table color opened."""
+    s = Screen()
+    s.text(21, 2, "ROUND"); s.num(27, 2, rnd)
+    for k in range(np):
+        row = 6 + 2 * k
+        s.text(12, row, names[k]); s.pips(20, row, scores[k])
+        if (wins >> k) & 1:
+            s.text(25, row, "FINISHED")
+        else:
+            n = sum(1 for x in f[k * 10:k * 10 + 10] if x != 1)
+            s.num(25, row, n); s.text(27 if n >= 10 else 26, row, " TO GO")
+    if banner is None:
+        s.text(21, 18, "PRESS A")
+    else:
+        s.text(20, 15, banner)
+        s.text(16, 18, "A REMATCH  B SETUP")
+        if trophy is not None:
+            s.text(10, 21, "NEW TROPHY: " + TROPHIES[trophy])
+        if new_table:
+            s.text(16, 23, "NEW TABLE IN SETUP")
     return s.m
 
 
