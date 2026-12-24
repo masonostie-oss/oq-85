@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ten 85 sound: renders the effects of games/ten85/ui/sound.owsc with the emulator's PSG and measures what comes out.
+"""Ten 85 sound: renders the effects of games/ten85/ui/sound.owsc with the emulator's PSG (the fast C core's when it is built; --python: the reference's) and measures what comes out.
 Every note of the table is checked for its pitch, the jingles for the order of their notes, the tick for being noise (not a tone),
 and the tests' own build (SND = 0) for never touching the PSG.  Run from the repo root:  python3 tests/test_ten85_sound.py"""
 import sys
@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 for d in ("tools", "asm", "lang", "emu"):
     sys.path.insert(0, str(ROOT / d))
-import owsc, owfc, oq85_emu  # noqa: E402
+import owsc, owfc, emu_core  # noqa: E402
 
 LIB = (ROOT / "games" / "ten85" / "ui" / "sound.owsc").read_text()
 HZ = [261.63, 329.63, 392.00, 440.00, 523.25, 587.33, 659.26, 698.46, 783.99, 1046.50]     # C4 E4 G4 A4 C5 D5 E5 F5 G5 C6
@@ -28,7 +28,7 @@ def render(calls, cycles, snd=1, jnote=8, record=True):
            "    while pn != 0 {\n        mmio_write(1, 2);\n        pv = 0;\n        while pv == 0 {\n            pv = mmio_read(1) & 2;\n        }\n        pn -= 1;\n    }\n}\n"
            + LIB + "\nsnd_init();\n" + calls + "\nwhile 1 {\n    asm { wai };\n}\n")
     rom = owfc.assemble(owsc.compile_owsc(src, base_addr=0xC000, path=ROOT / "games" / "ten85" / "ui" / "x.owsc"), base_addr=0xC000, base_dir=ROOT / "asm")
-    e = oq85_emu.OQ85Emulator(audio=True, record_audio=record)
+    e = emu_core.new(audio=True, record_audio=record)
     e.load_rom(rom, base_addr=0xC000)
     e.run(max_cycles=cycles, max_instr=None, frames=None, stop_on_halt=False)
     return e

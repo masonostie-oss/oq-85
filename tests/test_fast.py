@@ -7,17 +7,26 @@ the whole chip (RAM, every register, the sound chip's output hash, the board, ca
 identical, line for line.  The reference emulator is the one parity-tested against the RTL, so equal traces mean
 the fast core matches the RTL too.
 
-  python3 tools/build_fast.py && python3 tests/test_fast.py [--quick] [name-filter]
+  python3 tools/build_fast.py && python3 tests/test_fast.py [--quick] [--jobs N] [--part K/N] [name-filter]
+
+--jobs N   how many runs at the same time (default: one per processor core)
+--part K/N only the K-th of N shares of the runs, about the same work in each (GitHub runs the shares on separate
+           machines); the N shares together are exactly the full list
 
 Runs: every parity ROM in asm/parity/ (with its PARITY settings, per-cycle traces), the boot ROM on both boards
 (OWL in board ROM, first-run notice, the launcher with setup done, E4 without OWL, the System screen buttons, the
 Ten 85 game cart started from the top slot),
-Ten 85 and the hardware demo with scripted buttons, and the recorded sound samples.  About 10 minutes
-(the reference emulator is the slow part)."""
+Ten 85 and the hardware demo with scripted buttons, the recorded sound samples, two chips on a link cable and the C
+core's speed.  The reference emulator is the slow part."""
 from __future__ import annotations
 
+import argparse
+import difflib
 import filecmp
+import multiprocessing
+import os
 import random
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -34,7 +43,6 @@ import trace_diff    # noqa: E402
 
 WORK = ROOT / "build" / "fast_test"
 FRAME = 133_200
-FAIL: list[str] = []
 
 
 def run(backend: str, data: bytes, base: int, cycles: int, trace: Path, level: int = 1, pad: int = 0xFF,
@@ -88,8 +96,7 @@ def run(backend: str, data: bytes, base: int, cycles: int, trace: Path, level: i
     return e
 
 
-def compare(name: str, **kw) -> None:
-    WORK.mkdir(parents=True, exist_ok=True)
+def compare(name: str, **kw) -> tuple[bool, str]:
     a, b = WORK / f"{name}.py.txt", WORK / f"{name}.c.txt"
     t0 = time.time()
     run("py", trace=a, **kw)
@@ -100,13 +107,10 @@ def compare(name: str, **kw) -> None:
     lines = sum(1 for _ in open(a))
     msg = f"{name:40s} {kw['cycles']:>10,d} cycles {lines:>9,d} lines  python {t1 - t0:6.1f} s  C {t2 - t1:5.2f} s"
     if same:
-        print("PASS  " + msg)
         a.unlink(); b.unlink()
-    else:
-        FAIL.append(name)
-        print("FAIL  " + msg)
-        d, rep = trace_diff.compare(trace_diff.load(a), trace_diff.load(b), "PY", "C")
-        print(rep)
+        return True, "PASS  " + msg
+    d, rep = trace_diff.compare(trace_diff.load(a), trace_diff.load(b), "PY", "C")
+    return False, "FAIL  " + msg + "\n" + rep
 
 
 def padseq_random(seed: int, frames: int, start: int = 30, bits=(0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80)):
@@ -121,31 +125,76 @@ def padseq_random(seed: int, frames: int, start: int = 30, bits=(0x01, 0x02, 0x0
     return out
 
 
-def main():
-    quick = "--quick" in sys.argv
-    flt = ([a for a in sys.argv[1:] if not a.startswith("--")] or [""])[0]
-    if not oq85_fast.available():
-        sys.exit(f"fast core not built: {oq85_fast.load_error()}  (python3 tools/build_fast.py)")
-    t0 = time.time()
+def prepare() -> None:
+    """Everything the runs read, built once before they start."""
+    import build_hwdemo
+    import build_ten85
+    import mk_parity_roms
+    WORK.mkdir(parents=True, exist_ok=True)
+    mk_parity_roms.main()
+    subprocess.run([sys.executable, str(ROOT / "tools" / "build_owl.py")], check=True, stdout=subprocess.DEVNULL)
+    build_ten85.build("play", WORK, name="ten85_fast")
+    build_hwdemo.build(WORK, name="hwdemo_fast")
+
+
+def sound_samples(data: bytes, base: int, cycles: int) -> tuple[bool, str]:
+    """Recorded sound: the sample sums the .wav and the live output are made from."""
+    kw = dict(data=data, base=base, cycles=cycles, pad=0, record=True)
+    a = run("py", trace=WORK / "snd.py.txt", **kw).psg.samples
+    b = run("c", trace=WORK / "snd.c.txt", **kw).psg.samples
+    ok = a == b and len(a) > 0 and any(a)
+    if ok:
+        (WORK / "snd.py.txt").unlink(); (WORK / "snd.c.txt").unlink()
+    return ok, f"{'PASS' if ok else 'FAIL'}  sound samples: {len(a):,} python, {len(b):,} C, equal={a == b}"
+
+
+def link(cycles: int) -> tuple[bool, str]:
+    """Two machines on a link cable (decision 82): the contract's protocol pair, Python lockstep vs C run_linked."""
+    import link2
+    L = ROOT / "asm" / "link"
+    imgs = [parity.to_image(L / f, 0xC000) for f in ("l2_proto_host.owfc", "l2_proto_dev.owfc")]
+    pa, pb = WORK / "link.a.py.txt", WORK / "link.b.py.txt"
+    link2.run_emu(imgs[0], imgs[1], cycles, (0xFF, 0x5A), [pa, pb])
+    es = []
+    for i, (data, base) in enumerate(imgs):
+        e = oq85_fast.FastEmulator(audio=True)
+        e.pad_in = (0xFF, 0x5A)[i]
+        e.pad_in2 = e.pad_in3 = e.pad_in4 = 0
+        e.load_rom(data, base)
+        e.trace_open(WORK / f"link.{'ab'[i]}.c.txt", 1, True)
+        es.append(e)
+    es[0].run_linked(es[1], frames=-1, max_cycles=cycles)
+    reps = []
+    for i, e in enumerate(es):
+        e.trace_close(True)
+        ta, tc = WORK / f"link.{'ab'[i]}.py.txt", WORK / f"link.{'ab'[i]}.c.txt"
+        keep = lambda ln: not ln.startswith(("#", "E ")) or ln.startswith(link2.E_KEEP)   # link2 keeps these E lines
+        la = [ln for ln in open(ta) if keep(ln)]
+        lc = [ln for ln in open(tc) if keep(ln)]
+        if la != lc:
+            reps.append("".join(difflib.unified_diff(la, lc, "PY", "C", n=1))[:3000])
+    return not reps, "\n".join([f"{'PASS' if not reps else 'FAIL'}  link cable: two chips in lockstep (l2_proto host and "
+                                f"Pocket), Python vs C"] + reps)
+
+
+def all_runs(quick: bool) -> list[tuple]:
+    """Every run as (name, function, its arguments), always in the same order.  prepare() has made the files."""
+    out = []
+
+    def add(name, **kw):
+        out.append((name, compare, dict(name=name, **kw)))
 
     # 1. parity ROMs, per-cycle traces
-    import mk_parity_roms
-    mk_parity_roms.main()
     for rom in sorted((ROOT / "asm" / "parity").glob("*.owfc")):
-        if flt not in rom.name:
-            continue
         cyc, pad, pads = parity_suite.settings(rom)
         if quick:
             cyc = min(cyc, 150_000)
         data, base = parity.to_image(rom, 0xC000)
         spec = parity_suite.board_of(rom, data, base)
-        compare("parity_" + rom.stem, data=data, base=base, cycles=cyc, level=2, pad=pad, pads=pads, spec=spec)
+        add("parity_" + rom.stem, data=data, base=base, cycles=cyc, level=2, pad=pad, pads=pads, spec=spec)
 
     # 2. the boot ROM and OWL
     owl_dir = ROOT / "build" / "owl"
-    if (ROOT / "tools" / "build_owl.py").exists():
-        import subprocess
-        subprocess.run([sys.executable, str(ROOT / "tools" / "build_owl.py")], check=True, stdout=subprocess.DEVNULL)
     sysrom = (owl_dir / "sysrom.bin").read_bytes()
     brom = (owl_dir / "board_rom.bin").read_bytes()
     nf = 60 if quick else 260
@@ -163,109 +212,104 @@ def main():
     # first-run notice, then A pressed, both boards
     a_press = [(200 * FRAME, 0x10), (206 * FRAME, 0x00)]
     for kind in ("station", "pocket"):
-        name = f"owl_first_run_{kind}"
-        if flt in name:
-            compare(name, **boot(kind, brom, padseq=a_press))
+        add(f"owl_first_run_{kind}", **boot(kind, brom, padseq=a_press))
     # setup done: the launcher, moving around it and starting Ten 85 from Arcade (whatever the buttons do, both must agree)
-    if flt in "owl_launcher_station":
-        seq = padseq_random(7, nf, start=40, bits=(0x01, 0x02, 0x04, 0x08, 0x10, 0x20))
-        compare("owl_launcher_station", **boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01), padseq=seq))
+    seq = padseq_random(7, nf, start=40, bits=(0x01, 0x02, 0x04, 0x08, 0x10, 0x20))
+    add("owl_launcher_station", **boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01), padseq=seq))
     # the same with a mouse (decision 82): the pointer moved around, clicks (both models of the board must agree)
-    if flt in "owl_mouse_station":
-        rnd = random.Random(11)
-        ms = []
-        for f in range(40, nf, 3):
-            ms.append((f * FRAME + rnd.randrange(FRAME), rnd.randrange(-60, 61), rnd.randrange(-40, 41),
-                       rnd.choice((0, 0, 0, 0, 1, 2))))
-        kw = boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01))
-        compare("owl_mouse_station", mouse=ms, **kw)
+    rnd = random.Random(11)
+    ms = []
+    for f in range(40, nf, 3):
+        ms.append((f * FRAME + rnd.randrange(FRAME), rnd.randrange(-60, 61), rnd.randrange(-40, 41),
+                   rnd.choice((0, 0, 0, 0, 1, 2))))
+    add("owl_mouse_station", mouse=ms, **boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01)))
     # no OWL in board ROM: E4, A starts the cart
-    if flt in "e4_station":
-        compare("e4_station", **boot("station", None, padseq=[(150 * FRAME, 0x10), (160 * FRAME, 0)], frames=min(nf, 200)))
+    add("e4_station", **boot("station", None, padseq=[(150 * FRAME, 0x10), (160 * FRAME, 0)], frames=min(nf, 200)))
     # the game cart OWL ships (build/owl/ten85.owp) in the top slot, A held at power-on: OWL starts it, then pad presses
-    if flt in "cart_ten85_station" and (owl_dir / "ten85.owp").exists():
-        spec_kw = boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01), pad=0x10,
-                       padseq=[(40 * FRAME, 0)] + padseq_random(13, nf, start=120, bits=(0x01, 0x02, 0x04, 0x08, 0x10)))
-        cart = bytearray((owl_dir / "ten85.owp").read_bytes())
-        spec_kw["spec"].top, spec_kw["spec"].top_ram = cart, len(cart)
-        compare("cart_ten85_station", **spec_kw)
+    kw = boot("station", brom, rtc=oq85_boards.rtc_with_settings(0x01), pad=0x10,
+              padseq=[(40 * FRAME, 0)] + padseq_random(13, nf, start=120, bits=(0x01, 0x02, 0x04, 0x08, 0x10)))
+    cart = bytearray((owl_dir / "ten85.owp").read_bytes())
+    kw["spec"].top, kw["spec"].top_ram = cart, len(cart)
+    add("cart_ten85_station", **kw)
     # Start + Select held at power-on: the System screen request
-    if flt in "owl_system_screen_pocket":
-        compare("owl_system_screen_pocket", **boot("pocket", brom, pad=0xC0, padseq=[(30 * FRAME, 0)], frames=min(nf, 120)))
+    add("owl_system_screen_pocket", **boot("pocket", brom, pad=0xC0, padseq=[(30 * FRAME, 0)], frames=min(nf, 120)))
 
     # 3. programs straight on the chip, scripted buttons
-    import build_ten85, build_hwdemo
-    out = ROOT / "build" / "fast_test"
-    ten, _ = build_ten85.build("play", out, name="ten85_fast")
-    hw, _ = build_hwdemo.build(out, name="hwdemo_fast")
+    ten, hw = (WORK / "ten85_fast.img").read_bytes(), (WORK / "hwdemo_fast.img").read_bytes()
     nf2 = 60 if quick else 300
-    if flt in "ten85_play":
-        compare("ten85_play", data=ten.read_bytes(), base=0xA000, cycles=nf2 * FRAME, pad=0,
-                padseq=padseq_random(11, nf2))
-    if flt in "hwdemo":
-        compare("hwdemo", data=hw.read_bytes(), base=0x9800, cycles=nf2 * FRAME, pad=0, padseq=padseq_random(5, nf2))
+    add("ten85_play", data=ten, base=0xA000, cycles=nf2 * FRAME, pad=0, padseq=padseq_random(11, nf2))
+    add("hwdemo", data=hw, base=0x9800, cycles=nf2 * FRAME, pad=0, padseq=padseq_random(5, nf2))
 
-    # 4. recorded sound: the sample sums the .wav and the live output are made from
-    if flt in "sound_samples":
-        n = 30 if quick else 120
-        kw = dict(data=hw.read_bytes(), base=0x9800, cycles=n * FRAME, pad=0, record=True)
-        a = run("py", trace=WORK / "snd.py.txt", **kw).psg.samples
-        b = run("c", trace=WORK / "snd.c.txt", **kw).psg.samples
-        ok = a == b and len(a) > 0 and any(a)
-        print(f"{'PASS' if ok else 'FAIL'}  sound samples: {len(a):,} python, {len(b):,} C, equal={a == b}")
-        if not ok:
-            FAIL.append("sound_samples")
-        else:
-            (WORK / "snd.py.txt").unlink(); (WORK / "snd.c.txt").unlink()
+    # 4. recorded sound, and two chips on the link cable
+    out.append(("sound_samples", sound_samples, dict(data=hw, base=0x9800, cycles=(30 if quick else 120) * FRAME)))
+    out.append(("link", link, dict(cycles=250_000)))
+    return out
 
-    # 4b. two machines on a link cable (decision 82): the contract's protocol pair, Python lockstep vs C run_linked
-    if "link" in flt or not flt:
-        import link2
-        L = ROOT / "asm" / "link"
-        imgs = [parity.to_image(L / f, 0xC000) for f in ("l2_proto_host.owfc", "l2_proto_dev.owfc")]
-        cyc = 250_000
-        pa, pb = WORK / "link.a.py.txt", WORK / "link.b.py.txt"
-        WORK.mkdir(parents=True, exist_ok=True)
-        link2.run_emu(imgs[0], imgs[1], cyc, (0xFF, 0x5A), [pa, pb])
-        es = []
-        for i, (data, base) in enumerate(imgs):
-            e = oq85_fast.FastEmulator(audio=True)
-            e.pad_in = (0xFF, 0x5A)[i]
-            e.pad_in2 = e.pad_in3 = e.pad_in4 = 0
-            e.load_rom(data, base)
-            e.trace_open(WORK / f"link.{'ab'[i]}.c.txt", 1, True)
-            es.append(e)
-        es[0].run_linked(es[1], frames=-1, max_cycles=cyc)
-        same = True
-        for i, e in enumerate(es):
-            e.trace_close(True)
-            ta, tc = WORK / f"link.{'ab'[i]}.py.txt", WORK / f"link.{'ab'[i]}.c.txt"
-            keep = lambda ln: not ln.startswith(("#", "E ")) or ln.startswith(link2.E_KEEP)   # link2 keeps these E lines
-            la = [ln for ln in open(ta) if keep(ln)]
-            lc = [ln for ln in open(tc) if keep(ln)]
-            d = la != lc
-            rep = "".join(x for x in __import__("difflib").unified_diff(la, lc, "PY", "C", n=1))[:3000]
-            if d:
-                same = False
-                print(rep)
-        print(f"{'PASS' if same else 'FAIL'}  link cable: two chips in lockstep (l2_proto host and Pocket), Python vs C")
-        if not same:
-            FAIL.append("link")
 
-    # 5. speed
-    e = oq85_fast.FastEmulator(audio=True)
-    e.pad_in = 0
-    e.load_rom(hw.read_bytes(), 0x9800)
-    t = time.time()
-    for _ in range(300):
-        e.run_frame()
-    fps = 300 / (time.time() - t)
-    print(f"{'PASS' if fps > 70 else 'FAIL'}  speed: {fps:.0f} frames a second with sound on (the chip: 60)")
-    if fps <= 70:
-        FAIL.append("speed")
+def share(runs: list[tuple], k: int, n: int) -> list[tuple]:
+    """The k-th (from 1) of n shares: the longest run first, each to the share with the least work so far."""
+    load, mine = [0] * n, []
+    for r in sorted(runs, key=lambda r: -r[2]["cycles"]):
+        i = load.index(min(load))
+        load[i] += r[2]["cycles"]
+        if i == k - 1:
+            mine.append(r)
+    return mine
 
-    print(f"\n{'ALL PASS' if not FAIL else 'FAILED: ' + ', '.join(FAIL)}  ({time.time() - t0:.0f} s)")
-    sys.exit(1 if FAIL else 0)
+
+_RUNS: dict = {}
+
+
+def work(job: tuple[str, bool]):
+    """One run, in a worker process."""
+    name, quick = job
+    if not _RUNS:
+        _RUNS.update({r[0]: r for r in all_runs(quick)})
+    _, fn, kw = _RUNS[name]
+    return (name, *fn(**kw))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--part", default="1/1")
+    ap.add_argument("filter", nargs="?", default="")
+    a = ap.parse_args()
+    k, n = (int(x) for x in a.part.split("/"))
+    if not 1 <= k <= n:
+        ap.error("--part K/N needs 1 <= K <= N")
+    if not oq85_fast.available():
+        sys.exit(f"fast core not built: {oq85_fast.load_error()}  (python3 tools/build_fast.py)")
+    t0 = time.time()
+    prepare()
+    runs = all_runs(a.quick)
+    names = [r[0] for r in runs]
+    assert len(set(names)) == len(names)
+    todo = [r[0] for r in share([r for r in runs if a.filter in r[0]], k, n)]
+    fails = []
+    with multiprocessing.Pool(max(1, a.jobs)) as pool:
+        for name, ok, text in pool.imap_unordered(work, [(x, a.quick) for x in todo]):
+            print(text, flush=True)
+            if not ok:
+                fails.append(name)
+
+    # 5. speed, with nothing else running
+    if k == 1:
+        e = oq85_fast.FastEmulator(audio=True)
+        e.pad_in = 0
+        e.load_rom((WORK / "hwdemo_fast.img").read_bytes(), 0x9800)
+        t = time.time()
+        for _ in range(300):
+            e.run_frame()
+        fps = 300 / (time.time() - t)
+        print(f"{'PASS' if fps > 70 else 'FAIL'}  speed: {fps:.0f} frames a second with sound on (the chip: 60)")
+        if fps <= 70:
+            fails.append("speed")
+
+    print(f"\n{'ALL PASS' if not fails else 'FAILED: ' + ', '.join(fails)}  ({len(todo)} of {len(runs)} runs"
+          f"{f', share {k} of {n}' if n > 1 else ''}, {time.time() - t0:.0f} s)")
+    sys.exit(1 if fails else 0)
 
 
 if __name__ == "__main__":

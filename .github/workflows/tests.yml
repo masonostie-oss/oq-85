@@ -3,6 +3,7 @@ name: Tests
 # The whole suite (scripts/run_tests.sh) on every push and pull request: the chip on Verilator,
 # the fast C core against the reference emulator on every ROM the repo makes, the app layer,
 # Ten 85, the board, boot, OWL and the OWSC language. A failing check fails the run.
+# The script's groups run at the same time, each on its own machine; "suite" is green only if all of them are.
 on:
   workflow_dispatch:
   push:
@@ -12,9 +13,30 @@ permissions:
   contents: read
 
 jobs:
-  suite:
+  list:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 5
+    outputs:
+      groups: ${{ steps.list.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        name: The script's groups
+        run: |
+          set -o pipefail
+          groups=$(bash scripts/run_tests.sh --list | jq -Rnc '[inputs]')
+          echo "$groups"
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+
+  group:
+    needs: list
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.list.outputs.groups) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,14 +44,29 @@ jobs:
           python-version: "3.12"
       - name: Install Verilator
         run: sudo apt-get update && sudo apt-get install -y verilator && verilator --version
-      - name: Run the full suite
+      - name: Run this group
         run: |
           set -o pipefail
-          bash scripts/run_tests.sh 2>&1 | tee suite.log
+          bash scripts/run_tests.sh "${{ matrix.group }}" 2>&1 | tee suite.log
       - name: No FAIL line anywhere in the log
         run: "! grep -nE 'FAIL' suite.log"
+      - name: Name the log
+        if: always()
+        id: log
+        run: echo "name=suite-log-$(echo '${{ matrix.group }}' | tr ':/' '--')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: suite-log
+          name: ${{ steps.log.outputs.name }}
           path: suite.log
+
+  suite:
+    needs: [list, group]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every group passed
+        run: |
+          echo "list: ${{ needs.list.result }}, groups: ${{ needs.group.result }}"
+          [ "${{ needs.list.result }}" = success ] && [ "${{ needs.group.result }}" = success ]

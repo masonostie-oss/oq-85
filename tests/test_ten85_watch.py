@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "emu")); sys.path.insert(0, str(ROOT / "tools")); sys.path.insert(0, str(ROOT / "games" / "ten85"))
 import build_ten85, ten85_screen_model as model  # noqa: E402
 import ten85_host as host  # noqa: E402
-from oq85_emu import OQ85Emulator, rgb222_to_rgb888  # noqa: E402
+import emu_core  # noqa: E402
+from oq85_emu import rgb222_to_rgb888  # noqa: E402
 import gen_art  # noqa: E402
 
 fails = 0
@@ -103,7 +104,7 @@ def run_watch(seed, stop_turns=0, stop_rounds=0):
                                 stop_rounds=stop_rounds, levels=LEVELS)
     import json
     sym = json.loads(mp.read_text())
-    e = OQ85Emulator()
+    e = emu_core.new()
     e.load_rom(img.read_bytes(), base_addr=0xA000)
     used = 0
     while not e.halted_wai and used < 400_000_000:
@@ -118,7 +119,7 @@ def run_watch(seed, stop_turns=0, stop_rounds=0):
 def run_watch_paced(seed, stop_turns, pause):
     img, mp = build_ten85.build("watch", ROOT / "build", name="watch_paced", seed=seed, pause=pause, stop_turns=stop_turns,
                                 levels=LEVELS)
-    e = OQ85Emulator()
+    e = emu_core.new()
     e.load_rom(img.read_bytes(), base_addr=0xA000)
     used = 0
     while not e.halted_wai and used < 400_000_000:
@@ -158,7 +159,7 @@ def case(seed, stop_turns=0, stop_rounds=0, label=""):
 
 
 def main():
-    allmode = sys.argv[1:2] == ["all"]
+    allmode = emu_core.argv()[:1] == ["all"]
     case(279, stop_turns=1)
     case(279, stop_turns=20)
     case(1234, stop_turns=37)

@@ -15,8 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "emu")); sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "games" / "ten85" / "art")); sys.path.insert(0, str(ROOT / "games" / "ten85"))
-import gen_art, gen_snapshot
-from oq85_emu import OQ85Emulator, rgb222_to_rgb888
+import emu_core, gen_art, gen_snapshot
+from oq85_emu import rgb222_to_rgb888
 
 fails = 0
 def check(name, ok, detail=""):
@@ -28,7 +28,7 @@ def check(name, ok, detail=""):
 out = ROOT / "build"
 subprocess.run([sys.executable, str(ROOT / "tools" / "build_ten85.py"), "table", str(out)], check=True,
                stdout=subprocess.DEVNULL)
-emu = OQ85Emulator()
+emu = emu_core.new()
 emu.load_rom((out / "table.img").read_bytes(), base_addr=0xA000)
 emu.run(max_cycles=1 << 40, frames=4)
 w, h, frame = emu.render_frame()

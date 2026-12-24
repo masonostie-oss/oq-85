@@ -11,8 +11,9 @@ records what the screen must show whenever the program waits for a button.  At e
      400 x 200 picture equals the picture composed from it
 and at the end that the winner banner is shown.  A second test builds the title screen: the seed comes from the time
 spent before pressing A, so two different waits must give two different, valid deals.
-Run: python3 tests/test_ten85_play.py            (about 3 minutes)
-     python3 tests/test_ten85_play.py all        (more matches, about 10 minutes)
+Run: python3 tests/test_ten85_play.py            (about 1 minute on the fast C core)
+     python3 tests/test_ten85_play.py all        (more matches)
+     python3 tests/test_ten85_play.py --python   (on the reference emulator, about 20 minutes)
 """
 import json
 import random
@@ -24,7 +25,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "emu")); sys.path.insert(0, str(ROOT / "tools")); sys.path.insert(0, str(ROOT / "games" / "ten85"))
 import build_ten85, ten85_screen_model as model  # noqa: E402
 import ten85_host as host  # noqa: E402
-from oq85_emu import OQ85Emulator, rgb222_to_rgb888  # noqa: E402
+import emu_core  # noqa: E402
+from oq85_emu import rgb222_to_rgb888  # noqa: E402
 import gen_art  # noqa: E402
 
 fails = 0
@@ -243,7 +245,7 @@ class Play:
                                     players=np, setup=setup)
         self.sym = json.loads(mp.read_text())
         self.V = self.sym["vars"]
-        self.e = OQ85Emulator()
+        self.e = emu_core.new()
         self.e.load_rom(img.read_bytes(), base_addr=0xA000)
         self.e.pad_in = 0                        # the chip's default is "everything pressed"
 
@@ -473,7 +475,7 @@ def setup_case():
 
 
 def main():
-    allmode = sys.argv[1:2] == ["all"]
+    allmode = emu_core.argv()[:1] == ["all"]
     title_case()
     setup_case()
     match_case(279, 1)                    # four players, then A (a rematch)

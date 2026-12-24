@@ -119,10 +119,10 @@ def case_watch(seed=279, turns=20):
     """Watch mode: the OWSC rules engine and four bots play `turns` turns on the screen, then the program halts.
     The RTL runs until 2 whole frames after the halt; its picture must equal the screen model fed by the host engine."""
     import build_ten85
-    from oq85_emu import OQ85Emulator
+    import emu_core
     img, _ = build_ten85.build("watch", ROOT / "build", name=f"watch_rtl_{seed}_{turns}", seed=seed, pause=0,
                                stop_turns=turns)
-    e = OQ85Emulator()                                  # find when the program halts (WAI with interrupts off)
+    e = emu_core.new()                                  # find when the program halts (WAI with interrupts off)
     e.load_rom(img.read_bytes(), base_addr=0xA000)
     while not e.halted_wai and e.cyc < 50_000_000:
         e.run_cycles(20_000)

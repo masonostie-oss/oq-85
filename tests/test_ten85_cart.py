@@ -410,8 +410,7 @@ def main():
     check("the new match's table has nothing left from the end screen (no NEW TABLE line)",
           c.b.until(lambda b: "ROUND 1" in b.screen(), 100) and "NEW TABLE" not in c.b.screen(), c.b.screen())
 
-    # the system volume, read from the reference emulator's sound chip (the fast core does not show its registers)
-    fast, TO.FAST = TO.FAST, False
+    # the system volume, read from the sound chip's registers
     for vol, want in ((5, 0xCF), (7, 0xEF), (0, 0x00)):
         c = Cart(img, held_a=True)
         c.b.m[0x0213] = vol                     # the boot info block's copy of Settings' volume (decision 67)
@@ -422,7 +421,6 @@ def main():
         c.b.frames(3)
         got = c.b.e.psg_ctrl[15]
         check(f"system volume {vol}: the game's master volume register is ${want:02X}", got == want, f"${got:02X}")
-    TO.FAST = fast
 
     # the side slot with no memory card: the save still goes to the cart's own chip
     c = Cart(img, slot="side")

@@ -59,6 +59,9 @@ def _load():
         "oq_run": (None, [P, LL, LL, LL, I]),
         "oq_run_frame": (None, [P]),
         "oq_get": (None, [P, C.POINTER(LL)]),
+        "oq_get_regs": (None, [P, C.POINTER(C.c_int)]),
+        "oq_log_writes": (None, [P, I, I]),
+        "oq_write_log": (LL, [P, C.POINTER(C.c_int32), LL]),
         "oq_frame_raw": (None, [P, C.c_char_p]),
         "oq_frame_rgb": (None, [P, C.c_char_p, I]),
         "oq_board_attach": (None, [P, C.c_char_p, I, I, C.c_char_p, I, I, I, I, I, C.c_char_p, I, I, I, I, I, I,
@@ -88,7 +91,11 @@ def _load():
         "oq_audio_flush": (None, [P]),
     }
     for name, (res, args) in sig.items():
-        f = getattr(lib, name)
+        try:
+            f = getattr(lib, name)
+        except AttributeError:
+            _err = f"fast core built from an older source: no {name} (python3 tools/build_fast.py)"
+            return None
         f.restype = res
         f.argtypes = args
     _lib = lib
@@ -220,6 +227,11 @@ class _Psg:
         return out[0], out[1], out[2] & 0xFFFFFFFF
 
     @property
+    def ctrl(self) -> list[int]:
+        """The 16 sound registers $8020-$802F."""
+        return self._e._regs(67, 16)
+
+    @property
     def ticks(self): return self._hash()[0]
     @property
     def ones(self): return self._hash()[1]
@@ -247,6 +259,7 @@ class FastEmulator:
         self._pads = [0xFF, 0, 0, 0]
         self._st = (C.c_longlong * 20)()
         self._raw = C.create_string_buffer(400 * 200)
+        self._rg = (C.c_int * 83)()
 
     def __del__(self):
         try:
@@ -288,6 +301,33 @@ class FastEmulator:
         self._lib.oq_get(self._h, self._st)
         return list(self._st[11:19])
 
+    # ---- registers the tests read
+    def _regs(self, i: int, n: int) -> list[int]:
+        self._lib.oq_get_regs(self._h, self._rg)
+        return list(self._rg[i:i + n])
+
+    halted_wai = property(lambda s: bool(s._regs(0, 1)[0]))
+    ppu_ctrl = property(lambda s: s._regs(1, 1)[0])
+    tile_hi = property(lambda s: s._regs(2, 1)[0])
+    psg_ctrl = property(lambda s: s._regs(67, 16))
+
+    @property
+    def pals(self) -> list[list[int]]:
+        """A copy of the 4 palette banks of 16 colours."""
+        v = self._regs(3, 64)
+        return [v[b * 16:b * 16 + 16] for b in range(4)]
+
+    def log_writes(self, lo: int, hi: int) -> None:
+        """Keep every write to registers lo..hi ($80xx) from now on; read them back with write_log()."""
+        self._lib.oq_log_writes(self._h, lo, hi)
+
+    def write_log(self) -> list[tuple[int, int, int]]:
+        """[(frame, address, value)] since log_writes()."""
+        n = self._lib.oq_write_log(self._h, None, 0)
+        buf = (C.c_int32 * max(1, 3 * n))()
+        self._lib.oq_write_log(self._h, buf, n)
+        return [(buf[k], buf[k + 1], buf[k + 2]) for k in range(0, 3 * n, 3)]
+
     # ---- loading and running
     def load_rom(self, data: bytes, base_addr: int = SPEC.PC_RESET) -> None:
         data = bytes(data)
@@ -297,6 +337,9 @@ class FastEmulator:
             stop_on_halt: bool = True) -> None:
         self._lib.oq_run(self._h, max_cycles, -1 if max_instr is None else max_instr,
                          -1 if frames is None else frames, int(stop_on_halt))
+
+    def run_cycles(self, n: int) -> None:
+        self.run(max_cycles=n, stop_on_halt=False)
 
     def run_frame(self) -> None:
         self._lib.oq_run_frame(self._h)

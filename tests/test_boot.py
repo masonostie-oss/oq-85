@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The OWOS 85 boot ROM (owl/sysrom/, stage 1 of owl/BOOT.md): every boot path and every error.
 
-  python3 tests/test_boot.py           (about 6 minutes; the RTL part needs Verilator)
-  python3 tests/test_boot.py --quick   the emulator part only (about 4 minutes)
+  python3 tests/test_boot.py           (about 2 minutes; the RTL part needs Verilator)
+  python3 tests/test_boot.py --quick   the emulator part only (under a minute)
 
 1. the ROM image: font up to date, checksum, the jump table (64 entries of 8 bytes at $C008), the vector, the mapper
    area left 0, the space used
@@ -26,6 +26,7 @@ for _p in ("tools", "emu", "asm"):
     sys.path.insert(0, str(ROOT / _p))
 import build_sysrom   # noqa: E402
 import oq85_boards as OB  # noqa: E402
+import emu_core       # noqa: E402
 import oq85_emu       # noqa: E402
 import owfc           # noqa: E402
 import owp            # noqa: E402
@@ -90,7 +91,8 @@ class Run:
 
     def __init__(self, spec=None, rom: bytes = ROM, pad=0, pad2=0, ram=None, warm=False, cycles=2_200_000,
                  pad_at=None):
-        e = oq85_emu.OQ85Emulator()
+        fast = emu_core.FAST and ram is None     # broken RAM (ram=) can only be put into the reference emulator
+        e = emu_core.new() if fast else oq85_emu.OQ85Emulator()
         if ram is not None:
             e.mem = ram(e.mem)
         e.pad_in, e.pad_in2 = pad, pad2
@@ -98,15 +100,21 @@ class Run:
         if warm:
             e.mem[0x230:0x234] = b"OWL\x85"
         if spec is not None:
-            spec.make().attach(e)
+            if fast:
+                e.attach_board(spec.make())
+            else:
+                spec.make().attach(e)
         self.psg = []
-        orig = e._mmio_write
+        if fast:
+            e.log_writes(0x8020, 0x802F)
+        orig = None if fast else e._mmio_write
 
         def w(addr, v, _o=orig):
             if 0x8020 <= addr <= 0x802F:
                 self.psg.append((e.frames, addr, v & 0xFF))
             _o(addr, v)
-        e._mmio_write = w
+        if not fast:
+            e._mmio_write = w
         self.handoff = None
         end = cycles
         while e.cyc < end and not e.halted:
@@ -116,6 +124,8 @@ class Run:
             e.run(max_cycles=2000 if self.handoff is None else end - e.cyc, max_instr=None)
             if self.handoff is None and 0x8100 <= e.pc < 0xC000:
                 self.handoff = e.cyc
+        if fast:
+            self.psg = e.write_log()
         self.e = e
         self.m = e.mem
 

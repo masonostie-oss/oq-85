@@ -107,6 +107,8 @@ typedef struct {
     Board board;
     /* trace */
     FILE *trace; int trace_level, trace_hash_frames;
+    /* write log (oq_log_writes): frame, address, value of every write to $80xx registers lo..hi */
+    int wlog_on, wlog_lo, wlog_hi; int32_t *wlog; long long wlog_n, wlog_cap;
 #ifdef _WIN32
     HWAVEOUT wo; WAVEHDR hdr[8]; int16_t *wbuf[8]; int wo_open; int wo_next;
     double hp_x, hp_y;
@@ -987,6 +989,17 @@ static int ppu_edge(Emu *e) {
 }
 
 /* =========================================================== one system cycle */
+static void wlog_add(Emu *e, int addr, int v) {
+    if (e->wlog_n == e->wlog_cap) {
+        long long cap = e->wlog_cap ? e->wlog_cap * 2 : 1024;
+        int32_t *p = (int32_t *)realloc(e->wlog, (size_t)cap * 3 * sizeof *p);
+        if (!p) return;
+        e->wlog = p; e->wlog_cap = cap;
+    }
+    int32_t *w = e->wlog + 3 * e->wlog_n++;
+    w[0] = (int32_t)e->frames; w[1] = addr; w[2] = v & 0xFF;
+}
+
 static void cycle(Emu *e) {
     int addr, wdata, wr;
     if (e->dma_active && e->dma_act_q) {
@@ -999,7 +1012,10 @@ static void cycle(Emu *e) {
     e->m_rdata_q = (addr >> 8) == 0x80 ? mmio_read(e, addr) : e->mem[addr];
     if (wr) {
         if (e->trace) fprintf(e->trace, "W %llu %04X %02X\n", (unsigned long long)e->cyc, addr, wdata);
-        if ((addr >> 8) == 0x80) mmio_write(e, addr, wdata);
+        if ((addr >> 8) == 0x80) {
+            if (e->wlog_on && addr >= e->wlog_lo && addr <= e->wlog_hi) wlog_add(e, addr, wdata);
+            mmio_write(e, addr, wdata);
+        }
         else if (addr < 0x8000) e->mem[addr] = (uint8_t)wdata;
         else if (e->board.on) board_bus_write(e, addr, wdata);
     }
@@ -1058,7 +1074,7 @@ API void oq_free(Emu *e) {
     if (!e) return;
     if (e->trace) fclose(e->trace);
     board_free(&e->board);
-    free(e->psg.rec); free(e->psg.ring);
+    free(e->psg.rec); free(e->psg.ring); free(e->wlog);
     free(e);
 }
 
@@ -1123,6 +1139,22 @@ API void oq_get(Emu *e, long long *out) {
     out[9] = e->pad_state2; out[10] = pack_flags(e);
     for (int i = 0; i < 8; i++) out[11 + i] = e->r[i];
     out[19] = e->has_frame;
+}
+
+/* for the tests: WAI with nothing pending, PPU_CTRL, the tile table's page, the 4 x 16 colours, the 16 PSG registers */
+API void oq_get_regs(Emu *e, int *out) {
+    out[0] = e->halted_wai; out[1] = e->ppu_ctrl; out[2] = e->tile_hi;
+    for (int i = 0; i < 64; i++) out[3 + i] = e->pals[i >> 4][i & 15];
+    for (int i = 0; i < 16; i++) out[67 + i] = e->psg.ctrl[i];
+}
+
+/* for the tests: from now on keep every write to lo..hi (inside $8000-$80FF); oq_write_log copies the log to out
+   (frame, address, value each) when out is not NULL and gives the number of writes */
+API void oq_log_writes(Emu *e, int lo, int hi) { e->wlog_on = 1; e->wlog_lo = lo; e->wlog_hi = hi; e->wlog_n = 0; }
+API long long oq_write_log(Emu *e, int32_t *out, long long max) {
+    long long n = e->wlog_n;
+    if (out && max > 0) memcpy(out, e->wlog, (size_t)((n < max ? n : max) * 3) * sizeof *out);
+    return n;
 }
 
 /* the last completed frame (the live one if none yet) as raw 6-bit pixels (400 x 200) */

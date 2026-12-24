@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "emu")); sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "asm")); sys.path.insert(0, str(ROOT / "lang"))
-import owfc, owsc, oq85_emu  # noqa: E402
+import owfc, owsc, emu_core  # noqa: E402
 
 ENGINE = ROOT / "games" / "ten85" / "engine"
 VECTORS = ROOT / "games" / "ten85" / "vectors"
@@ -41,7 +41,7 @@ class Driver:
         return self.sym[name]["addr"]
 
     def run(self, setup, max_cycles=60_000_000):
-        e = oq85_emu.OQ85Emulator()
+        e = emu_core.new()
         e.load_rom(self.rom)
         setup(e)
         used = 0
@@ -289,8 +289,9 @@ def fuzz_cases(count):
 
 
 def main():
-    if sys.argv[1:2] == ["fuzz"]:
-        count = int(sys.argv[2]) if len(sys.argv) > 2 else 200
+    args = emu_core.argv()
+    if args[:1] == ["fuzz"]:
+        count = int(args[1]) if len(args) > 1 else 200
         drv = Driver()
         rounds, matches = fuzz_cases(count)
         global QUIET
@@ -300,7 +301,7 @@ def main():
         voids = sum(1 for r in rounds if r["void"])
         print(f"fuzz: {tr} rounds ({voids} void), {tm} matches: {br + bm} mismatches")
         sys.exit(1 if br + bm else 0)
-    what = sys.argv[1:] or ["units", "rounds", "matches", "special"]
+    what = args or ["units", "rounds", "matches", "special"]
     drv = Driver()
     total = bad = 0
     for w in what:
