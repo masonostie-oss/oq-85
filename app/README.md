@@ -34,8 +34,9 @@ The game window has a **Card** menu, and the start window stays open beside it:
   A new card asks for your name and colour the first time, like a new card in a real OQ 85.
 The start window's **New...** button (beside Memory card) makes a blank card too.
 
-The app remembers what you picked last time. **Station 85** and **Pocket 85** have the same two slots: the cart goes
-in the main slot on top, the memory card in the side slot (the Pocket's is a mini card slot; decision 67).
+The app remembers what you picked last time. **Station 85** and **Pocket 85** are the same machine: the same chip and the
+same colour screen (400x200, 64 colours on screen at once), and the same two slots: the cart goes in the main slot on
+top, the memory card in the side slot (the Pocket's is a mini card slot; decision 67).
 
 ## Mouse, clipboard and link cable (OQ85.exe 1.4)
 - **The mouse:** on a Station 85 your PC's mouse is the OQ 85's USB mouse. Move it over the game window and OWL shows

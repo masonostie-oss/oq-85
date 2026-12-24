@@ -96,7 +96,11 @@ fn about() {
     c = print(4, 5, "OQ System ROM ");
     c = print_num(c, 5, bi.rom_ver[0], 1);
     put_tile(c, 5, '.' - 32);
-    print_num(c + 1, 5, bi.rom_ver[1], 1);
+    c = print_num(c + 1, 5, bi.rom_ver[1], 1);
+    if bi.contract != 0 {
+        c = print(c, 5, ", contract v");
+        print_num(c, 5, bi.contract, 1);
+    }
     c = print(4, 7, "Chip ID $");
     c = print_hex(c, 7, bi.sys[0]);
     c = print(c + 2, 7, "rev $");

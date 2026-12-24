@@ -124,7 +124,11 @@ fn launch(src: u8, base: u8) -> u8 {
     let lr: u8 = sys_launch(src, base);
     os.mark = 0;
     os.launch = lr | $80;
+    os.screen = S_LAUNCHER;         // refused: still in the launcher
     os.msg = L_REFUSED;
+    if lr & $70 != 0 {
+        os.msg = L_NEWER;           // it needs a newer contract, screen or chip (system ROM 0.9, contract v2)
+    }
     return lr;
 }
 
@@ -267,7 +271,7 @@ data msg_t: *u8 = ["", "", "That program cannot start.", "Added to the Tray. Hol
                    "Safe start: your card is left alone.", "Put in a game cart to play.", "",
                    "The alarm is off.", "The music is off.",
                    "Your files were checked and put right.", "The memory card was taken out.",
-                   "Your card is back. Carry on."];
+                   "Your card is back. Carry on.", "That game needs a newer OQ 85."];
 
 fn message(id: u8) {
     fill_row(19, 0);
@@ -280,7 +284,7 @@ fn message(id: u8) {
         print_time(print(17, 19, "Alarm! It is "), 19, rtc(4), rtc(2));
     } else if id == L_ALARM_ON {
         print_time(print(13, 19, "The alarm is on for "), 19, rtc(R_AL_H) % 24, rtc(R_AL_M) % 60);
-    } else if id <= L_CARD_BACK {
+    } else if id <= L_NEWER {
         print_mid(19, msg_t[id]);
     }
 }

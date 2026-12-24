@@ -763,6 +763,17 @@ def test_launcher():
     check("a cart whose program header is damaged counts as no cart: Cart says to put one in, OWL stays",
           b.ow(2) == 6 and b.has("PUT IN A GAME CART TO PLAY.") and b.ow(1) == 0)
 
+    spec = board(side=profile_card())
+    spec.top = bytearray(spec.top)
+    spec.top[0x86] = 3                               # asks for contract v3: newer than system ROM 0.9 keeps (v2)
+    struct.pack_into("<H", spec.top, 0xFE, owp.fletcher16(spec.top, 0x80, 0xFE))
+    b = Box(spec)
+    b.until(lambda b: b.in_launcher(4), 100)
+    b.keys("A")
+    check("a cart that needs a newer contract: sys_launch refuses it (contract v2) and the launcher says why; the cart "
+          "never ran", b.until(lambda b: b.has("THAT GAME NEEDS A NEWER OQ 85.") and b.in_launcher(), 60)
+          and b.ow(4) == 0x80 | 0x17 and b.m[0x70] != 0xC8, b.screen())
+
     # the place across a power-off
     b = Box(board(side=profile_card()))
     b.until(lambda b: b.in_launcher(4), 100)

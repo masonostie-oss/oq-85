@@ -52,11 +52,12 @@ offers Repair, Format or Start without card.
 | `$0204` | boot option (0 none, 1 System screen, 2 skip resume, 3 start the cart, 4 safe start) |
 | `$0205-$0208` | SYS_ID, SYS_REV, SYS_CAPS, SYS_CAPS2 |
 | `$0209-$020A` | MAP_ID, mapper STATUS |
-| `$020B-$020C` | system ROM version (major, minor; 0.7 with the interrupt hook, 0.5 at OWL 85 1.0; also at `$C006`) |
+| `$020B-$020C` | system ROM version (major, minor; 0.9 keeps contract v2, 0.8 the clipboard, 0.7 the interrupt hook, 0.5 at OWL 85 1.0; also at `$C006`) |
+| `$020D` | the Platform Contract version this system ROM keeps: 2 from v0.9 (0 before) |
 | `$020E-$020F` | the running program's interrupt handler (`irq_set`, v0.7), low then high; high byte 0 = none |
 | `$0210-$022F` | the clock chip's settings |
 | `$0230-$0233` | warm signature |
-| `$0240-$025F` | one 8-byte record each for board ROM, the side card, the top card and (v0.2) the program `sys_launch` checked last: result bits ([0] present [1] card header [2] program header [3] bank 0), kind, entry (2), slot B page, program type, size in banks (2) |
+| `$0240-$025F` | one 8-byte record each for board ROM, the side card, the top card and (v0.2) the program `sys_launch` checked last: result bits ([0] present [1] card header [2] program header [3] bank 0; v0.9: [4] needs a newer contract [5] a bigger screen [6] SYS_CAPS bits this chip lacks), kind, entry (2), slot B page, program type, size in banks (2) |
 
 ## Jump table (`$C008 + 8n`)
 | n | Routine | In | Out |
@@ -66,8 +67,8 @@ offers Repair, Format or Start without card.
 | 2 | puts | p0 text (ends with 0), r4 row, r5 column | text on the boot screen's map |
 | 3 | font_load | r4 tile page | 64 glyph tiles (ASCII `$20-$5F`) and the bar tile |
 | 4 | sys_error | r4 code | the error screen and beeps; never returns |
-| 5 | card_check | r4 source (0 board ROM, 1 side, 2 top) | r4 result bits; its record filled |
-| 6 | sys_launch (v0.2) | r4 source (0 board ROM, 1 side, 2 top, 3 device RAM), r5 the program's first bank there | starts it the contract's way (headers checked, program RAM `$0030-$00EF` and `$0E00-$7FFF` cleared, both slots on the source at that base, slot A page 0, slot B the header's page, a fresh stack, the entry called); never returns if it starts; refused: r4 = the result bits. A program that returns goes back to OWL's entry |
+| 5 | card_check | r4 source (0 board ROM, 1 side, 2 top) | r4 result bits; its record filled (v0.9: bits 4-6 say whether the program fits, contract section 7) |
+| 6 | sys_launch (v0.2) | r4 source (0 board ROM, 1 side, 2 top, 3 device RAM), r5 the program's first bank there | starts it the contract's way (headers checked, program RAM `$0030-$00EF` and `$0E00-$7FFF` cleared, both slots on the source at that base, slot A page 0, slot B the header's page, a fresh stack, the entry called); never returns if it starts; refused: r4 = the result bits (v0.9: also refused when bit 4, 5 or 6 is set: a newer contract, a bigger screen or missing SYS_CAPS bits). A program that returns goes back to OWL's entry |
 | 7 | save_place (v0.3) | p0 a 32-byte record in RAM | r4 1 saved, 0 no profile mounted; filed under the card context's key (the app running) |
 | 8 | load_place (v0.3) | p0 where to put the 32 bytes | r4 1 found, 0 none (the destination untouched) |
 | 9 | diary_log (v0.3) | r4 verb, r5 app, p0 item | r4 1 written, 0 diary paused or no profile; the time from the clock chip |
