@@ -1,0 +1,13 @@
+PASS
+tkinter: ok
+fast core: loaded
+fast ten85: 2ea49865c4bd5ce5 = 2ea49865c4bd5ce5
+fast hwdemo: 1ebc3467f9c2b41e = 1ebc3467f9c2b41e
+fast power_on_station: b035c72f375db777 = b035c72f375db777
+fast power_on_pocket: b035c72f375db777 = b035c72f375db777
+py ten85: 2ea49865c4bd5ce5 = 2ea49865c4bd5ce5
+py hwdemo: 1ebc3467f9c2b41e = 1ebc3467f9c2b41e
+py power_on_station: b035c72f375db777 = b035c72f375db777
+py power_on_pocket: b035c72f375db777 = b035c72f375db777
+fast core speed: 281 frames a second with sound (the chip: 60)
+live sound output: no audio device here
