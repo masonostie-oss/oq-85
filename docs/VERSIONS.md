@@ -101,7 +101,7 @@ After that the zip is gone, but its source isn't: the commit can be built again,
 | OWSC 1.0 | Dec 9 | The language with its grammar frozen (decision 44). **Current**, with optional additions since | [22aa3f0](https://github.com/masonostie-oss/oq-85/tree/22aa3f056975cb90a2179fd0805c86f06a942716) |
 
 ## Old branches
-These 25 finished branches were cleared out in the tidy-up of Dec 24. Nothing in them is lost: the first 23 are inside `main`, and the
+These 25 branches are finished and can be deleted. Nothing in them gets lost: the first 23 are inside `main`, and the
 [archive branch](https://github.com/masonostie-oss/oq-85/tree/archive) keeps the history of the last two. That branch stays, and is never merged.
 
 | Branch | Last commit | Date | What it was |
