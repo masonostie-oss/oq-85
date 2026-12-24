@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the SoC map page (`OQ 85 SoC Map.html`) for the frozen REV3 chip.
+"""Write the SoC map page (`docs/SOC_MAP.html`) for the frozen REV3 chip.
 
 The register table and the opcode table come from spec/oq85_spec.json, so the page cannot drift from the chip; the
 rest is written here.  The page's <head> (styles) is kept from the file on disk.
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = ROOT / "OQ 85 SoC Map.html"
+PAGE = ROOT / "docs" / "SOC_MAP.html"
 SPEC = json.loads((ROOT / "spec" / "oq85_spec.json").read_text())
 
 # What each register does, one line.  Every register in the spec must have an entry (checked below).
@@ -529,17 +529,17 @@ def body() -> str:
     <tr><td>PPU</td><td class="mono">rtl/oq_ppu.sv</td><td>golden frame, hardware demo (48 frames), Ten 85 on the RTL, parity ROMs 06–08, 11, 18, 19, 22</td></tr>
     <tr><td>PSG</td><td class="mono">rtl/oq_psg.sv</td><td>peripheral tests and the audio hash in every parity trace</td></tr>
     <tr><td>DMA</td><td class="mono">rtl/oq_dma.sv</td><td>peripheral tests and parity ROM 05</td></tr>
-    <tr><td>Pads and link</td><td class="mono">rtl/oq_io_link.sv</td><td>parity ROMs 09, 10; two chips on one cable (<span class="mono">tools/test_link.py</span>)</td></tr>
-    <tr><td>SYS, timer, multiplier</td><td class="mono">rtl/oq_sys.sv, oq_timer.sv, oq_mul.sv</td><td>parity ROMs 14, 15, 16; <span class="mono">tools/test_rev3.py</span>; the PopPol kernels</td></tr>
+    <tr><td>Pads and link</td><td class="mono">rtl/oq_io_link.sv</td><td>parity ROMs 09, 10; two chips on one cable (<span class="mono">tests/test_link.py</span>)</td></tr>
+    <tr><td>SYS, timer, multiplier</td><td class="mono">rtl/oq_sys.sv, oq_timer.sv, oq_mul.sv</td><td>parity ROMs 14, 15, 16; <span class="mono">tests/test_rev3.py</span>; the PopPol kernels</td></tr>
     <tr><td>Bus, decode, timing</td><td class="mono">rtl/oq_top.sv</td><td>full-chip tests</td></tr>
-    <tr><td>Board mapper and clock chip</td><td class="mono">rtl/board/</td><td>parity ROMs 23–25 and <span class="mono">tools/test_board.py</span></td></tr>
+    <tr><td>Board mapper and clock chip</td><td class="mono">rtl/board/</td><td>parity ROMs 23–25 and <span class="mono">tests/test_board.py</span></td></tr>
     <tr><td>Emulator</td><td class="mono">emu/oq85_emu.py, oq85_board.py</td><td>cycle-by-cycle trace identical to the RTL on 34 ROMs</td></tr>
     <tr><td>Assembler OWFC</td><td class="mono">asm/owfc.py</td><td>toolchain unit tests</td></tr>
     <tr><td>Compiler OWSC</td><td class="mono">lang/owsc.py</td><td>toolchain unit tests</td></tr>
   </table></div>
 </section>
 
-<footer>Status: REV3 frozen on 2026-12-06 (decisions 1–38 in <span class="mono">docs/DECISIONS.md</span>, audit in <span class="mono">docs/REV3_FREEZE_AUDIT.md</span>). RTL and emulator agree on every parity ROM. Next for the chip: Phase 5, real synthesis, timing and the pin ring.</footer>
+<footer>Status: REV3 frozen on 2026-12-06 (decisions 1–38 in <span class="mono">docs/DECISIONS.md</span>, audit in <span class="mono">docs/history/REV3_FREEZE_AUDIT.md</span>). RTL and emulator agree on every parity ROM. Next for the chip: Phase 5, real synthesis, timing and the pin ring.</footer>
 </main>
 """
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Toolchain unit tests (no RTL needed): assembler rules, emulator behaviour, owsc end-to-end.
-Run from the repo root:  python3 tools/test_toolchain.py"""
+Run from the repo root:  python3 tests/test_toolchain.py"""
 import sys
 from pathlib import Path
 

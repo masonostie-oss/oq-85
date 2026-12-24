@@ -1,6 +1,6 @@
 # What OWSC needed for the Ten 85 engine, and what is done (2026-12-04)
 
-Everything on the original list is done and tested (`tools/test_toolchain.py`); see `docs/OWSC_REFERENCE.md`.
+Everything on the original list is done and tested (`tests/test_toolchain.py`); see `docs/OWSC_REFERENCE.md`.
 
 | # | Need | Result |
 |---|---|---|

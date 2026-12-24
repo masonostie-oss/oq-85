@@ -353,18 +353,18 @@ Repo `masonostie-oss/oq-85`, main at commit `a979ed5` (Dec 16, OWL 85 1.3). Chec
 | PPU | `rtl/oq_ppu.sv` | golden frame, hardware demo, Ten 85 on the RTL, parity ROMs |
 | PSG | `rtl/oq_psg.sv` | peripheral tests and the audio hash in every parity trace |
 | DMA | `rtl/oq_dma.sv` | peripheral tests and parity ROM 05 |
-| Pads and link | `rtl/oq_io_link.sv` | parity ROMs 09, 10; two chips on one cable (`tools/test_link.py`) |
-| SYS, timer, multiplier | `rtl/oq_sys.sv`, `oq_timer.sv`, `oq_mul.sv` | parity ROMs 14-16, `tools/test_rev3.py`, PopPol kernels |
+| Pads and link | `rtl/oq_io_link.sv` | parity ROMs 09, 10; two chips on one cable (`tests/test_link.py`) |
+| SYS, timer, multiplier | `rtl/oq_sys.sv`, `oq_timer.sv`, `oq_mul.sv` | parity ROMs 14-16, `tests/test_rev3.py`, PopPol kernels |
 | Bus, decode, pins | `rtl/oq_top.sv`, `rtl/oq85_pkg.sv` | full-chip tests (`sim/tb_oq85.sv`) |
-| Board mapper and clock chip | `rtl/board/oq_mapper.sv`, `oq_rtc.sv` | parity ROMs 23-25, `tools/test_board.py` |
+| Board mapper and clock chip | `rtl/board/oq_mapper.sv`, `oq_rtc.sv` | parity ROMs 23-25, `tests/test_board.py` |
 | Reference emulator | `emu/oq85_emu.py`, `emu/oq85_board.py` | trace identical to the RTL on 34 ROMs |
 | Fast emulator (C core of OQ85.exe) | `emu/fast/oq85core.c`, `emu/oq85_fast.py` | checked against the reference emulator |
 | PC app OQ85.exe | `app/` | `app/test_app.py` |
-| OWL 85 and the system ROM | `owl/` (incl. `owl/sysrom`) | `tools/test_owl.py`, `tools/build_sysrom.py` |
+| OWL 85 and the system ROM | `owl/` (incl. `owl/sysrom`) | `tests/test_owl.py`, `tools/build_sysrom.py` |
 | Assembler OWFC | `asm/owfc.py`, `asm/oq85_mmio.inc` | toolchain unit tests |
 | Compiler OWSC | `lang/owsc.py`, `lang/oq85_kit.owsc` | toolchain unit tests |
 | Synthesis | `scripts/synth/` | `synth.sh`, `timing.py` |
-| This map as a page | `OQ 85 SoC Map.html` | made by `tools/gen_soc_map.py` |
+| This map as a page | `docs/SOC_MAP.html` | made by `tools/gen_soc_map.py` |
 | Rules and history | `docs/PLATFORM_CONTRACT.md`, `docs/DECISIONS.md`, `docs/ROADMAP.md` |  |
 
 System ROM 0.9 (`tools/build_sysrom.py`, Dec 24): 1,421 of 16,384 bytes free, jump table 60 of 128 entries (48 kit).

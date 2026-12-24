@@ -162,7 +162,7 @@ def build_owl(out, seed=279, timed=True, pace=100, levels=("easy", "medium", "ha
     import json
     sm = owsc.symbol_map(comp)
     sm["addr"] = {f: labels[f] for f in sm["funcs"] if f in labels}     # where each function starts (the cart test stops there)
-    (out / f"{name}.map.json").write_text(json.dumps(sm, indent=1))   # for tools/test_ten85_cart.py
+    (out / f"{name}.map.json").write_text(json.dumps(sm, indent=1))   # for tests/test_ten85_cart.py
     code = img[:0xC000 - OWL_BASE]
     rest = img[0xC000 - OWL_BASE:]
     over = max((i + 1 for i, b in enumerate(rest[:-2]) if b), default=0)

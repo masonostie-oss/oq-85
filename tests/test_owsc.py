@@ -2,7 +2,7 @@
 """OWSC 1.0 language tests: every operator at every width against Python, pointers, strings, structs, big arrays,
 for loops, forward calls, extern calls, modules, placement, the compiler options, error messages, and the port check
 (every program in the repo means the same under 0.x and 1.0 rules).
-Run from the repo root:  python3 tools/test_owsc.py        (about 3 minutes)"""
+Run from the repo root:  python3 tests/test_owsc.py        (about 3 minutes)"""
 import random
 import sys
 import tempfile

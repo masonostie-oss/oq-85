@@ -5,14 +5,14 @@ raster split, DMA every frame (also into the palette, inside a horizontal blank)
 palette change, all four sound channels and the pad.  It runs on the emulator and on the RTL with identical traces, and
 every frame equals an independent model.
 
-![the demo on the RTL](../../docs/hwdemo_rtl.png)
+![the demo on the RTL](../../docs/images/hwdemo_rtl.png)
 
 ## Run it
 
     python3 tools/build_hwdemo.py                                  # build/hwdemo.img (load at $9800)
     python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800 --window   # window: arrows move the ship, Z = A beeps, X = B flips
     python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800 --frames 520 --wav build/hwdemo.wav --wav-loud   # 8.7 s of the tune
-    python3 tools/test_hwdemo.py                                   # the checks below (needs Verilator, about 1 min)
+    python3 tests/test_hwdemo.py                                   # the checks below (needs Verilator, about 1 min)
 
 The image is 26 KB: the start map (2 KB, cart `$9800`, slot A of the Platform Contract), the tile table (8 KB, cart
 `$A000`, slot B) and the program (16 KB, `$C000`).
@@ -36,7 +36,7 @@ The image is 26 KB: the start map (2 KB, cart `$9800`, slot A of the Platform Co
 Every frame: one DMA copy of a shadow sprite table from RAM (`$7A00`) to OAM (`$7800`), one of the palette from RAM to
 `$8010`, one of the water palette in line 151.  The start map comes from the cart in one 2 KB DMA copy.
 
-## What `tools/test_hwdemo.py` checks
+## What `tests/test_hwdemo.py` checks
 
 48 frames with a scripted pad (right, down through the row while pressing A and B, then up-left and A), run on the
 RTL (`sim/tb_trace.sv` with the new `+padseq` and `+framedir`) and on the emulator:

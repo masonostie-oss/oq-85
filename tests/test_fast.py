@@ -7,7 +7,7 @@ the whole chip (RAM, every register, the sound chip's output hash, the board, ca
 identical, line for line.  The reference emulator is the one parity-tested against the RTL, so equal traces mean
 the fast core matches the RTL too.
 
-  python3 tools/build_fast.py && python3 tools/test_fast.py [--quick] [name-filter]
+  python3 tools/build_fast.py && python3 tests/test_fast.py [--quick] [name-filter]
 
 Runs: every parity ROM in asm/parity/ (with its PARITY settings, per-cycle traces), the boot ROM on both boards
 (OWL in board ROM, first-run notice, the launcher with setup done, E4 without OWL, the System screen buttons, the

@@ -2,7 +2,7 @@
 """Checks for the desktop app (app/oq85_app.py), run before packaging (about 1 minute):
 
   1. a program run in the app gives the same frames, cycles and registers as the plain emulator
-  2. power-on in the app gives the same frames as tools/test_boot.py's way (emulator + board), on both devices
+  2. power-on in the app gives the same frames as tests/test_boot.py's way (emulator + board), on both devices
   3. batteries: the memory card, device RAM and clock settings are written back and read again; reset is warm
   4. writes app/roms/selftest.json, the frame hashes OQ85.exe --self-test must reproduce
 """

@@ -1,4 +1,4 @@
-// Ten 85 - every sound effect in a row, for listening and for tools/test_ten85_sound.py (which renders it with the emulator's
+// Ten 85 - every sound effect in a row, for listening and for tests/test_ten85_sound.py (which renders it with the emulator's
 // audio and measures the notes).  Build: python3 lang/owsc.py games/ten85/ui/sound_demo.owsc --bin -o build/sound_demo.bin
 // Each effect is followed by a rest of about a second.  Run it with:  python3 emu/oq85_emu.py build/sound_demo.bin --cycles 80000000 --wav demo.wav
 const SND = 1;

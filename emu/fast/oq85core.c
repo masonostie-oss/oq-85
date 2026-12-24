@@ -1,7 +1,7 @@
 /* OQ 85 fast core: a C port of emu/oq85_emu.py (the chip) and emu/oq85_board.py (the board), cycle for cycle.
 
    emu/oq85_emu.py stays the reference: it is the model that is parity-tested against the RTL.  This file follows it
-   line by line (same names, same order of updates inside a cycle), and tools/test_fast.py checks that both write
+   line by line (same names, same order of updates inside a cycle), and tests/test_fast.py checks that both write
    identical traces (every instruction fetch, interrupt, bus write, frame hash, sound hash and the final state) on the
    parity ROMs, the boot ROM, OWL, Ten 85 and the hardware demo.  Change the Python model first, then this file.
 

@@ -19,7 +19,7 @@
 //
 // Build: python3 tools/build_hwdemo.py   ->  build/hwdemo.img (map + tiles + program, load at $9800)
 // Run:   python3 emu/oq85_emu.py build/hwdemo.img --base 0x9800
-// Check: python3 tools/test_hwdemo.py   (emulator vs RTL vs an independent model, picture and sound)
+// Check: python3 tests/test_hwdemo.py   (emulator vs RTL vs an independent model, picture and sound)
 
 include "../../lang/oq85_kit.owsc";
 include "_hwdemo_art.owsc";

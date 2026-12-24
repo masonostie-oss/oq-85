@@ -7,7 +7,7 @@ independent Python drawing of the same snapshot.
   3. the 400x200 frame the picture chip produced equals a frame composed in Python from the tile
      table, the map and the palette (pixel for pixel)
   4. the tile table the program saw really came from the cart window (the PPU read it from $A000)
-Run: python3 tools/test_ten85_screen.py
+Run: python3 tests/test_ten85_screen.py
 """
 import subprocess, sys
 from pathlib import Path

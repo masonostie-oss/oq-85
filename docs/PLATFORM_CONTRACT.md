@@ -88,7 +88,7 @@ and any address past a source's end read `$FF` and take no writes. A write reach
 write-enable bit set, a source that is not board ROM, the card present with its write-protect slider off, and a RAM
 byte. Reset: both slots board ROM, base 0, PAGE_A 0, PAGE_B 1, CTRL 0. A PAGE_A write takes effect for the very next
 instruction (the code under you changes). The details picked when the contract was first built are decision 36.
-Files: `emu/oq85_board.py`, `rtl/board/oq_mapper.sv`, `tools/test_board.py`.
+Files: `emu/oq85_board.py`, `rtl/board/oq_mapper.sv`, `tests/test_board.py`.
 
 ## 5. System calls: the jump table
 Entry *n* is at **`$C008 + 8n`**, 128 entries (`$C008-$C407`). Call it with the usual `call` through a pointer
@@ -304,7 +304,7 @@ bytes are `$FF`. Address 0 is the host, `$0F` everyone. **Types:** `$00` poll (a
 PAD_STATE2), `$01` identify (answered by `$02` descriptor, 22 bytes: class, maker, model, protocol version, report
 length, flags, parts, name 12), `$03` assign (payload: the new address; taken by a device without one, answered by
 `$07` ack), `$08` reset (forget the address). Frames to another address are ignored; a bad check byte is ignored.
-Files: `asm/link/l2_proto_*.owfc`, `tools/test_link.py` (a parser written from these rules checks every frame).
+Files: `asm/link/l2_proto_*.owfc`, `tests/test_link.py` (a parser written from these rules checks every frame).
 
 **File send (decision 82, OWL 85 1.4).** Two machines joined by a cable, no host: the sender is master, the
 receiver arms its link block as a slave (Drives, Start, Link cable...). Both use address 0. Types: `$10` offer

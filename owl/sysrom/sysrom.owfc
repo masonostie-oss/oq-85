@@ -2,7 +2,7 @@
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
-;   python3 tools/test_boot.py         every boot path and every error, on the emulator and the RTL
+;   python3 tests/test_boot.py         every boot path and every error, on the emulator and the RTL
 ;
 ; Layout:  $C000 reset (long jump to boot)   $C006 version (major, minor)   $C008-$C407 jump table, 128 entries of 8
 ; bytes (entry n at $C008 + 8n; never moves once v1 ships)   then code, strings and the font   $FF00 beep codes

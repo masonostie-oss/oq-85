@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ten 85 sound: renders the effects of games/ten85/ui/sound.owsc with the emulator's PSG and measures what comes out.
 Every note of the table is checked for its pitch, the jingles for the order of their notes, the tick for being noise (not a tone),
-and the tests' own build (SND = 0) for never touching the PSG.  Run from the repo root:  python3 tools/test_ten85_sound.py"""
+and the tests' own build (SND = 0) for never touching the PSG.  Run from the repo root:  python3 tests/test_ten85_sound.py"""
 import sys
 from pathlib import Path
 

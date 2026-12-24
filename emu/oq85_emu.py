@@ -18,7 +18,7 @@ All constants come from spec/oq85_spec.json through tools/oq85_spec_gen.py.
 
 This Python model is the REFERENCE the tests check everything against (the RTL, the fast C core emu/fast/oq85core.c).
 It is not for playing: to run the OQ 85, use OQ85.exe (the fast core).  Rule: change this file first, then port the
-change to the C core and run tools/test_fast.py.
+change to the C core and run tests/test_fast.py.
 """
 
 from __future__ import annotations

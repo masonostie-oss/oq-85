@@ -7,17 +7,17 @@ The Platform Contract v0 (the "OQ 85 Platform Contract v0" doc in the Claude pro
 that run: the board mapper, the side and top cards, device RAM and the clock chip on the emulator and as RTL beside
 the chip, the card and `.owp` formats as a tool, and the link port with two chips, slave mode included. Nothing here
 is inside the SoC: the mapper, the cards and the clock chip are board parts on the external memory bus, so this work
-needed **no change to the chip** (the pre-freeze audit in `docs/REV3_FREEZE_AUDIT.md` lists the two chip fixes it
+needed **no change to the chip** (the pre-freeze audit in `docs/history/REV3_FREEZE_AUDIT.md` lists the two chip fixes it
 did find).
 
 ## What was built
 | Part | Emulator | RTL | Tested by |
 |---|---|---|---|
-| Mapper ($FFE0-$FFEF, two 8 KB slots, SHADOW, unlock, STATUS, MAP_ID) | `emu/oq85_board.py` `Board` | `rtl/board/oq_mapper.sv` | parity ROMs 23, 24, 25; `tools/test_board.py` (a reference mapper written from the contract, 4,000 random steps) |
+| Mapper ($FFE0-$FFEF, two 8 KB slots, SHADOW, unlock, STATUS, MAP_ID) | `emu/oq85_board.py` `Board` | `rtl/board/oq_mapper.sv` | parity ROMs 23, 24, 25; `tests/test_board.py` (a reference mapper written from the contract, 4,000 random steps) |
 | Sources: board ROM, side card, top card, device RAM | `Card`, `Board` | `sim/tb_trace.sv +board` | the same |
-| Clock chip (MC146818 style, behind the mapper) | `Rtc` | `rtl/board/oq_rtc.sv` | ROM 23 (a year rollover); `tools/test_board.py` (every month end 1985-2084 against Python's calendar) |
-| Card header, box table, `.owp` program header, checksums | | `tools/owp.py` | `tools/test_board.py`; ROM 25 runs the launch sequence on the chip |
-| Link slave mode | `oq85_emu.py` `link_clk_in`, `link_pins()` | (unchanged `oq_io_link.sv`) | `tools/test_link.py`: two chips, `sim/tb_link2.sv` against two emulators in lockstep (`tools/link2.py`) |
+| Clock chip (MC146818 style, behind the mapper) | `Rtc` | `rtl/board/oq_rtc.sv` | ROM 23 (a year rollover); `tests/test_board.py` (every month end 1985-2084 against Python's calendar) |
+| Card header, box table, `.owp` program header, checksums | | `tools/owp.py` | `tests/test_board.py`; ROM 25 runs the launch sequence on the chip |
+| Link slave mode | `oq85_emu.py` `link_clk_in`, `link_pins()` | (unchanged `oq_io_link.sv`) | `tests/test_link.py`: two chips, `sim/tb_link2.sv` against two emulators in lockstep (`tools/link2.py`) |
 | Link protocol (frames, assign, identify, poll) | | | pair 2: a Station host and a Pocket controller, every frame checked by a parser written from the contract |
 
 `tools/oq85_boards.py` describes the test boards once for both sides: **station** (128 KB board ROM, a 64 KB
@@ -63,5 +63,5 @@ program runs unchanged on the board. Try it: `python3 tools/parity.py <rom> --bo
 
 ## Files
 `emu/oq85_board.py`, `rtl/board/oq_mapper.sv`, `rtl/board/oq_rtc.sv`, `sim/tb_trace.sv` (+board), `sim/tb_link2.sv`,
-`tools/oq85_boards.py`, `tools/owp.py`, `tools/link2.py`, `tools/test_board.py`, `tools/test_link.py`,
+`tools/oq85_boards.py`, `tools/owp.py`, `tools/link2.py`, `tests/test_board.py`, `tests/test_link.py`,
 `asm/parity/23_mapper.owfc`, `24_mapper_pocket.owfc`, `25_launch.owfc`, `asm/parity/pages/`, `asm/link/`.

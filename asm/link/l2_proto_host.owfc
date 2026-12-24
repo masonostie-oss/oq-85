@@ -3,7 +3,7 @@
 ; an absent device, a frame with a bad check byte, reset again.  A script table drives it: (0, byte) clocks a byte out,
 ; (1, n) clocks n filler bytes ($FF) to read a reply, (2, n) waits n x about 125 cycles (the turnaround the device
 ; needs to build a reply), (3, 0) ends.  Every byte received is logged from $0400; GAP ($40) is the pause after each
-; byte, which the device needs to take the byte in its interrupt and re-arm (tools/test_link.py measures the least
+; byte, which the device needs to take the byte in its interrupt and re-arm (tests/test_link.py measures the least
 ; that works).
 .include "../oq85_mmio.inc"
 .equ GAP $40

@@ -139,7 +139,7 @@ def mul_rom():
     rng = random.Random(0x16)
     L = [HDR + "; REV3 R3-3 multiplier ($80A0-$80AF): unsigned and signed products of edge operands, two 128-term MAC chains,",
          "; ACC_CLR, ACC load / read-back, ACC_SAT at every shift and both clamps, operand writes as fast as the CPU can go,",
-         "; and reserved addresses.  Results go to RAM; tools/test_rev3.py checks them against poppol/kernels.py MulEmulator.",
+         "; and reserved addresses.  Results go to RAM; tests/test_rev3.py checks them against poppol/kernels.py MulEmulator.",
          "; PARITY cycles=40000", '.include "../oq85_mmio.inc"', ".org $C000", "boot:", "    cli", "    ldi r7, #$FF",
          "    ldi r2, #$80", "    ldi r3, #$A0            ; p1 = $80A0", "    ldi r0, #$02", "    ldi r1, #$00            ; p0 = $0200 log",
          "    ; a. reset values and reserved reads"]
@@ -220,7 +220,7 @@ def _wait_frames(n, lbl):
 
 
 def video_roms():
-    """18_palbank, 19_attrmap, 22_lyc_ovf (REV3 R3-5, R3-6 and decision 34).  tools/test_rev3.py checks their
+    """18_palbank, 19_attrmap, 22_lyc_ovf (REV3 R3-5, R3-6 and decision 34).  tests/test_rev3.py checks their
     pictures and logs against an independent model; parity checks the RTL against the emulator."""
     head = lambda title, cyc: [HDR + title, f"; PARITY cycles={cyc}", '.include "../oq85_mmio.inc"', ".org $C000", "boot:",
                                "    cli", "    ldi r7, #$FF"]
@@ -232,7 +232,7 @@ def video_roms():
     # ---- 18: palette banks and sprite bank / tile bit 8, ATTR_EN off
     L = head("; REV3 R3-5 palette banks: every bank resets to the default palette, the $8010 window follows PPU_PAL_BANK,\n"
              "; banks hold separate colours, sprites pick a bank (OAM bits 1:0) and tile 256-511 (bit 2); the BG uses bank 0\n"
-             "; while the attribute map is off.  The last frame is compared with a model by tools/test_rev3.py.", 600000)
+             "; while the attribute map is off.  The last frame is compared with a model by tests/test_rev3.py.", 600000)
     L += p8000 + ["    ldi r0, #$02", "    ldi r1, #$00"]
     for b in range(4):                                   # a. reset contents of every bank -> $0200
         L += [f"    ldi r4, #{b}", "    st r4, [p1 + 10]"]
@@ -275,7 +275,7 @@ def video_roms():
     # ---- 19: attribute map
     L = head("; REV3 R3-6 tile attribute map: random attribute bytes (flips, bank, BG priority, tile bit 8, reserved bits)\n"
              "; over random tiles with random sprites in every bank; ATTR_EN toggled in the middle of a frame (parity only);\n"
-             "; register read-back; the last frame is compared with a model by tools/test_rev3.py.", 900000)
+             "; register read-back; the last frame is compared with a model by tests/test_rev3.py.", 900000)
     L += p8000 + ["    ldi r0, #$02", "    ldi r1, #$00"]
     for k in (10, 11, 12, 13):                           # reset values -> $0200
         L += [f"    ld r4, [p1 + {k}]", "    sti_p r4, [p0]+"]

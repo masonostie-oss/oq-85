@@ -9,7 +9,7 @@ pip install yowasp-yosys            # Yosys 0.40 or newer; apt's 0.33 cannot par
 sudo apt install yosys              # only for yosys-abc, which timing.py calls directly
 scripts/synth/synth.sh --no-pdk     # checks and generic gate count (about 15 s, no download)
 scripts/synth/synth.sh              # everything (about 2 minutes; fetches the GF180 cell library once)
-python3 tools/test_owl_apps_rtl.py  # OWL apps on the chip RTL, cycle for cycle against the emulator (several minutes)
+python3 tests/test_owl_apps_rtl.py  # OWL apps on the chip RTL, cycle for cycle against the emulator (several minutes)
 ```
 
 Results land in `build/synth/` (not committed). Set `YOSYS=` or `ABC=` to use other binaries.

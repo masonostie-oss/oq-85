@@ -24,7 +24,7 @@ emulator, both fed the same image and the same pad bytes on the same cycles.  Ch
  10. sprites at the four screen edges (demos/hwdemo/edges.owsc) on the RTL: the right and bottom edges clip, and since
      REV3 R3-8 (decision 33) a sprite at X 504-511 or Y 248-255 shows its last columns or rows at the left or top edge
 
-Writes build/hwdemo_rtl_fNNNN.png for a few frames.  Run from the repo root: python3 tools/test_hwdemo.py (about 2 min)
+Writes build/hwdemo_rtl_fNNNN.png for a few frames.  Run from the repo root: python3 tests/test_hwdemo.py (about 2 min)
 """
 import re, sys
 from pathlib import Path

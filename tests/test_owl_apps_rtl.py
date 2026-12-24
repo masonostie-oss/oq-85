@@ -5,7 +5,7 @@ Verilator model of the chip and compares the two cycle by cycle (CPU trace and R
   * Calc: 7 + 8 = 15, x 1.5 = 22.5 in Utilities (about 54 M cycles)
 The boot-to-launcher check in test_owl.py covers the first frames; this one covers real app use.
 Takes several minutes, so scripts/run_tests.sh does not run it.
-Usage: python3 tools/test_owl_apps_rtl.py [notebook|calc|both]"""
+Usage: python3 tests/test_owl_apps_rtl.py [notebook|calc|both]"""
 import sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
