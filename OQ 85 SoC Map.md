@@ -2,11 +2,11 @@
 
 Dec 16, 2026
 
-OQ85-REV3 · map updated from the repo’s `main` (commit a979ed5, OWL 85 1.3) and Mason’s Dec 16 calls · Ostie Works
+OQ85-REV3 · map updated from the repo’s `main` (commit a979ed5) and Mason’s Dec 16 calls; corrected Dec 24 for Platform Contract v2, system ROM 0.9 and OWL 85 1.4 · Ostie Works
 
 ## What changed since the old map
 
-The old map (OQ85-REV2) described two screens and two clocks. Since then the chip was rebuilt as REV3, frozen on 2026-12-06, synthesized, and given a board, a system ROM and OWL 85 1.3.
+The old map (OQ85-REV2) described two screens and two clocks. Since then the chip was rebuilt as REV3, frozen on 2026-12-06, synthesized, and given a board, a system ROM (now 0.9) and OWL 85 1.4.
 
 | Area | Old map (REV2) | Now |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ One chip, one screen, one set of software. Pocket 85 and Station 85 use the same
 
 ### Station 85 and Pocket 85
 
-Same chip, same OWL 85, same games. What differs is on the board (Platform Contract v1 section 1, decisions 64, 67 and 75).
+Same chip, same OWL 85, same games. What differs is on the board (Platform Contract v2 section 1, decisions 64, 67 and 75).
 
 |  | Station 85 | Pocket 85 |
 | --- | --- | --- |
@@ -159,7 +159,7 @@ Access: RW read and write, RO read only, RW1C write 1 to clear a flag. Bits are 
 
 ### Board mapper registers (`$FFE0-$FFEF`)
 
-Not part of the chip, but every Pocket 85 and Station 85 board has them (Platform Contract v1 section 4).
+Not part of the chip, but every Pocket 85 and Station 85 board has them (Platform Contract v2 section 4).
 
 | Address | Name | Access | What it holds |
 | --- | --- | --- | --- |
@@ -175,7 +175,8 @@ Not part of the chip, but every Pocket 85 and Station 85 board has them (Platfor
 | `$FFEB` | KEY\_DATA | RO | waiting key: ASCII `$20-$7E`, `$08`, `$09`, `$0D`, `$1B`, `$7F`, arrows `$11-$14`; 16-key queue |
 | `$FFEC` | RTC\_ADDR | RW | clock chip register number |
 | `$FFED` | RTC\_DATA | RW | clock chip register (binary, 24 hours; year 85-99 = 1985-1999, 0-84 = 2000-2084) |
-| `$FFEE-F` | mouse | – | USB mouse pointer, being built in the OWL home computer pass; layout not yet published |
+| `$FFEE` | MOUSE | RW | read: \[0\] left \[1\] right \[2\] middle button \[3\] MOUSE\_DATA shows dy (else dx) \[4\] motion waiting \[7\] mouse in; 0 with no mouse. Write 1: latch the motion and show dx; write 2: show dy |
+| `$FFEF` | MOUSE\_DATA | RO | the latched dx or dy, signed, -127 to 127 (right and down are positive) |
 
 At reset both slots show board ROM: page 0 in slot A, page 1 in slot B. A program switches its own code page with `call_bank` (kit entry 77, 47 cycles there and back).
 
@@ -290,20 +291,20 @@ WAI sleeps until any IRQ is pending, even with I clear, and serves it only if I 
 
 ## Board and cartridge slots
 
-The board is everything outside the chip. The mapper rules come from Platform Contract v1 section 4; the Rev A parts come from the Rev A board spec and Mason’s Dec 12 and Dec 16 calls, not from the repo.
+The board is everything outside the chip. The mapper rules come from Platform Contract v2 section 4; the Rev A parts come from the Rev A board spec and Mason’s Dec 12 and Dec 16 calls, not from the repo.
 
 | Part | Size or detail | Where it shows |
 | --- | --- | --- |
 | Board ROM | 256 KB: banks 0-12 hold OWL, banks 13-15 PopPol | source 0 |
 | Side slot (memory card or guest game) | up to 512 KB; the standard memory card is 128 KB | source 1 |
-| Top slot (Station 85 only) | up to 1 MB cart | source 2 |
+| Top slot (main cart slot, on both) | up to 1 MB cart | source 2 |
 | Device RAM | 32 KB, write-guarded | source 3 |
 | System ROM | 16 KB at `$C000-$FFFF`, not banked | always |
 | Clock chip | behind `$FFEC-$FFED` | mapper |
 
 - **Address in a source:** (BASE × 16 KB + PAGE × 8 KB + offset) mod 4 MB. A missing card reads `$FF`.
 - **Write guard:** a slot only takes writes after `$5A` to UNLOCK and its CTRL bit set; any other mapper write disarms it.
-- **Pocket 85 vs Station 85:** same chip, same software. The Pocket has no top slot and runs on 2 AA NiMH cells through a TPS63802, with a push-button switch and a low-battery warning (STATUS bit 6).
+- **Pocket 85 vs Station 85:** same chip, same software. Both have the top slot and the side slot (decision 67). The Pocket runs on 2 AA NiMH cells through a TPS63802, with a push-button switch and a low-battery warning (STATUS bit 6).
 - **Rev A glue:** an ECP5 FPGA is the mapper and memory glue (187 of 197 pins planned), HDMI is the only video out, an RP2040 reads the 13 buttons, and a USB host chip takes keyboard and mouse.
 - **Rev A debug path:** a logic analyzer header plus JTAG (finish plan pick). The M.2 slot is gone from OQ 85 (Dec 16: no OQ-GPU 85; graphics cards start at OQ-GPU 90 on Station 90).
 - **Link port:** the contract’s open frame protocol (frame start `$A5`) to controllers and other machines, about 35 KB/s measured.
@@ -366,17 +367,16 @@ Repo `masonostie-oss/oq-85`, main at commit `a979ed5` (Dec 16, OWL 85 1.3). Chec
 | This map as a page | `OQ 85 SoC Map.html` | made by `tools/gen_soc_map.py` |
 | Rules and history | `docs/PLATFORM_CONTRACT.md`, `docs/DECISIONS.md`, `docs/ROADMAP.md` |  |
 
-System ROM today (`tools/build_sysrom.py` on main): 3,427 of 16,384 bytes free, jump table 57 of 128 entries (45 kit).
+System ROM 0.9 (`tools/build_sysrom.py`, Dec 24): 1,421 of 16,384 bytes free, jump table 60 of 128 entries (48 kit).
 
 ## Status and open items
 
-**Where it stands (Dec 16):** REV3 frozen on Dec 6 (decision 39) and reopened once for the Phase 5 pin fixes (decision 56), which are merged on main. OWL 85 1.3 is on main. RTL and emulator agree on every parity ROM.
+**Where it stands (Dec 16):** REV3 frozen on Dec 6 (decision 39) and reopened once for the Phase 5 pin fixes (decision 56), which are merged on main. OWL 85 1.4 is on main; system ROM 0.9 and Platform Contract v2 are done (decision 84). RTL and emulator agree on every parity ROM.
 
 The old map’s three open items are all done: link slave parity (two chips on one cable), emulator audio, and cartridge banking (the board mapper).
 
-**Being built now in the oq 85 soc project (not on main yet):**
+**In the oq 85 soc project (not on main yet):**
 
-- OWL home computer pass (OWL 1.4): clipboard (kit entries 81-83), mouse pointer, then link send.
 - Ten 85 1.1 last test run, then the Jumper 85 greybox.
 
 **Next for the chip and board (finish plan order):**
@@ -384,13 +384,10 @@ The old map’s three open items are all done: link slave parity (two chips on o
 1. Fix the 0.6 ns colour path.
 2. Timing with OpenSTA and multicycle constraints, then place and route with pads.
 3. FPGA build and pin file for the Rev A board; update Rev A for the logic analyzer header and JTAG.
-4. Platform Contract v2 to take in the Dec 16 calls.
 
 **Open:**
 
 - Keyboard registers `$FFEA-$FFEB` are in the contract but main’s board model, C core and RTL mapper don’t answer them yet.
-- Mouse layout at `$FFEE-$FFEF` is not published yet.
-- Contract section 13 (OQ-GPU 85 `CARD_CTRL` at `$FFEE`) needs to be retired.
 - OQ85.exe stays unsigned until it is shared.
 - Buying hardware waits until much later (Mason, Dec 16).
 
@@ -403,11 +400,11 @@ Where the old map, the repo and the notes disagreed, this is what I went with.
 | Point | Sources disagree | Went with | Why |
 | --- | --- | --- | --- |
 | Two machines | old map: Pocket 4 MHz 200 × 100 2bpp, Station 8 MHz 400 × 200 | one chip, 400 × 200, 8 MHz in both | REV3 spec and every RTL file |
-| `$FFEE-$FFEF` | Contract section 13: OQ-GPU 85 card control; home computer pass: mouse | mouse | Mason dropped OQ-GPU 85 on Dec 16; layout unconfirmed |
+| `$FFEE-$FFEF` | Contract v1 section 13: OQ-GPU 85 card control; OWL 85 1.4: mouse | mouse | Mason dropped OQ-GPU 85 on Dec 16; contract v2 section 4 has the mouse layout |
 | Keyboard `$FFEA-$FFEB` | Contract and OWL tests have them; main’s board model, C core and RTL don’t | listed as part of the board | decision 67; main is behind the OWL 1.2 work |
 | M.2 slot | ROADMAP phase 5 and `tools/oq85_boards.py` still list it for OQ-GPU 85 | no M.2 on OQ 85 | Mason’s Dec 16 call |
 | Phase 5 fixes | DECISIONS section 6 says they wait on PR #1 | done | the registered pins are in `oq_ppu.sv` and `oq_io_link.sv` on main |
-| System ROM free space | Contract: 4.4 KB (at 1.0); build today: 3,427 B; home pass reports about 2.8 KB | 3,427 B, with the 2.8 KB noted | I built it from main; the home pass is not on main |
+| System ROM free space | Contract: 4.4 KB (at 1.0); build today: 3,427 B; home pass reports about 2.8 KB | 1,421 B at system ROM 0.9 | built Dec 24 with contract v2; the older figures are earlier versions |
 | CPU checks | map page 186, ROADMAP 184 | 186 | newer page |
 
 **Not confirmed by me:** the test counts (186 checks, 34 ROMs) come from the repo page, not a fresh run. The Rev A board facts come from the board spec, not the repo. The sub-tick “what happens” row in Bus timing is read from the two-sub-tick memory rule.
