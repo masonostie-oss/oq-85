@@ -18,7 +18,8 @@ Other parts keep their notes beside the code: [OWL 85 and booting](../owl/BOOT.m
 [PopPol's kernels](../poppol/README.md), [chip size and speed](../scripts/synth/README.md), [tests](../tests/README.md).
 
 `history/` holds finished build notes, the REV3 change list and audit, the first roadmap and the old status log. They were
-true on their dates and aren't updated. `images/` holds the pictures.
+true on their dates and aren't updated. `images/` holds today's pictures, and
+`history/owl85-v1-pictures/` the first OWL 85 screens.
 
 The design documents for OWL Nano-8, PopPol, the games and Studio 85 are in the Claude project "oq 85 soc", not here.
 

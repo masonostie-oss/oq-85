@@ -10,8 +10,8 @@ One chip goes in two machines, the handheld **Pocket 85** and the living-room **
 
 ## Try it
 Download [OQ85-windows.zip](https://github.com/masonostie-oss/oq-85/raw/windows-app-build/OQ85-windows.zip), unzip it and
-run **OQ85.exe**. GitHub rebuilds that zip when a change to the app or its software reaches `main`. The app isn't signed, so Windows asks before the first
-run. Keys, memory cards and the rest are in the [app guide](app/README.md).
+run **OQ85.exe**. GitHub rebuilds that zip when a change to the app or its software reaches `main`. The app isn't signed,
+so Windows asks before the first run. Keys, memory cards and the rest are in the [app guide](app/README.md).
 
 ## Where it stands
 | Part | State |
