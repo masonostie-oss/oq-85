@@ -2,7 +2,7 @@
 """Link port with two chips (W6, roadmap A7): slave mode on the RTL and the emulator, and the Platform Contract's link
 protocol between a Station (host) and a Pocket used as a controller.
 
-  python3 tools/test_link.py            (about 1 minute; needs Verilator)
+  python3 tests/test_link.py            (about 1 minute; needs Verilator)
 
 1. pair 1 (asm/link/l1_raw_*): 160 bytes master -> slave, polled and interrupt-driven, the slave interrupt-driven next
    to a fast timer interrupt.  Both chips' traces identical on RTL and emulator; every byte arrived; every reply is the

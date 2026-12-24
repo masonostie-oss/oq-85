@@ -1,12 +1,12 @@
 # OQ 85 SoC map
 
-Dec 16, 2026
+Dec 24, 2026
 
-OQ85-REV3 · map updated from the repo’s `main` (commit a979ed5) and Mason’s Dec 16 calls; corrected Dec 24 for Platform Contract v2, system ROM 0.9 and OWL 85 1.4 · Ostie Works
+OQ85-REV3 · map updated for OWL 85 1.4, system ROM 0.9 and Platform Contract v2, with Mason’s Dec 16 calls · Ostie Works
 
 ## What changed since the old map
 
-The old map (OQ85-REV2) described two screens and two clocks. Since then the chip was rebuilt as REV3, frozen on 2026-12-06, synthesized, and given a board, a system ROM (now 0.9) and OWL 85 1.4.
+The old map (OQ85-REV2) described two screens and two clocks. Since then the chip was rebuilt as REV3, frozen on 2026-12-06, synthesized, and given a board, a system ROM and OWL 85 1.4.
 
 | Area | Old map (REV2) | Now |
 | --- | --- | --- |
@@ -266,7 +266,7 @@ The PPU draws one dot per system cycle: 400 visible dots of a 592-dot line, 200 
 
 - **Transparency:** index 0 of a sprite is see-through; index 0 of the background shows colour 0 of its tile’s bank.
 - **Attribute map off** (`PPU_CTRL2` bit 0 clear): bank 0, no flips, tiles 0-255, and the same timing.
-- **Known timing issue:** the colour path into the `pix_out` flops takes about 32 ns against a 31.25 ns sub-tick at the slow corner, about 0.6 ns over. The planned fix loads the colour once per dot, which gives it 3 sub-ticks. Mason picked “fix it now” in the finish plan; it is not on main yet.
+- **Known timing issue:** the colour path into the `pix_out` flops takes about 32 ns against a 31.25 ns sub-tick at the slow corner, about 0.6 ns over. The planned fix loads the colour once per dot, which gives it 3 sub-ticks. Mason picked “fix it now” in the finish plan; it is step 5, and not done yet.
 
 ## Interrupts
 
@@ -297,14 +297,14 @@ The board is everything outside the chip. The mapper rules come from Platform Co
 | --- | --- | --- |
 | Board ROM | 256 KB: banks 0-12 hold OWL, banks 13-15 PopPol | source 0 |
 | Side slot (memory card or guest game) | up to 512 KB; the standard memory card is 128 KB | source 1 |
-| Top slot (main cart slot, on both) | up to 1 MB cart | source 2 |
+| Top slot | the main cart slot, up to 1 MB | source 2 |
 | Device RAM | 32 KB, write-guarded | source 3 |
 | System ROM | 16 KB at `$C000-$FFFF`, not banked | always |
 | Clock chip | behind `$FFEC-$FFED` | mapper |
 
 - **Address in a source:** (BASE × 16 KB + PAGE × 8 KB + offset) mod 4 MB. A missing card reads `$FF`.
 - **Write guard:** a slot only takes writes after `$5A` to UNLOCK and its CTRL bit set; any other mapper write disarms it.
-- **Pocket 85 vs Station 85:** same chip, same software. Both have the top slot and the side slot (decision 67). The Pocket runs on 2 AA NiMH cells through a TPS63802, with a push-button switch and a low-battery warning (STATUS bit 6).
+- **Pocket 85 vs Station 85:** same chip, same software, the same two slots (the Pocket’s side slot takes a mini card). The Pocket runs on 2 AA NiMH cells through a TPS63802, with a push-button switch and a low-battery warning (STATUS bit 6).
 - **Rev A glue:** an ECP5 FPGA is the mapper and memory glue (187 of 197 pins planned), HDMI is the only video out, an RP2040 reads the 13 buttons, and a USB host chip takes keyboard and mouse.
 - **Rev A debug path:** a logic analyzer header plus JTAG (finish plan pick). The M.2 slot is gone from OQ 85 (Dec 16: no OQ-GPU 85; graphics cards start at OQ-GPU 90 on Station 90).
 - **Link port:** the contract’s open frame protocol (frame start `$A5`) to controllers and other machines, about 35 KB/s measured.
@@ -344,8 +344,6 @@ Pins: `clk`, `reset_n`, `mem_addr` (16), `mem_wdata` (8), `mem_rdata` (8), `mem_
 
 ## Repo file table
 
-Repo `masonostie-oss/oq-85`, main at commit `a979ed5` (Dec 16, OWL 85 1.3). Check counts are from the repo’s own map page; I did not re-run the full suite.
-
 | What | Where | Checked by |
 | --- | --- | --- |
 | The spec (registers, opcodes, version) | `spec/oq85_spec.json` | `tools/gen_soc_map.py --check` (passes: OQ85-REV3, 66 registers) |
@@ -353,58 +351,30 @@ Repo `masonostie-oss/oq-85`, main at commit `a979ed5` (Dec 16, OWL 85 1.3). Chec
 | PPU | `rtl/oq_ppu.sv` | golden frame, hardware demo, Ten 85 on the RTL, parity ROMs |
 | PSG | `rtl/oq_psg.sv` | peripheral tests and the audio hash in every parity trace |
 | DMA | `rtl/oq_dma.sv` | peripheral tests and parity ROM 05 |
-| Pads and link | `rtl/oq_io_link.sv` | parity ROMs 09, 10; two chips on one cable (`tools/test_link.py`) |
-| SYS, timer, multiplier | `rtl/oq_sys.sv`, `oq_timer.sv`, `oq_mul.sv` | parity ROMs 14-16, `tools/test_rev3.py`, PopPol kernels |
+| Pads and link | `rtl/oq_io_link.sv` | parity ROMs 09, 10; two chips on one cable (`tests/test_link.py`) |
+| SYS, timer, multiplier | `rtl/oq_sys.sv`, `oq_timer.sv`, `oq_mul.sv` | parity ROMs 14-16, `tests/test_rev3.py`, PopPol kernels |
 | Bus, decode, pins | `rtl/oq_top.sv`, `rtl/oq85_pkg.sv` | full-chip tests (`sim/tb_oq85.sv`) |
-| Board mapper and clock chip | `rtl/board/oq_mapper.sv`, `oq_rtc.sv` | parity ROMs 23-25, `tools/test_board.py` |
+| Board mapper and clock chip | `rtl/board/oq_mapper.sv`, `oq_rtc.sv` | parity ROMs 23-25, `tests/test_board.py` |
 | Reference emulator | `emu/oq85_emu.py`, `emu/oq85_board.py` | trace identical to the RTL on 34 ROMs |
 | Fast emulator (C core of OQ85.exe) | `emu/fast/oq85core.c`, `emu/oq85_fast.py` | checked against the reference emulator |
 | PC app OQ85.exe | `app/` | `app/test_app.py` |
-| OWL 85 and the system ROM | `owl/` (incl. `owl/sysrom`) | `tools/test_owl.py`, `tools/build_sysrom.py` |
+| OWL 85 and the system ROM | `owl/` (incl. `owl/sysrom`) | `tests/test_owl.py`, `tools/build_sysrom.py` |
 | Assembler OWFC | `asm/owfc.py`, `asm/oq85_mmio.inc` | toolchain unit tests |
 | Compiler OWSC | `lang/owsc.py`, `lang/oq85_kit.owsc` | toolchain unit tests |
 | Synthesis | `scripts/synth/` | `synth.sh`, `timing.py` |
-| This map as a page | `OQ 85 SoC Map.html` | made by `tools/gen_soc_map.py` |
+| This map as a page | `docs/SOC_MAP.html` | made by `tools/gen_soc_map.py` |
 | Rules and history | `docs/PLATFORM_CONTRACT.md`, `docs/DECISIONS.md`, `docs/ROADMAP.md` |  |
 
-System ROM 0.9 (`tools/build_sysrom.py`, Dec 24): 1,421 of 16,384 bytes free, jump table 60 of 128 entries (48 kit).
+System ROM 0.9 (`python3 tools/build_sysrom.py` prints this): 1,421 of 16,384 bytes free, 16 of them in the hand-written part and 1,405 in the OWSC part; jump table 60 of 128 entries (48 kit).
 
 ## Status and open items
 
-**Where it stands (Dec 16):** REV3 frozen on Dec 6 (decision 39) and reopened once for the Phase 5 pin fixes (decision 56), which are merged on main. OWL 85 1.4 is on main; system ROM 0.9 and Platform Contract v2 are done (decision 84). RTL and emulator agree on every parity ROM.
+REV3 was frozen on Dec 6 (decision 39) and reopened once for the Phase 5 pin fixes (decision 56). RTL and emulator agree on every parity ROM. The old map’s three open items are done: link slave parity, emulator audio, and cartridge banking.
 
-The old map’s three open items are all done: link slave parity (two chips on one cable), emulator audio, and cartridge banking (the board mapper).
+Open for the chip and board, in the order of `docs/ROADMAP.md`:
 
-**In the oq 85 soc project (not on main yet):**
+1. Fix the 0.6 ns colour path, then time the chip with OpenSTA and place and route.
+2. Put the keyboard and mouse registers (`$FFEA-$FFEB`, `$FFEE-$FFEF`) in `rtl/board/oq_mapper.sv`. The emulator and the C core have them; the RTL doesn’t yet.
+3. Write the FPGA pin file for board Rev A, and update Rev A for the logic analyzer header and JTAG.
 
-- Ten 85 1.1 last test run, then the Jumper 85 greybox.
-
-**Next for the chip and board (finish plan order):**
-
-1. Fix the 0.6 ns colour path.
-2. Timing with OpenSTA and multicycle constraints, then place and route with pads.
-3. FPGA build and pin file for the Rev A board; update Rev A for the logic analyzer header and JTAG.
-
-**Open:**
-
-- Keyboard registers `$FFEA-$FFEB` are in the contract but main’s board model, C core and RTL mapper don’t answer them yet.
-- OQ85.exe stays unsigned until it is shared.
-- Buying hardware waits until much later (Mason, Dec 16).
-
-**Direction (Mason, Dec 16):** OQ 85 matches Windows 1.0 at home jobs; OQ 90 is the full rival. Studio 85.exe is a PC tool only, with no Studio cart.
-
-## Notes: disagreements and unconfirmed
-
-Where the old map, the repo and the notes disagreed, this is what I went with.
-
-| Point | Sources disagree | Went with | Why |
-| --- | --- | --- | --- |
-| Two machines | old map: Pocket 4 MHz 200 × 100 2bpp, Station 8 MHz 400 × 200 | one chip, 400 × 200, 8 MHz in both | REV3 spec and every RTL file |
-| `$FFEE-$FFEF` | Contract v1 section 13: OQ-GPU 85 card control; OWL 85 1.4: mouse | mouse | Mason dropped OQ-GPU 85 on Dec 16; contract v2 section 4 has the mouse layout |
-| Keyboard `$FFEA-$FFEB` | Contract and OWL tests have them; main’s board model, C core and RTL don’t | listed as part of the board | decision 67; main is behind the OWL 1.2 work |
-| M.2 slot | ROADMAP phase 5 and `tools/oq85_boards.py` still list it for OQ-GPU 85 | no M.2 on OQ 85 | Mason’s Dec 16 call |
-| Phase 5 fixes | DECISIONS section 6 says they wait on PR #1 | done | the registered pins are in `oq_ppu.sv` and `oq_io_link.sv` on main |
-| System ROM free space | Contract: 4.4 KB (at 1.0); build today: 3,427 B; home pass reports about 2.8 KB | 1,421 B at system ROM 0.9 | built Dec 24 with contract v2; the older figures are earlier versions |
-| CPU checks | map page 186, ROADMAP 184 | 186 | newer page |
-
-**Not confirmed by me:** the test counts (186 checks, 34 ROMs) come from the repo page, not a fresh run. The Rev A board facts come from the board spec, not the repo. The sub-tick “what happens” row in Bus timing is read from the two-sub-tick memory rule.
+The Rev A board facts on this page come from the board spec, not from code in this repo.

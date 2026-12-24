@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Platform Contract board (W6): mapper, cards, device RAM and clock chip, checked against the contract.
 
-  python3 tools/test_board.py            (about 30 seconds; the RTL part needs Verilator)
+  python3 tests/test_board.py            (about 30 seconds; the RTL part needs Verilator)
 
 1. formats (tools/owp.py): card header, box table, program header and every checksum; a flipped byte is caught
 2. the emulator's board (emu/oq85_board.py) against a reference mapper written separately here from the contract

@@ -1,7 +1,7 @@
 # REV3 packages 2 and 3: what was built (2026-12-06)
 
 Everything below runs on the RTL and the emulator with identical traces, and the emulator is checked against the
-spec by `tools/test_rev3.py`. `SYS_CAPS` now reads **$2F** (bit 0 attribute map, 1 sprite palette, 2 timer,
+spec by `tests/test_rev3.py`. `SYS_CAPS` now reads **$2F** (bit 0 attribute map, 1 sprite palette, 2 timer,
 3 multiplier, 5 MAC accumulate). `oq_top` has **53** ports (the second pad data line).
 
 ## Package 2
@@ -36,7 +36,7 @@ As in the change list: `TIMER_CNT_L/H` RO, `TIMER_RELOAD_L/H`, `TIMER_CTRL` ([7]
 ### R3-3 Multiplier with MAC accumulate and ACC_SAT ($80A0-$80AF, `rtl/oq_mul.sv`)
 Exactly `DECISIONS.md` section 2 and decisions 31-32. The product and the add are registered at the system-cycle
 edge of the cycle that wrote `MUL_B`, so results are valid in the next cycle (allowed: 2). `poppol/kernels.py`
-`MulEmulator` stays as the independent reference; `tools/test_rev3.py` runs parity ROM 16 and 20,000 random register
+`MulEmulator` stays as the independent reference; `tests/test_rev3.py` runs parity ROM 16 and 20,000 random register
 pokes on both and compares.
 
 ### R3-8 Sprite edge wrap
@@ -75,7 +75,7 @@ neither the sprite's priority bit nor the tile's BG-priority bit is set.
 |---|---|
 | `sim/tb_periph.sv` | 16-bit two-pad scan (all four bytes, 272-cycle period, one update step), timer (reset values, periods at every prescale, one-shot, RELOAD 0, stop / restart, IRQ width, clear vs expiry), multiplier (2 x 160 products, MAC chains with wrap, ACC load / clear, ACC_SAT at 12 values x 32 shifts); at ce every clock and every 4th: 130 checks |
 | parity ROMs | 09_pad (extended: four bytes), 07_sprites (extended: wrap), 15_timer, 16_mul (generated), 18_palbank, 19_attrmap, 22_lyc_ovf (generated); 17 stays unused (was SPI) |
-| `tools/test_rev3.py` | the emulator against the spec: multiplier vs MulEmulator, timer periods and logs, pad, the last frames of 18 and 19 against a picture drawn from memory by the spec's rules, decision 34 logs |
+| `tests/test_rev3.py` | the emulator against the spec: multiplier vs MulEmulator, timer periods and logs, pad, the last frames of 18 and 19 against a picture drawn from memory by the spec's rules, decision 34 logs |
 | `tools/mutate_emu.py` | 27 new mutations (timer prescale, reload, IRQ, cause bit set / cleared, signed multiply, accumulate, ACC_CLR, ACC_SAT shift and clamp, pad byte order, second pad, sprite wrap, attribute flips, tile bit 8, BG and sprite bank, BG priority, window bank select, LYC_HBLANK, overflow line); 6 old patterns updated to the new code. **Run 2026-12-06: 67 of 67 caught** (the first run found one blind spot, the timer's cause bit after a clear, closed in parity ROM 15, and one equivalent mutation, replaced) |
 
 ## Not done here

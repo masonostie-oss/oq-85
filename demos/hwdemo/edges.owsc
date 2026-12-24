@@ -1,7 +1,7 @@
 // Sprites at the four screen edges (W2 finding 1, REV3 R3-8, decision 33).  The PPU compares sprite X modulo 512 and Y
 // modulo 256, so x = 508 shows its right 4 pixels at x 0-3 and y = 252 its bottom 4 rows at lines 0-3: a sprite slides
 // in at the left and top edges.  (Before R3-8 neither showed and sprites popped in.)  The right and bottom edges clip.
-// tools/test_hwdemo.py runs this on the RTL and the emulator.
+// tests/test_hwdemo.py runs this on the RTL and the emulator.
 include "../../lang/oq85_kit.owsc";
 mmio_write(R_CTRL, 0);
 dma_fill(0, $60, 0, $20, 0);

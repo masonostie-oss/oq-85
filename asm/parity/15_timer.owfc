@@ -1,6 +1,6 @@
 ; REV3 R3-2 timer ($8090-$809F): reset values, one-shot and auto-reload at every prescale, reload 0 = 65536,
 ; W1C flag, stop / restart, writes to the read-only counter, and the timer interrupt with SYS_IRQ_CAUSE bit 4.
-; Logs go to RAM; parity compares every write and the final RAM hash, tools/test_rev3.py checks the logs against the spec.
+; Logs go to RAM; parity compares every write and the final RAM hash, tests/test_rev3.py checks the logs against the spec.
 ; PARITY cycles=700000
 .include "../oq85_mmio.inc"
 .org $C000

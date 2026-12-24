@@ -1,5 +1,5 @@
 ; Link pair 1, chip A (master): 160 bytes to chip B, polled and interrupt-driven, with gaps that vary.
-; Each byte received back is logged at $0400.  Pair: l1_raw_dev.owfc; pair 3 (l3_race_dev.owfc) uses the same host (tools/test_link.py).
+; Each byte received back is logged at $0400.  Pair: l1_raw_dev.owfc; pair 3 (l3_race_dev.owfc) uses the same host (tests/test_link.py).
 .include "../oq85_mmio.inc"
 .org $C000
 boot:

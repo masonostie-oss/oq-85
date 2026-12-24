@@ -11,7 +11,7 @@ It writes the box exactly as OWL does (owl/lib/files.owsc):
           else the next block
     blocks 5 and up hold the files; a box of n banks has n x 32 blocks (at most 255)
 A card with an OWL profile but no Files box yet gets one the way OWL's fs_mount makes it, in the banks after the
-profile box.  Nothing here runs on the chip; tools/test_owl.py checks that OWL's Listen plays what this writes.
+profile box.  Nothing here runs on the chip; tests/test_owl.py checks that OWL's Listen plays what this writes.
 """
 from __future__ import annotations
 

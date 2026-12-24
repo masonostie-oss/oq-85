@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""REV3 packages 2 and 3 in the emulator, checked against the spec (docs/REV3_CHANGELIST.md, docs/DECISIONS.md).
+"""REV3 packages 2 and 3 in the emulator, checked against the spec (docs/history/REV3_CHANGELIST.md, docs/DECISIONS.md).
 
 The RTL is checked against the same rules by sim/tb_periph.sv (unit level) and against this emulator, cycle for cycle,
 by the parity ROMs 09, 15 and 16 (tools/parity_suite.py).  This file closes the triangle: emulator against the spec.
@@ -13,7 +13,7 @@ by the parity ROMs 09, 15 and 16 (tools/parity_suite.py).  This file closes the 
      memory and registers by the spec's rules (palette banks, attribute map, sprite bank and tile bit 8, R3-8 wrap);
      the palette window and register logs; and 22_lyc_ovf (decision 34: LYC at the start of the blank, PPU_OVF_LY)
 
-Run from the repo root: python3 tools/test_rev3.py
+Run from the repo root: python3 tests/test_rev3.py
 """
 import random, sys
 from pathlib import Path

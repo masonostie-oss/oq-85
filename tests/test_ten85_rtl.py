@@ -22,7 +22,7 @@ For each, it checks:
      both the RTL and the emulator
 
 Writes build/table_rtl.png and build/watch_rtl_279_20_rtl.png (the RTL frames, 2x) so you can look at them.
-Run from the repo root: python3 tools/test_ten85_rtl.py      (needs Verilator; about 40 s)
+Run from the repo root: python3 tests/test_ten85_rtl.py      (needs Verilator; about 40 s)
 """
 import re, subprocess, sys
 from pathlib import Path

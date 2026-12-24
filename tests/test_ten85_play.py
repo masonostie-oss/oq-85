@@ -11,8 +11,8 @@ records what the screen must show whenever the program waits for a button.  At e
      400 x 200 picture equals the picture composed from it
 and at the end that the winner banner is shown.  A second test builds the title screen: the seed comes from the time
 spent before pressing A, so two different waits must give two different, valid deals.
-Run: python3 tools/test_ten85_play.py            (about 3 minutes)
-     python3 tools/test_ten85_play.py all        (more matches, about 10 minutes)
+Run: python3 tests/test_ten85_play.py            (about 3 minutes)
+     python3 tests/test_ten85_play.py all        (more matches, about 10 minutes)
 """
 import json
 import random

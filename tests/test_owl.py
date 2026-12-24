@@ -2,8 +2,8 @@
 """OWL 85 v1 (owl/owl.owsc, owl/ov/<page>.owsc, tools/build_owl.py) and the system ROM 0.3 card routines: gate C of
 the master plan, "OWL 85 v1 on the emulator and the RTL".
 
-  python3 tools/test_owl.py           (about 12 minutes on the Python emulator; the RTL part needs Verilator)
-  python3 tools/test_owl.py --quick   the emulator part only
+  python3 tests/test_owl.py           (about 12 minutes on the Python emulator; the RTL part needs Verilator)
+  python3 tests/test_owl.py --quick   the emulator part only
   (when emu/oq85_fast.py and its built core are there, the emulator part uses it and takes about a minute)
 
 1. the images: board ROM layout (OWL banks 0-7, no games), the .owp headers and checksums, the core fits slot A,

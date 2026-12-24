@@ -7,8 +7,8 @@ run on the emulator until it halts, and then
      point, which this file steps by itself turn by turn (a separate re-implementation of the round and match flow)
   2. the tile map in RAM equals the map the independent screen model (tools/ten85_screen_model.py) draws for that state
   3. the 400 x 200 picture the chip produced equals the picture composed from that map (pixel for pixel)
-Run: python3 tools/test_ten85_watch.py          (about 2 minutes)
-     python3 tools/test_ten85_watch.py all      (more seeds and stop points, about 6 minutes)
+Run: python3 tests/test_ten85_watch.py          (about 2 minutes)
+     python3 tests/test_ten85_watch.py all      (more seeds and stop points, about 6 minutes)
 """
 import sys
 from pathlib import Path

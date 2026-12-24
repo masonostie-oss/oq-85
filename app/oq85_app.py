@@ -3,7 +3,7 @@
 power on a Station 85 or Pocket 85 and put a cart in.
 
 It does not change how the chip is emulated.  It builds the same Board (emu/oq85_board.py) the tests use from
-files on disk, loads the system ROM at $C000 the way tools/test_boot.py does, and runs whole frames with
+files on disk, loads the system ROM at $C000 the way tests/test_boot.py does, and runs whole frames with
 OQ85Emulator.run_frame().  Everything here is around the chip: picking files, the keyboard, drawing, and keeping
 the memory card, cart save RAM, device RAM and the clock chip's battery RAM between runs (like batteries would).
 

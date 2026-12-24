@@ -4,7 +4,7 @@ name: Windows app
 on:
   workflow_dispatch:
   push:
-    paths: ["app/**", "emu/**", "tools/**", "owl/**", "asm/**", "lang/**", "games/**", "demos/**", "spec/**",
+    paths: ["app/**", "emu/**", "tools/**", "owl/**", "asm/**", "lang/**", "games/**", "demos/**", "spec/**", "tests/**",
             ".github/workflows/windows-app.yml"]
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
         run: |
           gcc --version
           python tools/build_fast.py
-          python tools/test_fast.py --quick
+          python tests/test_fast.py --quick
       - name: Check the app against the emulator (same frames, boot reaches OQ System)
         run: python app/test_app.py
       - name: Build OQ85.exe

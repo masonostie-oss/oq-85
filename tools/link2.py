@@ -13,7 +13,7 @@ in sub 2 of cycle N on a clock edge the master made at edge N-1; the CPU cannot 
 reads latch at the end of sub 1 and the link interrupt is captured at the ce edge.
 
 run() also returns the byte log: for every transfer chip A started as master, (cycle, byte sent, byte received),
-which tools/test_link.py checks against the Platform Contract's frame format."""
+which tests/test_link.py checks against the Platform Contract's frame format."""
 import argparse, os, subprocess, sys
 from pathlib import Path
 

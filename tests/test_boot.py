@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The OWOS 85 boot ROM (owl/sysrom/, stage 1 of owl/BOOT.md): every boot path and every error.
 
-  python3 tools/test_boot.py           (about 6 minutes; the RTL part needs Verilator)
-  python3 tools/test_boot.py --quick   the emulator part only (about 4 minutes)
+  python3 tests/test_boot.py           (about 6 minutes; the RTL part needs Verilator)
+  python3 tests/test_boot.py --quick   the emulator part only (about 4 minutes)
 
 1. the ROM image: font up to date, checksum, the jump table (64 entries of 8 bytes at $C008), the vector, the mapper
    area left 0, the space used

@@ -1,4 +1,4 @@
-; A stand-in for OWL in board ROM, for tools/test_boot.py: page 0 of an .owp of type 2 (OWL app).  The boot ROM
+; A stand-in for OWL in board ROM, for tests/test_boot.py: page 0 of an .owp of type 2 (OWL app).  The boot ROM
 ; hands off to it; it proves the hand-off and the jump table from code running in slot A: it calls sys_info
 ; (entry 0) and puts (entry 2), leaves marks in RAM and stops.  The real OWL (logo, setup, launcher) replaces it.
 .org $8000

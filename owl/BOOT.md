@@ -119,8 +119,8 @@ is entered through glue that copies the `$F0` block into each function's own par
 | `owl/sysrom/font.inc` | the font, written by `tools/gen_sysfont.py` (the kit's digits and letters, punctuation added) |
 | `owl/test/owl_stub.owfc` | a stand-in OWL for the tests |
 | `tools/build_sysrom.py` | builds `build/sysrom.bin` with its checksum |
-| `tools/test_boot.py` | every boot path and every error, emulator and RTL |
-| `docs/boot_selftest.png`, `docs/boot_e4.png` | the self-test screen and the E4 screen, from the emulator |
+| `tests/test_boot.py` | every boot path and every error, emulator and RTL |
+| `docs/images/boot_selftest.png`, `docs/images/boot_e4.png` | the self-test screen and the E4 screen, from the emulator |
 
 ## OWL 85 v1 (stages 2-5, 2026-12-10, decisions 46 and 47)
 OWL is a resident **core** (`owl/owl.owsc`, compiled for `$8100`, running in place from board ROM slot A) and
@@ -172,8 +172,8 @@ chord), fade out: 2 seconds; any button skips it once setup is done; Settings tu
 |---|---|
 | `tools/gen_owl_art.py` | the art (mark, word, icons, cursor, PopPol, colour swatches), palette fades and chime, into `owl/gen/` (generated, not committed) |
 | `tools/build_owl.py` | the core, the pages, Ten 85 and the board ROM, into `build/owl/` |
-| `tools/test_owl.py` | the card routines, setup, every boot decision, the launcher and every page, places across a power-off; RTL = emulator |
-| `docs/owl_logo.png`, `docs/owl_launcher.png` | the logo and the launcher, from the emulator |
+| `tests/test_owl.py` | the card routines, setup, every boot decision, the launcher and every page, places across a power-off; RTL = emulator |
+| `docs/images/owl_logo.png`, `docs/images/owl_launcher.png` | the logo and the launcher, from the emulator |
 
 Run it: `python3 tools/build_owl.py`, then load `build/owl/board_rom.bin` in OQ85.exe (**Board ROM (OWL): Choose...**)
 and power on: first-run setup, as on a new machine.

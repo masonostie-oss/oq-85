@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """OQ 85 fast emulator: the C core (emu/fast/oq85core.c) behind the same interface as emu/oq85_emu.py's OQ85Emulator,
-so the app and the tests can use either.  emu/oq85_emu.py stays the reference model; tools/test_fast.py checks that
+so the app and the tests can use either.  emu/oq85_emu.py stays the reference model; tests/test_fast.py checks that
 this one writes identical traces.
 
   import oq85_fast

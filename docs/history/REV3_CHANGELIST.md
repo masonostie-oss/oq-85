@@ -1,6 +1,6 @@
 # OQ 85 REV3 change list
 
-**Status: FROZEN 2026-12-06 (decision 39).** Packages 1, 2 and 3 and the two freeze-audit fixes are built and verified on the RTL and the emulator; any further chip change reopens the freeze. Package 1: R3-0 one screen, R3-1 SYS block. Package 2: R3-7 second pad, R3-2 timer, R3-3 multiplier with MAC accumulate and ACC_SAT, R3-8 sprite edge wrap. Package 3: R3-5 palette banks, R3-6 attribute map, and decision 34 (opt-in hblank LYC, overflow-line register). What was built, the rules as built and the tests: `docs/REV3_PACKAGE23_NOTES.md`. R3-4 (SPI) is CANCELLED (decision 1, 2026-12-04). Still open from this list: the SoC map page.
+**Status: FROZEN 2026-12-06 (decision 39).** Packages 1, 2 and 3 and the two freeze-audit fixes are built and verified on the RTL and the emulator; any further chip change reopens the freeze. Package 1: R3-0 one screen, R3-1 SYS block. Package 2: R3-7 second pad, R3-2 timer, R3-3 multiplier with MAC accumulate and ACC_SAT, R3-8 sprite edge wrap. Package 3: R3-5 palette banks, R3-6 attribute map, and decision 34 (opt-in hblank LYC, overflow-line register). What was built, the rules as built and the tests: `docs/history/REV3_PACKAGE23_NOTES.md`. R3-4 (SPI) is CANCELLED (decision 1, 2026-12-04). Still open from this list: the SoC map page.
 
 Decided: one screen for the whole family (400x200, 4bpp, 8 MHz), plus sections 1 to 3 of the Phase 2.5 talk.
 Parked: standard bank interface, pin plan and shuttle (but see "Pins" below, it came back sooner than planned).
@@ -16,7 +16,7 @@ Every change goes through the same loop: RTL, RTL unit test, emulator, parity RO
 - **New: R3-8 sprite edge wrap (2026-12-06, decision 33):** sprite X 504-511 and Y 248-255 count as just off the left or top edge, so sprites slide in instead of popping in. Found by the hardware demo.
 - **New: decision 34 (2026-12-06, Mason, from the hardware demo):** `PPU_CTRL2` bit 1 LYC_HBLANK (the LYC flag and IRQ at the start of the blank of line LYC, off at reset) and `PPU_OVF_LY` $800D (first line that dropped a sprite this frame, $FF none).
 - **New: decision 35 (2026-12-06, my picks):** pad 2's extra byte is readable as `PAD_STATE4` ($8043); the pad scan is 16 bits on both lines (272 cycles); `PPU_ATTR_HI` resets to $00.
-- **Freeze audit fixes (2026-12-06, decisions 37 and 38):** the CPU no longer drops an interrupt pulse that arrives on the clock it enters an interrupt (the link in slave mode could); the sprite overflow flag and `PPU_OVF_LY` reset at h 400 of line 224, so line 0's overflow is reported. No gates, no pins. See `docs/REV3_FREEZE_AUDIT.md`.
+- **Freeze audit fixes (2026-12-06, decisions 37 and 38):** the CPU no longer drops an interrupt pulse that arrives on the clock it enters an interrupt (the link in slave mode could); the sprite overflow flag and `PPU_OVF_LY` reset at h 400 of line 224, so line 0's overflow is reported. No gates, no pins. See `docs/history/REV3_FREEZE_AUDIT.md`.
 - Pin count after REV3: 52 + 1 = **53 of 56** (`oq_top` has 53 ports since package 2).
 
 ## What changes
@@ -89,7 +89,7 @@ Dropped on 2026-12-04: the unified memory-mapped card replaced the storage port,
 ## R3-8 Sprite edge wrap
 - OAM evaluation keeps a sprite for line L when `(L - y) mod 256 < height` (8 or 16), instead of rejecting a negative difference.
 - The compositor draws pixel `dx = (h - x) mod 512` when `dx < 8`, instead of requiring `h >= x`.
-- Y 200-240 stays off screen (the hide value is 240). `tools/test_hwdemo.py`'s edge check flips from "shows nothing" to "shows the last 4 columns / rows" when this lands.
+- Y 200-240 stays off screen (the hide value is 240). `tests/test_hwdemo.py`'s edge check flips from "shows nothing" to "shows the last 4 columns / rows" when this lands.
 
 ## Pins
 Before REV3: 53 signals. REV3 removes `bin_mode` (-1): the RTL's `oq_top` has **52** ports today. SPI would have added 4 (to 56); it is cancelled. The second pad data line adds 1: **53 of 56** on wafer.space's default chip-on-board ring (decision 2). A shared data bus (-8) remains a later option; the `halted` debug output could also go (-1). The pin plan still has to be reopened and frozen (roadmap B3). RTL work does not depend on it.

@@ -8,7 +8,7 @@ Written from the program's intent and the chip spec, not from the emulator or th
               sprite with a pixel that is not colour 0 wins; a sprite with attr bit 7 shows only where the background
               is colour 0; x/y flips; X is 9 bits (attr bit 4)
   music_writes() / sfx_writes()  the PSG writes each step should make
-Used by tools/test_hwdemo.py.
+Used by tests/test_hwdemo.py.
 """
 import sys
 from pathlib import Path

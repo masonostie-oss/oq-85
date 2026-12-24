@@ -1,6 +1,6 @@
 """Game controllers for OQ85.exe (decision 67): any XInput pad (Xbox pads, and most PC pads in their XInput mode)
-works as the OQ 85's pad, next to the keyboard.  Up to four pads are read once a frame and OR-ed together, so any of
-them plays.  On a computer without XInput (not Windows) there are simply no pads.
+works as the OQ 85's pad, next to the keyboard.  Pads are read once a frame: the first is player 1 (a third and
+fourth join it), the second is player 2.  On a computer without XInput (not Windows) there are simply no pads.
 
 Layout (the same places as the OQ 85's pad):
   D-pad or left stick -> D-pad      A -> A    B -> B    X -> X    Y -> Y

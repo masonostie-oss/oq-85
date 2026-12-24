@@ -18,7 +18,7 @@ a write number; the newer good copy is used.
     or old copy is used and stays whole
   * a Ten 85 1.0 save (version 1) is carried over, and stays on the chip until a version 2 copy is written
   * a round nobody wins does not count toward Arcade's score or the best win
-Run: python3 tools/test_ten85_cart.py      (about 2 minutes with the fast core)
+Run: python3 tests/test_ten85_cart.py      (about 2 minutes with the fast core)
 """
 import json
 import struct

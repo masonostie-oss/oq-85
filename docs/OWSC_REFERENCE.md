@@ -211,7 +211,7 @@ Comments are `// ...` and `/* ... */`. Semicolons after `let`, `break`, `return`
 allowed it), but write them.
 
 ## 13. Coming from OWSC 0.x
-Every 0.x program in the repo compiles with 1.0 and means the same (`tools/test_owsc.py` checks it: the "port check"
+Every 0.x program in the repo compiles with 1.0 and means the same (`tests/test_owsc.py` checks it: the "port check"
 compiles each one under the 0.x rules and the 1.0 rules and compares). What changed:
 - **Operator order.** 0.x read `+ - & | ^ << >>` left to right with no ranks; 1.0 uses section 5. Only a chain that
   mixes operators without parentheses can change meaning (`a + b << 1` stays `(a + b) << 1`, but `a << 1 + b` becomes
