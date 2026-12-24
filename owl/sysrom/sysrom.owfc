@@ -1,4 +1,4 @@
-; OWOS 85 system ROM, version 0.8: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
+; OWOS 85 system ROM, version 0.9: the boot ROM ("OQ System").  Stage 1 of the OWOS 85 boot flow
 ; (owl/BOOT.md): reset, self-test, error screen and beep codes, then the hand-off to OWL in board ROM.
 ;
 ;   python3 tools/build_sysrom.py      assembles this file, writes the checksum at $FFF0 and prints the budget
@@ -14,7 +14,9 @@
 .include "../../asm/oq85_mmio.inc"
 .include "sysram.inc"
 .equ ROM_MAJOR 0
-.equ ROM_MINOR 8
+.equ ROM_MINOR 9
+.equ CONTRACT  2         ; the Platform Contract version this ROM keeps (v2 from 0.9; docs/PLATFORM_CONTRACT.md)
+.equ RES_MAX   1         ; the largest screen code a program may ask for in its header ($87): 1 = 400 x 200
 
 .org $C000
 reset:
@@ -241,6 +243,8 @@ ram_clear:
     st r6, [p0 + $0B]
     ldi r6, #ROM_MINOR
     st r6, [p0 + $0C]
+    ldi r6, #CONTRACT
+    st r6, [p0 + $0D]               ; BI_CONTRACT (v0.9)
     ; the self-test screen: "OQ SYSTEM" and the bar
     ldi r4, #TILE_PAGE
     ldi r2, #(font_load >> 8)
@@ -407,16 +411,18 @@ s4done:
     stz r6, Z_CART
     ldi r0, #(BI_CARD >> 8)
     ldi r1, #(BI_CARD & $FF)
-    ld r6, [p0 + 16]                ; top card result
-    andi r6, #$04
-    beq cart_side
+    ld r6, [p0 + 16]                ; top card result: program header good and it fits this machine
+    andi r6, #$74
+    cmpi r6, #$04
+    bne cart_side
     ldi r6, #2
     stz r6, Z_CART
     bra cart_done
 cart_side:
     ld r6, [p0 + 8]
-    andi r6, #$04
-    beq cart_done
+    andi r6, #$74
+    cmpi r6, #$04
+    bne cart_done
     ldi r6, #1
     stz r6, Z_CART
 cart_done:
@@ -590,8 +596,9 @@ cart_start:
 ; sys_launch (jump table 6): r4 = source (0 board ROM, 1 side, 2 top, 3 device RAM), r5 = the program's first bank
 ; there.  Checks its card and program headers (BI_CARD record 3), then the contract's launch sequence: program RAM
 ; ($0030-$00EF, $0E00-$7FFF) cleared, both slots on the source at that base, slot A page 0, slot B the header's page,
-; a fresh stack, and a call to the entry address.  Refused: returns r4 = the result bits ([2] program header good is
-; missing) with slot A back on board ROM page 0.  A program that returns goes back to OWL if board ROM is good, else
+; a fresh stack, and a call to the entry address.  Refused: returns r4 = the result bits ([1] or [2] missing, or one
+; of [4]-[6] set: it needs a newer contract, a bigger screen or hardware this chip lacks) with slot A back on board ROM
+; page 0.  A program that returns goes back to OWL if board ROM is good, else
 ; the ROM stops.
 sys_launch:
     stz r5, Z_BASE
@@ -601,7 +608,7 @@ sys_launch:
     ldi r3, #(cc_core & $FF)
     call p1
     mov r6, r4
-    andi r6, #$06
+    andi r6, #$76                   ; both headers good, and none of the v0.9 "does not fit" bits 4-6
     cmpi r6, #$06
     beq sl_ok
     ret
@@ -1036,7 +1043,8 @@ fo_z2:
 ; card_check (jump table 5): r4 = source (0 board ROM, 1 side card, 2 top card).  Reads the card header and, for a
 ; program card, the program header through the SHADOW tag view and checks magic, target chip and both Fletcher-16s.
 ; Fills its 8-byte record in BI_CARD; returns the result bits in r4 ([0] present [1] card header [2] program
-; header).  Leaves slot A on board ROM page 0, SHADOW off.
+; header; v0.9, contract v2: [4] the program header asks for a newer contract than CONTRACT [5] the program asks for a bigger
+; screen than RES_MAX [6] it needs SYS_CAPS / SYS_CAPS2 bits this chip lacks).  Leaves slot A on board ROM page 0, SHADOW off.
 card_check:
     stz r4, Z_RECI
     ldi r6, #0
@@ -1186,6 +1194,36 @@ cc_p1:
     st r6, [p0 + 4]                 ; slot B page at start
     ld r6, [p2 + $04]
     st r6, [p0 + 5]                 ; program type
+    ; v0.9 (contract v2): does the program fit this machine?  r0 collects bits 4-6 of the result
+    ldi r0, #0
+    ld r6, [p2 + $06]               ; lowest contract version
+    cmpi r6, #(CONTRACT + 1)
+    bcc cc_f1
+    ori r0, #$10
+cc_f1:
+    ld r6, [p2 + $07]               ; lowest screen (0 or 1 = 400 x 200)
+    cmpi r6, #(RES_MAX + 1)
+    bcc cc_f2
+    ori r0, #$20
+cc_f2:
+    ldi r2, #(SYS_CAPS >> 8)
+    ldi r3, #(SYS_CAPS & $FF)
+    ld r6, [p1 + 0]                 ; SYS_CAPS: lacking a bit the header asks for <=> (caps | needed) != caps
+    ld r1, [p2 + $0C]
+    or r1, r6
+    cmp r1, r6
+    bne cc_f3
+    ld r6, [p1 + 1]                 ; SYS_CAPS2
+    ld r1, [p2 + $0D]
+    or r1, r6
+    cmp r1, r6
+    beq cc_f4
+cc_f3:
+    ori r0, #$40
+cc_f4:
+    ldz r6, Z_RES
+    or r6, r0
+    stz r6, Z_RES
 cc_unmap:
     ldi r2, #$FF
     ldi r3, #$E0
@@ -1274,7 +1312,7 @@ irq_hook:
 
 ; ==== text ==========================================================================================================
 s_oqsys:    .asciz "OQ SYSTEM"
-s_foot:     .asciz "OQ SYSTEM ROM V0.8"
+s_foot:     .asciz "OQ SYSTEM ROM V0.9"
 s_e1a:      .asciz "RAM TEST FAILED"
 s_e1b:      .asciz "THE MAIN MEMORY IS FAULTY."
 s_e2a:      .asciz "SYSTEM ROM CHECKSUM BAD"

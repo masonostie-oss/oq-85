@@ -14,7 +14,7 @@ include "card.owsc";
 // ---- the boot info block the system ROM filled (owl/BOOT.md) ----------------------------------------------------------
 struct CardRec { result: u8, kind: u8, entry: u16, b_page: u8, ptype: u8, banks: u16 }   // [0] present [1] card header [2] program header [3] bank 0
 struct BootInfo {
-    magic: u8, flags: u8, pad: u8[2], option: u8, sys: u8[4], mapper: u8[2], rom_ver: u8[2], _r1: u8[3],
+    magic: u8, flags: u8, pad: u8[2], option: u8, sys: u8[4], mapper: u8[2], rom_ver: u8[2], contract: u8, _r1: u8[2],
     settings: u8[32], warm: u8[4], _r2: u8[12],
     board: CardRec, side: CardRec, top: CardRec, last: CardRec
 }
@@ -125,6 +125,7 @@ const L_MUSIC_OFF = 13;          // a quick action stopped the music
 const L_FIXED = 14;              // the Files box was put right at mount (decision 66)
 const L_CARD_OUT = 15;           // the memory card was taken out
 const L_CARD_BACK = 16;          // the same card is back
+const L_NEWER = 17;              // the program needs a newer contract, screen or chip (sys_launch bits 4-6)
 
 // the alarm, in the clock chip's battery RAM (set in Time, rung by the launcher)
 const R_AL_H = $2E;

@@ -33,6 +33,8 @@ import struct
 import sys
 from pathlib import Path
 
+CONTRACT_VERSION = 2   # docs/PLATFORM_CONTRACT.md v2: system ROM 0.9 keeps it and sys_launch refuses a program asking for more
+RES_400x200 = 1        # $87: the OQ 85's only screen (0 is read as 1)
 BANK = 0x4000
 PAGE = 0x2000
 TARGET = 0x85
